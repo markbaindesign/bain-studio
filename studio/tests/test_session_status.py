@@ -322,13 +322,19 @@ def test_a_spinning_working_never_wears_another_status_glyph():
                        s.GLYPH["idle"], s.PULSE_OFF}
 
 
+def test_finished_blinks_more_slowly_than_shell():
+    """The three pulse rates are the three degrees of wanting a human, so a
+    conversation that can wait must not flash as fast as one that cannot."""
+    assert s.PULSE["finished"] > s.PULSE["shell"] > s.PULSE["waiting"]
+    assert [s.glyph_for("finished", f) for f in range(6)] == [s.GLYPH["finished"]] * 6
+    assert [s.glyph_for("finished", f) for f in range(6, 12)] == [s.PULSE_OFF] * 6
+
+
 def test_finished_and_idle_are_told_apart_at_a_glance():
-    # The two halves of the CLI's "idle" are both still, so the glyph is the
-    # only thing between them on a screenshot.
+    # Only one of the two halves of the CLI's "idle" moves, and they do not
+    # share a glyph either, for a screenshot or a terminal that drops the pulse.
     assert s.GLYPH["finished"] != s.GLYPH["idle"]
-    for frame in range(12):
-        assert s.glyph_for("finished", frame) == s.GLYPH["finished"]
-    assert not {"finished", "idle"} & s.ANIMATED
+    assert "finished" in s.ANIMATED and "idle" not in s.ANIMATED
 
 
 def test_idle_never_moves():

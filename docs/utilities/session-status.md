@@ -93,12 +93,15 @@ before you read a word:
 |---|---|---|
 | `waiting` | pulses every tick - glyph swaps with `◦` | red |
 | `shell` | pulses every third tick, a slower breath | cyan |
-| `finished` | still, `○` | orange |
-| `idle` | still, `◌` | grey, dimmed |
+| `finished` | pulses every sixth tick, a slow blink | orange |
+| `idle` | still, `◌` - the one parked status that never moves | grey, dimmed |
 | `working` | spins clockwise, `◴ ◷ ◶ ◵` | green |
 
-Pulsing is reserved for the two statuses that want a human; `working` spins instead, so work in
-progress is visibly alive without imitating them. The spinner's quadrants are deliberately
+Pulsing is reserved for the three statuses that want a human, and its rate is how much they
+want one: `waiting` flips every tick, `shell` every third, `finished` every sixth - a slow
+blink for a conversation that can wait but should not be forgotten. `idle` alone is still, so
+the only motionless rows are the ones asking for nothing. `working` spins rather than pulses,
+so work in progress is visibly alive without imitating a status that wants a human. The spinner's quadrants are deliberately
 distinct from `◐` (working at rest) and `◑` (shell) so no status can impersonate another
 mid-cycle - a unit test asserts it.
 
@@ -137,12 +140,12 @@ time since the last transcript write, at **ten minutes** (`IDLE_AFTER_SECONDS`):
 
 - **`finished`**, orange, `○` - parked inside the last ten minutes. A live conversation: the
   question it ended on is still in your head, and it is the likeliest row to pick up.
-- **`idle`**, grey and dimmed, `◌` - parked longer. A tab left open. It is still listed, because
-  it is still holding context and quota, but it is not asking for anything.
+- **`idle`**, grey, dimmed and still, `◌` - parked longer. A tab left open. It is still listed,
+  because it is still holding context and quota, but it is not asking for anything.
 
-Ten minutes is roughly how long a question stays live. Both are still - neither wants a human
-urgently enough to pulse - so the glyph and the colour are the only thing between them, and a
-unit test holds them apart. `finished` sorts above `idle`, both below the attention group.
+Ten minutes is roughly how long a question stays live. `finished` blinks and `idle` does not,
+which is the fastest way to tell them apart; they also keep separate glyphs and colours, for a
+screenshot or a terminal that drops the pulse, and a unit test holds those apart too. `finished` sorts above `idle`, both below the attention group.
 
 The split is only ever a relabelling of `idle`: `waiting` and the two `busy` statuses are
 decided first and never reclassified by age, however old they are.

@@ -14,7 +14,7 @@ Status starts from the CLI but is not trusted as-is:
     waiting   sitting on a permission prompt, needs an answer
     shell     turn is over, but a background shell keeps the CLI at "busy"
     finished  parked within the last ten minutes - a live conversation
-    idle      parked longer than that, cold
+    idle      parked longer than that, cold, and the one status that is still
     working   genuinely mid-turn, needs nothing
 
 The CLI has one "idle" for both of the middle two. The split is by time since
@@ -86,10 +86,14 @@ IDLE_AFTER_SECONDS = 600
 # "someone is needed" and nothing else. Redrawing is decoupled from polling:
 # the screen ticks at TICK_SECONDS, the CLI is still only asked every
 # POLL_SECONDS. The value is how many ticks the glyph holds before it swaps
-# with PULSE_OFF - waiting flips every tick, shell every third.
+# with PULSE_OFF, and the three rates are the three degrees of wanting a
+# human: waiting flips every tick, shell every third, finished every sixth -
+# a slow blink for a conversation that can wait but should not be forgotten.
+# `idle` is the one parked status that never moves: past ten minutes it is
+# asking for nothing.
 TICK_SECONDS = 0.5
 PULSE_OFF = "◦"
-PULSE = {"waiting": 1, "shell": 3}
+PULSE = {"waiting": 1, "shell": 3, "finished": 6}
 
 # Working rotates rather than pulses, so work in progress is visibly alive
 # without imitating a status that wants a human. The quadrants run clockwise and
