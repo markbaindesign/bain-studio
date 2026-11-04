@@ -155,56 +155,111 @@ def quota(**kwargs):
 
 
 def test_quota_line_shows_both_windows():
-    text, _ = s.quota_text([quota()])
-    assert "bain" in text and "5h 40%" in text and "wk 64%" in text
+    text, _ = s.quota_line(quota(), NOW, bars=False)
+    assert "bain" in text and "5h  40%" in text and "wk  64%" in text
+
+
+def test_each_account_gets_its_own_line():
+    """A gauge is only readable at a glance if it starts in the same column
+    every time, which one joined line cannot promise."""
+    lines = s.quota_lines([quota(), quota(account="kf", pct=4, weekly_pct=11)],
+                          now=NOW)
+    assert len(lines) == 2
+    assert lines[0][0].startswith("bain ") and lines[1][0].startswith("kf   ")
+    # Same column for the five-hour window on both lines.
+    assert lines[0][0].index("5h") == lines[1][0].index("5h")
 
 
 def test_a_rolled_over_window_is_not_quoted():
     """The snapshot is only written when a status line renders. Once its reset
     time has passed the percentage belongs to a window that is gone, and 99%
     from an hour ago would read as 99% now."""
-    text, worst = s.quota_text([quota(pct=99, reset_ts=NOW - 60, weekly_pct=10)])
+    text, worst = s.quota_line(quota(pct=99, reset_ts=NOW - 60, weekly_pct=10),
+                               NOW)
     assert "99%" not in text and "5h reset" in text
     assert worst == 10
+
+
+def test_a_rolled_over_window_has_no_bar_either():
+    # A bar for a dead figure would say it at a glance, which is worse.
+    text, _ = s.quota_line(quota(pct=99, reset_ts=NOW - 60), NOW)
+    assert s.FULL not in text.split("wk")[0]
 
 
 def test_a_rolled_over_week_is_not_quoted_either():
     """The likelier of the two: an account left unused past its weekly reset
     keeps last week's figure, and a high one would colour the whole line."""
-    text, worst = s.quota_text(
-        [quota(pct=20, weekly_pct=96, weekly_reset_ts=NOW - 3600)])
+    text, worst = s.quota_line(
+        quota(pct=20, weekly_pct=96, weekly_reset_ts=NOW - 3600), NOW)
     assert "96%" not in text and "wk reset" in text
     assert worst == 20
 
 
 def test_a_weekly_reset_within_the_day_gets_a_clock_time():
     # "->Fri" on a Friday reads as next Friday.
-    soon, _ = s.quota_text([quota(weekly_reset_ts=NOW + 3600)])
-    later, _ = s.quota_text([quota(weekly_reset_ts=NOW + 3 * 86400)])
+    soon, _ = s.quota_line(quota(weekly_reset_ts=NOW + 3600), NOW)
+    later, _ = s.quota_line(quota(weekly_reset_ts=NOW + 3 * 86400), NOW)
     assert ":" in soon.split("wk")[1]
     assert ":" not in later.split("wk")[1]
 
 
 def test_a_missing_reset_time_is_left_out_rather_than_formatted():
     # An unset timestamp would format as the epoch and read as a clock time.
-    text, _ = s.quota_text([quota(reset_ts=0, weekly_reset_ts=0)])
-    assert "5h 40%" in text and "\u2192" not in text
+    text, _ = s.quota_line(quota(reset_ts=0, weekly_reset_ts=0), NOW, bars=False)
+    assert "5h  40%" in text and "\u2192" not in text
 
 
-def test_quota_severity_is_the_worst_figure_of_any_account():
-    """Either window of either account can be the one that stops work, so the
-    line is coloured by whichever is worst - and the figure is returned rather
-    than a colour, because curses will not hand out a pair without a screen."""
-    _, weekly = s.quota_text([quota(pct=10, weekly_pct=82)])
-    _, five = s.quota_text([quota(pct=95, weekly_pct=10)])
-    _, second_account = s.quota_text([quota(pct=10, weekly_pct=10),
-                                      quota(account="kf", pct=91, weekly_pct=3)])
-    assert weekly == 82 and five == 95 and second_account == 91
+def test_quota_severity_is_the_worst_window_on_the_line():
+    """Either window can be the one that stops work, so the line is coloured by
+    whichever is worst - and the figure is returned rather than a colour,
+    because curses will not hand out a pair without a screen."""
+    _, weekly = s.quota_line(quota(pct=10, weekly_pct=82), NOW)
+    _, five = s.quota_line(quota(pct=95, weekly_pct=10), NOW)
+    assert weekly == 82 and five == 95
 
 
-def test_every_account_appears_on_the_quota_line():
-    text, _ = s.quota_text([quota(), quota(account="kf", pct=4, weekly_pct=11)])
-    assert "bain" in text and "kf" in text
+def test_each_account_is_coloured_by_its_own_worst_window():
+    # An account at 91% is what stops work, whatever the other one is doing.
+    lines = s.quota_lines([quota(pct=10, weekly_pct=10),
+                           quota(account="kf", pct=91, weekly_pct=3)], now=NOW)
+    assert [worst for _, worst in lines] == [10, 91]
+
+
+# --- the quota gauge -------------------------------------------------------
+
+def test_the_bar_fills_a_cell_per_ten_per_cent():
+    assert s.bar(0) == s.EMPTY * 10
+    assert s.bar(100) == s.FULL * 10
+    assert s.bar(40).startswith(s.FULL * 4)
+    assert s.bar(40).count(s.FULL) == 4
+
+
+def test_a_part_filled_cell_is_shaded_by_how_full_it_is():
+    assert s.bar(78)[7] == s.FULL_7
+    assert s.bar(74)[7] == s.FULL_3
+
+
+def test_a_sliver_reads_as_empty_rather_than_a_block():
+    # 2% drawn as a filled cell would overstate a figure that is nearly nothing.
+    assert s.bar(2) == s.EMPTY * 10
+
+
+def test_the_bar_never_overruns_its_cells():
+    for pct in list(range(0, 101)) + [None, -5, 180]:
+        assert len(s.bar(pct)) == s.QUOTA_BAR_CELLS
+
+
+def test_a_line_that_does_not_fit_drops_its_bars_rather_than_clipping():
+    """The percentage is the fact; the bar is only the glance."""
+    wide = s.quota_lines([quota()], 120, NOW)[0][0]
+    narrow = s.quota_lines([quota()], 40, NOW)[0][0]
+    assert s.FULL in wide and s.EMPTY in wide
+    assert s.FULL not in narrow and s.EMPTY not in narrow
+    assert "40%" in narrow and len(narrow) <= 39
+
+
+def test_the_bars_are_kept_wherever_they_fit():
+    assert s.FULL in s.quota_lines([quota()], 200, NOW)[0][0]
 
 
 # --- the per-session snapshot ----------------------------------------------
@@ -227,8 +282,13 @@ def test_title_only_appears_when_there_is_room():
 
 
 def test_sort_is_blocked_then_parked_then_working():
-    order = ["waiting", "shell", "idle", "working"]
-    assert [s.STATUS_ORDER[name] for name in order] == [0, 1, 2, 3]
+    order = ["waiting", "shell", "finished", "idle", "working"]
+    assert [s.STATUS_ORDER[name] for name in order] == [0, 1, 2, 3, 4]
+
+
+def test_a_recently_finished_session_sorts_above_a_cold_one():
+    # Both are parked; the one that stopped minutes ago is the live conversation.
+    assert s.STATUS_ORDER["finished"] < s.STATUS_ORDER["idle"]
 
 
 def test_working_sorts_last():
@@ -258,7 +318,17 @@ def test_a_spinning_working_never_wears_another_status_glyph():
     # ◐ is working at rest, ◑ is shell, ◦ is a pulse's off-frame: none may show
     # up mid-rotation, or a glance would read the wrong status.
     spun = {s.glyph_for("working", f) for f in range(8)}
-    assert not spun & {s.GLYPH["shell"], s.GLYPH["waiting"], s.PULSE_OFF}
+    assert not spun & {s.GLYPH["shell"], s.GLYPH["waiting"], s.GLYPH["finished"],
+                       s.GLYPH["idle"], s.PULSE_OFF}
+
+
+def test_finished_and_idle_are_told_apart_at_a_glance():
+    # The two halves of the CLI's "idle" are both still, so the glyph is the
+    # only thing between them on a screenshot.
+    assert s.GLYPH["finished"] != s.GLYPH["idle"]
+    for frame in range(12):
+        assert s.glyph_for("finished", frame) == s.GLYPH["finished"]
+    assert not {"finished", "idle"} & s.ANIMATED
 
 
 def test_idle_never_moves():
@@ -336,3 +406,134 @@ def test_a_cli_busy_session_mid_turn_is_shown_as_working(monkeypatch):
 def test_a_cli_busy_session_whose_turn_is_over_is_still_shell(monkeypatch):
     # A live background shell holding the CLI at busy is the case this exists for.
     assert _one_session(monkeypatch, finished=True) == "shell"
+
+
+# --- splitting the CLI's one "idle" ---------------------------------------
+
+def test_a_session_parked_minutes_ago_is_finished():
+    assert s.status_for("idle", False, 60) == "finished"
+
+
+def test_a_session_parked_since_yesterday_is_idle():
+    assert s.status_for("idle", False, 86400) == "idle"
+
+
+def test_the_threshold_itself_counts_as_cold():
+    assert s.status_for("idle", False, s.IDLE_AFTER_SECONDS - 1) == "finished"
+    assert s.status_for("idle", False, s.IDLE_AFTER_SECONDS) == "idle"
+
+
+def test_a_permission_prompt_is_never_reclassified_by_age():
+    # waiting is the one status that must survive untouched, however old.
+    assert s.status_for("waiting", False, 5) == "waiting"
+    assert s.status_for("waiting", False, 999999) == "waiting"
+
+
+def test_busy_still_beats_the_age_split():
+    assert s.status_for("busy", True, 5) == "shell"
+    assert s.status_for("busy", False, 999999) == "working"
+
+
+# --- ending a session -----------------------------------------------------
+
+def killable(pid, **extra):
+    row = {"pid": pid, "name": "nore-b6", "status": "idle", "project": "nore"}
+    row.update(extra)
+    return row
+
+
+def test_a_pid_shared_with_another_row_is_refused():
+    """A background agent can report its parent's pid. Whether it has a process
+    of its own is not knowable from here, so the parent is not put at risk."""
+    rows = [killable(4242), killable(4242, name="nore-b6 (bg)")]
+    assert "shared" in s.kill_blocker(4242, rows, own_pid=1)
+
+
+def test_a_dead_pid_is_refused_rather_than_signalled():
+    assert s.kill_blocker(2 ** 31 - 1, [], own_pid=1) == "already gone"
+
+
+def test_a_pid_that_is_no_longer_claude_is_refused(monkeypatch):
+    """The row is up to a poll old, so the pid can have been recycled."""
+    monkeypatch.setattr(s, "read_cmdline", lambda pid: ["/usr/bin/rsync", "-a"])
+    assert "no longer a claude session" in s.kill_blocker(4242, [], own_pid=1)
+
+
+def test_a_claude_hook_holding_a_recycled_pid_is_refused(monkeypatch):
+    """The likeliest process to inherit the pid is one of Claude's own hooks,
+    whose path holds the word "claude" - so argv[0] is what decides, not the
+    line."""
+    monkeypatch.setattr(s, "read_cmdline",
+                        lambda pid: ["python3", "/home/bain/.claude/hooks/statusline.py"])
+    assert "no longer a claude session" in s.kill_blocker(4242, [], own_pid=1)
+
+
+def test_both_real_forms_of_the_cli_are_accepted(monkeypatch):
+    for argv in (["claude"], ["/home/bain/.local/bin/claude", "--chrome-native-host"]):
+        monkeypatch.setattr(s, "read_cmdline", lambda pid, a=argv: a)
+        assert s.kill_blocker(4242, [], own_pid=1) is None
+
+
+def test_an_empty_cmdline_is_refused(monkeypatch):
+    # A zombie or kernel thread reads back as no argv at all.
+    monkeypatch.setattr(s, "read_cmdline", lambda pid: [])
+    assert "no longer a claude session" in s.kill_blocker(4242, [], own_pid=1)
+
+
+def test_the_apps_own_session_is_refused():
+    """Run from inside a Claude session, that session is the app's own parent."""
+    import os
+    assert "own session" in s.kill_blocker(os.getpid(), [], own_pid=os.getpid())
+
+
+def test_a_session_with_no_pid_is_refused():
+    assert s.kill_blocker(0, [], own_pid=1) == "no pid for this session"
+
+
+def test_ending_a_session_sends_sigterm(monkeypatch):
+    import os
+    import signal
+    sent = []
+    monkeypatch.setattr(s, "kill_blocker", lambda *a, **k: None)
+    monkeypatch.setattr(os, "kill", lambda pid, sig: sent.append((pid, sig)))
+    message = s.end_session(killable(4242), [])
+    assert sent == [(4242, signal.SIGTERM)]
+    assert "nore-b6" in message and "SIGTERM" in message
+
+
+def test_forcing_sends_sigkill(monkeypatch):
+    import os
+    import signal
+    sent = []
+    monkeypatch.setattr(s, "kill_blocker", lambda *a, **k: None)
+    monkeypatch.setattr(os, "kill", lambda pid, sig: sent.append((pid, sig)))
+    assert "SIGKILL" in s.end_session(killable(4242), [], force=True)
+    assert sent == [(4242, signal.SIGKILL)]
+
+
+def test_a_blocked_session_is_never_signalled(monkeypatch):
+    import os
+    sent = []
+    monkeypatch.setattr(s, "kill_blocker", lambda *a, **k: "already gone")
+    monkeypatch.setattr(os, "kill", lambda pid, sig: sent.append(pid))
+    assert s.end_session(killable(4242), []) == "nore-b6 not ended: already gone"
+    assert sent == []
+
+
+def test_a_refused_signal_is_reported_not_raised(monkeypatch):
+    import os
+    monkeypatch.setattr(s, "kill_blocker", lambda *a, **k: None)
+
+    def denied(pid, sig):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(os, "kill", denied)
+    assert "not ended" in s.end_session(killable(4242), [])
+
+
+def test_the_confirm_line_names_the_session_and_what_it_is_doing():
+    """Ending a working session throws away the turn in progress, so the status
+    belongs in the question."""
+    text = s.confirm_text(killable(4242, status="working"))
+    assert "nore-b6" in text and "working" in text and "nore" in text
+    assert "y" in text and "n to cancel" in text

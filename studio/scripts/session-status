@@ -11,10 +11,16 @@ CLAUDE_CONFIG_DIR=~/.claude-kf. Every ~/.claude* directory holding a projects/
 folder is therefore queried, and the account is shown when there is more than one.
 
 Status starts from the CLI but is not trusted as-is:
-    waiting  sitting on a permission prompt, needs an answer
-    shell    turn is over, but a background shell keeps the CLI at "busy"
-    idle     finished its turn and parked, waiting for a prompt
-    working  genuinely mid-turn, needs nothing
+    waiting   sitting on a permission prompt, needs an answer
+    shell     turn is over, but a background shell keeps the CLI at "busy"
+    finished  parked within the last ten minutes - a live conversation
+    idle      parked longer than that, cold
+    working   genuinely mid-turn, needs nothing
+
+The CLI has one "idle" for both of the middle two. The split is by time since
+the last transcript write: a session that stopped four minutes ago is a
+conversation waiting on a reply, one that stopped yesterday is a tab left open,
+and they want different things from a reader.
 
 That is also the sort order: whoever is blocked on an answer first, then the
 parked sessions, then the ones working. Working sits last because a session
@@ -51,20 +57,30 @@ Both are snapshots taken on the last status-line render, not live figures.
 The `where` column gives the tmux target of each session, so it can be found by
 hand: `tmux select-window -t studio:3` for `studio:3.0`.
 
-Keys: j/k or arrows to move, r to refresh, q to quit.
+Keys: j/k or arrows to move, r to refresh, x to end the session under the
+cursor (y to confirm, K to force), q to quit.
 """
 
 import curses
 import json
 import os
+import signal
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 POLL_SECONDS = 4
-STATUS_ORDER = {"waiting": 0, "shell": 1, "idle": 2, "working": 3}
-GLYPH = {"waiting": "●", "working": "◐", "idle": "○", "shell": "◑"}
+STATUS_ORDER = {"waiting": 0, "shell": 1, "finished": 2, "idle": 3, "working": 4}
+GLYPH = {"waiting": "●", "working": "◐", "finished": "○",
+         "idle": "◌", "shell": "◑"}
+STATUSES = ("waiting", "shell", "finished", "idle", "working")
+
+# How long a parked session stays "finished" before it is called "idle". Ten
+# minutes is about how long a question stays live: inside it, the answer is
+# still in the reader's head and the session is a conversation; outside it, the
+# session is a tab left open. The CLI reports both as "idle".
+IDLE_AFTER_SECONDS = 600
 
 # Only the statuses that want a human pulse, so movement on screen means
 # "someone is needed" and nothing else. Redrawing is decoupled from polling:
@@ -92,6 +108,11 @@ SNAPSHOTS = DEFAULT_CONFIG / "logs" / "sessions"
 # change what to do next: amber is "finish the task", red is "stop starting things".
 QUOTA_AMBER = 70
 QUOTA_RED = 90
+
+# The quota gauge. Ten cells, so one cell is ten per cent and the thresholds
+# above land on a cell boundary.
+QUOTA_BAR_CELLS = 10
+FULL, FULL_7, FULL_3, EMPTY = "█", "▓", "▒", "░"
 
 # Row colours. Curses' eight basic colours hold no orange, and basic green is
 # brighter than a status that wants nothing deserves, so the 256-colour indexes
@@ -394,6 +415,26 @@ def ago(seconds):
     return f"{seconds // 86400}d"
 
 
+def status_for(reported, finished_turn, age):
+    """The status shown, from the CLI's word, the transcript and the age.
+
+    The CLI says `busy` while a background shell lives on. If the transcript
+    shows the turn is over, the model is not working - say so, and put it in the
+    attention group under waiting. It is its own status rather than idle because
+    a live shell may yet wake the session: it is neither working nor parked.
+
+    `idle` is the CLI's one word for both a session that stopped a minute ago
+    and one parked since yesterday, so it is split on time: see
+    IDLE_AFTER_SECONDS.
+    """
+    if reported == "busy":
+        # "working" is what the CLI's "busy" means to a reader.
+        return "shell" if finished_turn else "working"
+    if reported == "idle" and age < IDLE_AFTER_SECONDS:
+        return "finished"
+    return reported
+
+
 def collect():
     panes = pane_by_pid()
     now = time.time()
@@ -406,17 +447,8 @@ def collect():
                           s.get("sessionId", ""))
         seen = last_activity(path, s.get("startedAt", 0))
         state = transcript_state(path)
-        status = s.get("status", "?")
-        # The CLI says busy while a background shell lives on. If the transcript
-        # shows the turn is over, the model is not working - say so, and put it
-        # in the attention group under waiting. It is its own status rather than
-        # idle because a live shell may yet wake the session: it is neither
-        # working nor parked.
-        if status == "busy" and state and state["finished"]:
-            status = "shell"
-        elif status == "busy":
-            # The CLI's word for it; "working" is what it means to a reader.
-            status = "working"
+        status = status_for(s.get("status", "?"),
+                            bool(state and state["finished"]), now - seen)
         snap = snapshot(s.get("sessionId", ""))
         rows.append(
             {
@@ -432,6 +464,10 @@ def collect():
                 "cwd": s.get("cwd", ""),
                 "name": s.get("name", ""),
                 "kind": s.get("kind", ""),
+                # Carried so a key can signal the session. Read from the row
+                # that was on screen when the key was pressed, never looked up
+                # again afterwards: the list re-sorts every poll.
+                "pid": s.get("pid", 0),
                 "for": now - seen,
             }
         )
@@ -439,6 +475,75 @@ def collect():
     # need nothing; within a status, the most recently active at the top.
     rows.sort(key=lambda r: (STATUS_ORDER.get(r["status"], 9), r["for"]))
     return rows
+
+
+def read_cmdline(pid):
+    """A pid's argv as strings, or None if the process is gone."""
+    try:
+        raw = (Path("/proc") / str(pid) / "cmdline").read_bytes()
+    except OSError:
+        return None
+    return [part for part in raw.decode("utf-8", "replace").split("\0") if part]
+
+
+def kill_blocker(pid, rows, own_pid=None):
+    """Why this pid must not be signalled, or None if it may be.
+
+    Checked immediately before the signal rather than when the key is pressed:
+    the list on screen is up to a poll old, and a pid freed in between can
+    already belong to something else.
+    """
+    if not pid:
+        return "no pid for this session"
+    own_pid = os.getpid() if own_pid is None else own_pid
+    if pid == own_pid or pid in ancestors(own_pid):
+        # Launched from inside a Claude session: that session is this app's
+        # own parent, and ending it would end the app mid-keystroke.
+        return "that is this app's own session"
+    if sum(1 for row in rows if row.get("pid") == pid) > 1:
+        # Background agents can report their parent's pid. Whether this one has
+        # a process of its own is not knowable from here, and the parent must
+        # not be taken down by a key aimed at its agent. Checked before /proc
+        # because it is a fact about the list, not about the process.
+        return "pid %d is shared with another session" % pid
+    argv = read_cmdline(pid)
+    if argv is None:
+        return "already gone"
+    # argv[0]'s basename, not "claude" anywhere in the line: the busiest
+    # short-lived processes on this machine are Claude's own hooks, whose paths
+    # hold the word, and one of those is what a recycled pid would most likely
+    # be. Both real forms pass - `claude` and `/home/bain/.local/bin/claude`.
+    if not argv or os.path.basename(argv[0]) != "claude":
+        return "pid %d is no longer a claude session" % pid
+    return None
+
+
+def end_session(row, rows, force=False, own_pid=None):
+    """Signal one session. Returns the line to report, never raises."""
+    pid = row.get("pid", 0)
+    blocked = kill_blocker(pid, rows, own_pid)
+    label = row.get("name") or ("pid %s" % pid)
+    if blocked:
+        return "%s not ended: %s" % (label, blocked)
+    try:
+        os.kill(pid, signal.SIGKILL if force else signal.SIGTERM)
+    except OSError as err:
+        return "%s not ended: %s" % (label, err.strerror or err)
+    # SIGTERM lets Claude Code shut down on its own, so the row can outlive the
+    # keypress by a moment; the next poll drops it.
+    return "%s sent SIG%s" % (label, "KILL" if force else "TERM")
+
+
+def confirm_text(row):
+    """The confirm line for ending the selected session.
+
+    Names the status as well as the session: ending a `working` one throws away
+    the turn in progress, and that is the whole of what the reader needs to
+    know before answering.
+    """
+    label = row.get("name") or ("pid %s" % row.get("pid", 0))
+    return "end %s - %s, %s?   y · K to force · n to cancel" % (
+        label, row.get("status", "?"), row.get("project", ""))
 
 
 def glyph_for(status, frame):
@@ -524,59 +629,97 @@ def row_text(row, width, show_account, frame=0):
     return text[: max(0, width - 1)]
 
 
-def quota_text(found):
-    """The quota line, with the worst percentage on it.
+def bar(pct):
+    """A ten-cell gauge for a percentage.
+
+    The number is already on the line; the bar is there to be read without
+    reading, so it is coarse on purpose. A part-filled cell is shaded by how
+    full it is - ▓ from seven tenths, ▒ from three - and anything under three
+    per cent of a cell reads as empty, because a sliver drawn as a block would
+    overstate a figure that is nearly nothing.
+    """
+    pct = max(0, min(100, pct or 0))
+    filled = int(pct // (100 // QUOTA_BAR_CELLS))
+    if filled >= QUOTA_BAR_CELLS:
+        return FULL * QUOTA_BAR_CELLS
+    remainder = pct - filled * (100 // QUOTA_BAR_CELLS)
+    part = FULL_7 if remainder >= 7 else FULL_3 if remainder >= 3 else EMPTY
+    return FULL * filled + part + EMPTY * (QUOTA_BAR_CELLS - filled - 1)
+
+
+def window_text(label, pct, reset_ts, time_fmt, now, bars):
+    """One rate limit window: '5h ███████▓░░  78% →18:00'.
+
+    Returns the text and the percentage to colour by, which is zero for a
+    window that has already reset: that figure belongs to a window which is
+    gone, and 99% from an hour ago would read as 99% now.
+    """
+    if reset_ts and reset_ts <= now:
+        return "%s reset" % label, 0
+    text = "%s %s%3d%%" % (label, bar(pct) + "  " if bars else "", pct or 0)
+    # No reset time rather than a wrong one: an unset timestamp would format as
+    # the epoch and read as a real clock time.
+    if reset_ts:
+        text += " →" + time.strftime(time_fmt, time.localtime(reset_ts))
+    return text, pct or 0
+
+
+def quota_line(q, now=None, bars=True):
+    """One account's quota line, and the worst percentage on it.
 
     Five-hour resets are hours away, so they get a clock time; weekly resets
-    are days away, so a weekday is enough. The colour is left to the caller:
-    curses needs a screen before it will hand out a colour pair, and this
-    needs to be readable without one.
+    are days away, so a weekday is enough - except on the last day, where
+    "→Fri" on a Friday reads as next Friday. The colour is left to the caller:
+    curses needs a screen before it will hand out a colour pair, and this needs
+    to be readable without one.
     """
-    now = time.time()
-    worst = 0
-    parts = []
+    now = time.time() if now is None else now
+    five, worst = window_text("5h", q["pct"], q["reset_ts"], "%H:%M", now, bars)
+    parts = [five]
+    if q["weekly_reset_ts"] and q["weekly_reset_ts"] <= now:
+        # An account left unused past its reset keeps last week's figure, and a
+        # high one would otherwise colour the line.
+        parts.append("wk reset")
+    elif q["weekly_pct"] is not None:
+        fmt = "%H:%M" if q["weekly_reset_ts"] - now < 86400 else "%a"
+        week, weekly_worst = window_text("wk", q["weekly_pct"],
+                                         q["weekly_reset_ts"], fmt, now, bars)
+        parts.append(week)
+        worst = max(worst, weekly_worst)
+    return "{:<5} {}".format(q["account"][:5], "    ".join(parts)), worst
+
+
+def quota_lines(found, width=0, now=None):
+    """One line per account, each with the worst percentage on it.
+
+    A line of its own per account, because a gauge is only readable at a glance
+    if it starts in the same column every time. A line that does not fit is
+    rebuilt without its bars rather than clipped: the percentage is the fact,
+    the bar is only the glance.
+    """
+    lines = []
     for q in found:
-        if q["reset_ts"] and q["reset_ts"] <= now:
-            # Window rolled over since the snapshot: the figure is the old one.
-            five = "5h reset"
-        else:
-            five = f"5h {q['pct']}%"
-            # No reset time rather than a wrong one: an unset timestamp would
-            # format as the epoch and read as a real clock time.
-            if q["reset_ts"]:
-                five += " \u2192" + time.strftime("%H:%M", time.localtime(q["reset_ts"]))
-            worst = max(worst, q["pct"] or 0)
-        week = ""
-        if q["weekly_reset_ts"] and q["weekly_reset_ts"] <= now:
-            # Same as the five-hour window: a week that has rolled over since
-            # the snapshot leaves last week's figure in the file. An account
-            # left unused past its reset would otherwise colour the whole line.
-            week = " \u00b7 wk reset"
-        elif q["weekly_pct"] is not None:
-            week = f" \u00b7 wk {q['weekly_pct']}%"
-            if q["weekly_reset_ts"]:
-                # A weekday is enough for a reset days out, but "\u2192Fri" on a
-                # Friday reads as next Friday, so the last day gets a clock time.
-                fmt = "%H:%M" if q["weekly_reset_ts"] - now < 86400 else "%a"
-                week += " \u2192" + time.strftime(fmt, time.localtime(q["weekly_reset_ts"]))
-            worst = max(worst, q["weekly_pct"])
-        parts.append(f"{q['account']} {five}{week}")
-    return "   ".join(parts), worst
+        text, worst = quota_line(q, now)
+        if width and len(text) > width - 1:
+            text, worst = quota_line(q, now, bars=False)
+        lines.append((text, worst))
+    return lines
 
 
-def draw(stdscr, rows, cursor, refreshed, quota=(), frame=0):
+def draw(stdscr, rows, cursor, refreshed, quota=(), frame=0, prompt=""):
     stdscr.erase()
     height, width = stdscr.getmaxyx()
 
     counts = {name: sum(1 for r in rows if r["status"] == name)
-              for name in ("waiting", "shell", "idle", "working")}
+              for name in STATUSES}
     waiting = counts["waiting"]
 
     accounts = sorted({r["account"] for r in rows})
-    # A zero shell count is dead space, like the account column.
-    tally = " · ".join(f"{counts[n]} {n}"
-                       for n in ("waiting", "shell", "idle", "working")
-                       if n != "shell" or counts["shell"])
+    # A zero count is dead space, like the account column - but waiting, idle
+    # and working are the shape of the day and read as a shape, so they stay
+    # even at nothing. Only the two conditional statuses drop out.
+    tally = " · ".join(f"{counts[n]} {n}" for n in STATUSES
+                       if counts[n] or n not in ("shell", "finished"))
     head = f"{len(rows)} sessions   {tally}"
     stamp = f"{ago(time.time() - refreshed)} ago"
     if len(accounts) > 1:
@@ -592,13 +735,17 @@ def draw(stdscr, rows, cursor, refreshed, quota=(), frame=0):
                                     else 0))
 
     first_row = 1
-    if quota and height > 2:
-        text, worst = quota_text(quota)
+    # One line per account, each coloured by its own worst window: an account
+    # at 90% is the thing that stops work whatever the other one is doing.
+    for text, worst in (quota_lines(quota, width) if quota else []):
+        # Never the whole screen: the rows are what the app is for.
+        if first_row >= min(height - 2, 4):
+            break
         attr = (curses.color_pair(1) if worst >= QUOTA_RED
                 else curses.color_pair(2) if worst >= QUOTA_AMBER
                 else curses.A_DIM)
-        stdscr.addnstr(1, 0, text.ljust(width - 1), width - 1, attr)
-        first_row = 2
+        stdscr.addnstr(first_row, 0, text.ljust(width - 1), width - 1, attr)
+        first_row += 1
 
     # The legend sits directly over the rows it names. Dim, never reverse:
     # reverse is the cursor.
@@ -618,14 +765,25 @@ def draw(stdscr, rows, cursor, refreshed, quota=(), frame=0):
         text = row_text(row, width, len(accounts) > 1, frame)
         # Working is green because it needs nothing; idle is orange because a
         # session parked with no prompt is the one that may want picking up.
+        # Orange on finished, grey on idle: a session parked in the last ten
+        # minutes is a conversation to pick up, one parked longer is a tab left
+        # open. Green on working, which needs nothing.
         attr = curses.color_pair(
-            {"waiting": 1, "shell": 4, "idle": 6, "working": 5}.get(
+            {"waiting": 1, "shell": 4, "finished": 6, "working": 5}.get(
                 row["status"], 3))
+        if row["status"] == "idle":
+            attr |= curses.A_DIM
         if selected:
             attr |= curses.A_REVERSE
         stdscr.addnstr(line, 0, text.ljust(width - 1), width - 1, attr)
 
-    if (rows and cursor is not None and cursor < len(rows)
+    # A question has to be readable to be answered, so it takes the bottom line
+    # whatever is there - over a row on a full screen, where the working
+    # directory would have been left out altogether.
+    if prompt:
+        stdscr.addnstr(height - 1, 0, prompt.ljust(width - 1), width - 1,
+                       curses.color_pair(1) | curses.A_BOLD)
+    elif (rows and cursor is not None and cursor < len(rows)
             and height > len(rows) + first_row + 1):
         stdscr.addnstr(height - 1, 0, rows[cursor]["cwd"][: width - 1], width - 1,
                        curses.A_DIM)
@@ -652,6 +810,9 @@ def main(stdscr):
     # always only read.
     cursor = None
     frame = 0
+    # The outcome of the last key that had one, shown on the bottom line until
+    # the next keypress.
+    message = ""
 
     while True:
         # Nothing moving means nothing to animate, so sit on the poll interval
@@ -661,10 +822,14 @@ def main(stdscr):
 
         if cursor is not None:
             cursor = max(0, min(cursor, max(0, len(rows) - 1)))
-        draw(stdscr, rows, cursor, refreshed, quota, frame)
+        draw(stdscr, rows, cursor, refreshed, quota, frame, message)
 
         key = stdscr.getch()
         frame += 1
+        # -1 is the timeout firing, not a keypress: the message survives a
+        # redraw and goes on the first thing the reader actually does.
+        if key != -1:
+            message = ""
         if key in (ord("q"), 27):
             return
         if key in (ord("j"), curses.KEY_DOWN):
@@ -675,6 +840,21 @@ def main(stdscr):
             cursor = 0
         elif key == ord("G"):
             cursor = len(rows) - 1
+        elif key == ord("x") and cursor is not None and cursor < len(rows):
+            # The row as it is on screen, not rows[cursor] read again after the
+            # answer: the list re-sorts on every poll, and a session that
+            # finished its turn in between would move under the cursor.
+            target = rows[cursor]
+            draw(stdscr, rows, cursor, refreshed, quota, frame,
+                 confirm_text(target))
+            stdscr.timeout(-1)
+            answer = stdscr.getch()
+            if answer in (ord("y"), ord("Y"), ord("K")):
+                message = end_session(target, rows, force=answer == ord("K"))
+                # Show the row going, rather than leaving it until the poll.
+                refreshed = 0
+            else:
+                message = "cancelled"
 
         if key == ord("r") or time.time() - refreshed >= POLL_SECONDS:
             rows = collect()

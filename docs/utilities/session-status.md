@@ -2,7 +2,7 @@
 tags: [utility, terminal, tmux, claude]
 command: studio/scripts/session-status
 invoke: tmux window `sessions`
-description: Dense always-on list of every Claude Code session on the machine, sorted by which one needs Mark first, under a column legend, showing each one's tmux target, model, context size and what it is working on, over a quota header for every account
+description: Dense always-on list of every Claude Code session on the machine, sorted by which one needs Mark first, under a column legend, showing each one's tmux target, model, context size and what it is working on, over a quota header for every account - and ends a session under the cursor
 ---
 
 # session-status
@@ -12,19 +12,21 @@ account**: its status, which tmux pane it is in, its project, the model it is on
 context it is holding, how long it has been in that state, and what it is working on - under a
 header giving each account's five-hour and weekly quota, over a legend naming each column.
 Sorted blocked first, then the parked sessions, then the ones working - `waiting`, `shell`,
-`idle`, `working` - and within a status, most recently active first. Working sits last because
-a session mid-turn is asking for nothing, while an idle one may be waiting to be picked up.
+`finished`, `idle`, `working` - and within a status, most recently active first. Working sits
+last because a session mid-turn is asking for nothing, while a parked one may be waiting to be
+picked up. A session can also be ended from the list with `x`.
 
 ```
-12 sessions   1 waiting · 1 shell · 9 idle · 1 working   bain 10 · kf 2     1s ago
-bain 5h 42% →22:20 · wk 64% →Tue   kf 5h 4% →23:40 · wk 11% →Sun
+12 sessions   1 waiting · 1 shell · 2 finished · 7 idle · 1 working   bain 10 · kf 2     1s ago
+bain  5h ████░░░░░░   42% →22:20    wk ██████▒░░░   64% →Tue
+kf    5h ▒░░░░░░░░░    4% →23:40    wk █░░░░░░░░░   11% →Sun
   status   acct  where         project                  model   ctx ctx%   last  title
 ● waiting  bain  mwe:1.1       middlewayeducation        o5.5  118k  12%    12m  Passiko project setup
 ◑ shell    bain  studio:1.0    Work                      o5.5  282k  28%    54m  Invoices bookkeeping
-○ idle     bain  infra:0.1     bain-studio (bg)          s5.5   31k   3%     7m  -
-○ idle     kf    kf:0.0        kf-21                       o5   82k   8%    49m  Ticket reply directly
-○ idle     kf    KF:1.0        kf-21                     o5.5  168k  17%    49m  Budget update
-○ idle     bain  ebiz:0.0      ebiz-global               s5.5  103k  10%    53m  EBiz Japan email migration
+○ finished bain  infra:0.1     bain-studio (bg)          s5.5   31k   3%     7m  -
+◌ idle     kf    kf:0.0        kf-21                       o5   82k   8%    49m  Ticket reply directly
+◌ idle     kf    KF:1.0        kf-21                     o5.5  168k  17%    49m  Budget update
+◌ idle     bain  ebiz:0.0      ebiz-global               s5.5  103k  10%    53m  EBiz Japan email migration
 ◴ working  bain  infra:0.0     bain-studio                 o5  159k  16%     3s  Session dashboard rebuild
 ```
 
@@ -43,17 +45,37 @@ account.
 
 ## The quota header
 
-The second line is the rate limit of every account: the five-hour window with the clock time it
-resets, and the weekly window with the day it resets. It is the figure that decides whether to
-start something or finish what is open, and it belongs next to the sessions that are spending
-it.
+Under the header sits **one line per account**: the five-hour window with the clock time it
+resets, and the weekly window with the day it resets, each behind a ten-cell gauge. It is the
+figure that decides whether to start something or finish what is open, and it belongs next to
+the sessions that are spending it.
 
 ```
-bain 5h 42% →22:20 · wk 64% →Tue   kf 5h 4% →23:40 · wk 11% →Sun
+bain  5h ████░░░░░░   42% →22:20    wk ██████▒░░░   64% →Tue
+kf    5h ▒░░░░░░░░░    4% →23:40    wk █░░░░░░░░░   11% →Sun
 ```
 
-The line is dim until it matters: amber from 70%, red from 90%, taking whichever is worst of
-either window of either account, since any one of them can be the thing that stops work.
+Each account gets its own line so the gauge starts in the same column every time, which is the
+whole of what makes it readable without reading. **Each line is coloured by its own worst
+window** - dim until it matters, amber from 70%, red from 90% - because an account at 90% is
+what stops work whatever the other one is doing. Three accounts' lines fit at most; beyond that
+the rows win, since they are what the app is for.
+
+The gauge is coarse on purpose: ten cells, one per ten per cent, so the two thresholds land on
+a cell boundary. A part-filled cell is shaded by how full it is - `▓` from seven tenths of a
+cell, `▒` from three - and under three per cent of a cell it reads as empty, because a sliver
+drawn as a full block would overstate a figure that is nearly nothing. The number is on the
+line regardless; the bar is only there to be read at a glance.
+
+On a pane too narrow for the bars, the line is rebuilt without them rather than clipped - the
+percentage is the fact, the bar is the glance:
+
+```
+bain  5h  42% →22:20    wk  64% →Tue
+```
+
+A window that has already reset gets no bar either: drawing one for a dead figure would state
+it at a glance, which is worse than stating it in words.
 
 Where a window has already reset since the figure was taken, the percentage is a dead number
 from a window that is gone, so the line says `5h reset` or `wk reset` rather than quoting it,
@@ -71,7 +93,8 @@ before you read a word:
 |---|---|---|
 | `waiting` | pulses every tick - glyph swaps with `◦` | red |
 | `shell` | pulses every third tick, a slower breath | cyan |
-| `idle` | still | orange |
+| `finished` | still, `○` | orange |
+| `idle` | still, `◌` | grey, dimmed |
 | `working` | spins clockwise, `◴ ◷ ◶ ◵` | green |
 
 Pulsing is reserved for the two statuses that want a human; `working` spins instead, so work in
@@ -79,11 +102,12 @@ progress is visibly alive without imitating them. The spinner's quadrants are de
 distinct from `◐` (working at rest) and `◑` (shell) so no status can impersonate another
 mid-cycle - a unit test asserts it.
 
-Green on `working` and orange on `idle` say which rows need reading: a session mid-turn needs
-nothing, a parked one may be waiting for a prompt. Orange is the 256-colour index 208, with
+Green on `working` and orange on `finished` say which rows need reading: a session mid-turn
+needs nothing, one that parked in the last ten minutes may be waiting for a prompt. `idle` is
+grey and dimmed, because a session parked longer than that is not asking anything today. Orange is the 256-colour index 208, with
 yellow as the fallback on an eight-colour terminal; green is index 71, a muted one rather than
-the basic green. The quota header keeps its own amber on colour pair 2, so recolouring the rows
-does not touch it.
+the basic green. The quota lines keep their own amber on colour pair 2, so recolouring the rows
+does not touch them.
 
 Redrawing is decoupled from polling. The screen ticks every 0.5s while anything is moving,
 while `claude agents --json` is still only called every 4s - and with every session parked the
@@ -98,11 +122,70 @@ the pulse is driven by the redraw loop instead.
 | `j` / `k` / arrows | move - and summon the cursor, which is hidden until first used |
 | `r` | refresh now |
 | `g` / `G` | top / bottom |
+| `x` | end the session under the cursor - `y` to confirm, `K` to force, anything else cancels |
 | `q` | quit |
 
 There is no cursor on launch. It appears on the first `j`/`k` and brings the selected
 session's working directory up on the bottom line; until then nothing is highlighted, because a
 reversed top row reads as a selection on a screen that is almost always only read.
+
+## `finished` and `idle`, the two halves of the CLI's one word
+
+`claude agents --json` reports one `idle` for both a session that stopped a minute ago and one
+parked since yesterday. They want different things from a reader, so the status is split on
+time since the last transcript write, at **ten minutes** (`IDLE_AFTER_SECONDS`):
+
+- **`finished`**, orange, `○` - parked inside the last ten minutes. A live conversation: the
+  question it ended on is still in your head, and it is the likeliest row to pick up.
+- **`idle`**, grey and dimmed, `◌` - parked longer. A tab left open. It is still listed, because
+  it is still holding context and quota, but it is not asking for anything.
+
+Ten minutes is roughly how long a question stays live. Both are still - neither wants a human
+urgently enough to pulse - so the glyph and the colour are the only thing between them, and a
+unit test holds them apart. `finished` sorts above `idle`, both below the attention group.
+
+The split is only ever a relabelling of `idle`: `waiting` and the two `busy` statuses are
+decided first and never reclassified by age, however old they are.
+
+## Ending a session
+
+`x` ends the session under the cursor. It asks first, on the bottom line, naming the session,
+its status and its project - ending a `working` one throws away the turn in progress, so the
+status belongs in the question:
+
+```
+end nore-b6 - idle, nore?   y · K to force · n to cancel
+```
+
+`y` sends **SIGTERM**, which lets Claude Code shut down on its own. `K` sends SIGKILL, for a
+session that will not go. Anything else cancels, Esc included. The prompt takes the bottom line
+over a row if it has to: a question has to be readable to be answered.
+
+The pid is read from the row that was on screen when the key was pressed, never looked up again
+after the answer - the list re-sorts on every poll, and a session that finished its turn in
+between would move under the cursor. The signal is then refused unless the target still checks
+out, immediately before it is sent:
+
+| Refused when | Why |
+|---|---|
+| `/proc/<pid>` is gone | the session ended between the poll and the keypress |
+| `argv[0]` of `/proc/<pid>/cmdline` is not `claude` | the pid was recycled in that window. The basename of `argv[0]` decides it, not the word appearing anywhere on the line: the busiest short-lived processes here are Claude's own hooks, whose paths hold it, and one of those is what a recycled pid would most likely be |
+| another row reports the same pid | background agents can report their parent's pid, and whether this one has a process of its own is not knowable from here - the parent must not be taken down by a key aimed at its agent |
+| the pid is this app's own session or an ancestor of it | launched from inside a Claude session, ending it would end the app mid-keystroke |
+
+The refusal is reported on the bottom line, where the confirmation was. Nothing is signalled
+twice and no state is kept between keypresses, so the force option is a second answer rather
+than a second press.
+
+**Ending a session does not lose it.** The transcript stays, so `claude --resume` in that
+directory brings it back; a session on the second account needs
+`CLAUDE_CONFIG_DIR=~/.claude-kf claude --resume`.
+
+Killing the tmux pane or the tmux session instead would be the obvious alternative and is
+worse: a pane often holds a dev server or a shell beside the Claude process, and
+`tmux kill-session` would take those with it. Sending the signal to the pid touches only the
+session. `tmux send-keys "/exit"` was also rejected - any half-typed prompt in the input gets
+the text appended to it instead.
 
 The app does not switch windows for you. The `where` column is the tmux target, so
 `studio:3.0` is reached with `tmux select-window -t studio:3`, or by its number from the
@@ -286,6 +369,9 @@ Run it directly with `studio/scripts/session-status`. Pure stdlib, no dependenci
 - Local machine only. Cloud sessions are not covered.
 - One Unix user. Sessions belonging to another OS user are not visible, and `/proc` and
   `tmux list-panes` would not reach them anyway.
-- Read-only. It shows where a session is; it does not switch to it. Jumping by key was
-  dropped deliberately - `tmux switch-client` moves whichever client the app runs in, which
-  with several attached clients is not reliably the one in front of you.
+- It shows where a session is; it does not switch to it. Jumping by key was dropped
+  deliberately - `tmux switch-client` moves whichever client the app runs in, which with
+  several attached clients is not reliably the one in front of you. Ending a session with `x`
+  is the one thing it does other than read.
+- `x` reaches only sessions owned by this Unix user, like the rest of the app, and only local
+  ones. A cloud session is not listed and cannot be ended from here.
