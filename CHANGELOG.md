@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Copied tasks get their own Local ID.** A duplicated task or a recurrence arrives carrying the original's Local ID; sync now leaves the ID on the oldest task and gives each copy the next free one, written back to Asana. Collisions already in `asana-ids.json` are fixed on the next sync.
+
 ## [2.20.0] - 2026-11-25
 
 ### Changed
