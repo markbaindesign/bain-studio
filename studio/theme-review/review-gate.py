@@ -570,24 +570,36 @@ def check_claims(notes_text, comment_path, granted, pre_submission=False):
     return rows
 
 
-def check_posting(mirror, theme_name, version, pre_submission=False):
+def posting_title(title, theme_name, version):
+    """Is this the review's sign-off and posting task? Any title carrying "sign off
+    the", the theme name, the version and "review" counts, in any order and case: the
+    current "Sign off the Quill Press 1.2.0 review and post the comment on Trac" and
+    the old prefixed "Quill Press: sign off the 1.2.0 review" alike (BSTD-922)."""
+    t = title.lower()
+    return ("sign off the" in t and "review" in t and theme_name.lower() in t
+            and re.search(r"(?<![\w.])%s(?![\w]|\.\d)" % re.escape(version.lower()), t) is not None)
+
+
+def check_posting(mirror, theme_name, version, pre_submission=False, already_posted=False):
+    name = "sign-off and posting task"
     if pre_submission:
         # The studio's own theme, reviewed before it is submitted: there is no Trac
         # ticket to post to, so no sign-off and posting task either.
-        return [Row("posting", "sign-off and posting task", True,
-                    "pre-submission review, no Trac ticket", na=True)]
+        return [Row("posting", name, True, "pre-submission review, no Trac ticket", na=True)]
+    if already_posted:
+        # The comment is on Trac already, so no task is waiting to post it.
+        return [Row("posting", name, True, "comment already posted", na=True)]
     try:
         text = mirror.read_text()
     except FileNotFoundError:
-        return [Row("posting", "sign-off and posting task", False, "no mirror at %s" % mirror)]
-    want = "%s: sign off the %s review" % (theme_name, version)
+        return [Row("posting", name, False, "no mirror at %s" % mirror)]
     hit = None
     for line in text.splitlines():
-        if line.startswith("### ") and want.lower() in line.lower():
+        if line.startswith("### ") and posting_title(line, theme_name, version):
             hit = line[4:].split(" ", 1)[0]
             break
-    return [Row("posting", "sign-off and posting task", hit is not None,
-                hit or "no task titled '%s ...'" % want)]
+    return [Row("posting", name, hit is not None,
+                hit or "no task titled 'Sign off the %s %s review ...'" % (theme_name, version))]
 
 
 # --------------------------------------------------------------------------
@@ -595,7 +607,7 @@ def check_posting(mirror, theme_name, version, pre_submission=False):
 # --------------------------------------------------------------------------
 
 def run_gate(notes_path, zip_path, comment_path, evidence, mirror, get=fetch,
-             pre_submission=False):
+             pre_submission=False, already_posted=False):
     notes_path = Path(notes_path)
     stem = notes_path.stem
     notes_text = notes_path.read_text()
@@ -617,7 +629,8 @@ def run_gate(notes_path, zip_path, comment_path, evidence, mirror, get=fetch,
     rows += check_notes(secs, a11y)
     granted = "full" if all(r.ok for r in rows) else "partial"
     rows += check_claims(notes_text, Path(comment_path), granted, pre_submission)
-    rows += check_posting(Path(mirror), header.get("theme name", ""), version, pre_submission)
+    rows += check_posting(Path(mirror), header.get("theme name", ""), version, pre_submission,
+                          already_posted)
     postable = all(r.ok for r in rows if r.group in POSTING)
     return {
         "theme": header.get("theme name", ""),
@@ -709,6 +722,8 @@ def main(argv=None):
     ap.add_argument("--mirror")
     ap.add_argument("--handover-json", help="write the handover JSON fragment here")
     ap.add_argument("--handover", help="update this handover page's data block in place")
+    ap.add_argument("--already-posted", action="store_true",
+                    help="the review comment is already on Trac: no posting task is needed")
     ap.add_argument("--pre-submission", action="store_true",
                     help="the studio's own theme, before submission: no Trac ticket, so the "
                          "posting row is n/a and the verdict is 'ready to submit'")
@@ -730,7 +745,8 @@ def main(argv=None):
     evidence = Path(a.evidence) if a.evidence else reports / "evidence"
     mirror = Path(a.mirror) if a.mirror else project / "asana-mirror.md"
 
-    result = run_gate(notes, zip_path, comment, evidence, mirror, pre_submission=a.pre_submission)
+    result = run_gate(notes, zip_path, comment, evidence, mirror, pre_submission=a.pre_submission,
+                      already_posted=a.already_posted)
     print("review gate: %s %s (%s%s)" % (result["theme"], result["version"], result["shape"],
                                          ", accessibility-ready" if result["accessibility_ready"] else ""))
     for r in result["rows"]:

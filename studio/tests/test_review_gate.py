@@ -331,6 +331,42 @@ def test_posting_task_required(tmp_path):
     assert "sign-off and posting task" in failed(r)
 
 
+def _posting_row(tmp_path, title, **kw):
+    notes, z, comment, ev, mirror = build(tmp_path, posting=False)
+    mirror.write_text("## TO DO\n\n### WPTR-901 \u2014 %s\n" % title)
+    r = gate.run_gate(notes, z, comment, ev, mirror, get=stub, **kw)
+    return [x for x in r["rows"] if x.group == "posting"][0], r
+
+
+def test_posting_task_found_under_the_no_prefix_titles(tmp_path):
+    # BSTD-922: the titles posting tasks have had since the no-prefix rule.
+    for i, title in enumerate((
+            "Sign off the Quill Press 1.2.0 review and post the comment on Trac",
+            "Sign off the Quill Press 1.2.0 review, post the approval on Trac and set approved",
+            "Quill Press: sign off the 1.2.0 review and post the comment on Trac")):
+        (tmp_path / str(i)).mkdir()
+        row, r = _posting_row(tmp_path / str(i), title)
+        assert row.ok and row.detail == "WPTR-901", title
+        assert r["postable"]
+
+
+def test_posting_task_must_name_this_theme_and_version(tmp_path):
+    for i, title in enumerate((
+            "Sign off the Quill Press 1.2.1 review and post the comment on Trac",
+            "Sign off the Quill Press 1.2.0.1 review and post the comment on Trac",
+            "Sign off the Other Theme 1.2.0 review and post the comment on Trac")):
+        (tmp_path / str(i)).mkdir()
+        row, _ = _posting_row(tmp_path / str(i), title)
+        assert not row.ok, title
+
+
+def test_already_posted_needs_no_posting_task(tmp_path):
+    notes, z, comment, ev, mirror = build(tmp_path, posting=False)
+    r = gate.run_gate(notes, z, comment, ev, mirror, get=stub, already_posted=True)
+    row = [x for x in r["rows"] if x.group == "posting"][0]
+    assert row.ok and row.na and r["postable"]
+
+
 def test_template_skeleton_has_every_section():
     text = (_DIR / "review-template.md").read_text()
     m = re.search(r"## Internal notes.*?```\n(.*?)```", text, re.S)
@@ -379,7 +415,7 @@ def test_handover_fragment_and_page(tmp_path):
 def test_cli_exit_status(tmp_path, monkeypatch):
     notes, z, comment, ev, mirror = build(tmp_path)
     monkeypatch.setattr(gate, "fetch", stub)
-    monkeypatch.setattr(gate.run_gate, "__defaults__", (stub, False))
+    monkeypatch.setattr(gate.run_gate, "__defaults__", (stub, False, False))
     assert gate.main([str(notes), "--zip", str(z), "--mirror", str(mirror)]) == 0
     (ev / ("%s-msgfmt.json" % STEM)).unlink()
     assert gate.main([str(notes), "--zip", str(z), "--mirror", str(mirror)]) == 1
@@ -452,7 +488,7 @@ def test_normal_review_handover_keeps_its_ticket(tmp_path):
 
 def test_cli_pre_submission(tmp_path, monkeypatch, capsys):
     notes, z, comment, ev, mirror = build(tmp_path, posting=False)
-    monkeypatch.setattr(gate.run_gate, "__defaults__", (stub, False))
+    monkeypatch.setattr(gate.run_gate, "__defaults__", (stub, False, False))
     assert gate.main([str(notes), "--zip", str(z), "--mirror", str(mirror)]) == 1
     assert "ready to post: no" in capsys.readouterr().out
     assert gate.main([str(notes), "--zip", str(z), "--mirror", str(mirror), "--pre-submission"]) == 0

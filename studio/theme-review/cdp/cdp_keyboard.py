@@ -13,6 +13,17 @@ import urllib.request
 
 import websocket
 
+def free_port():
+    """A port nothing is listening on, so concurrent runs each get their own
+    browser rather than attaching to another run's (BSTD-922)."""
+    import socket
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+PORT = free_port()
+
 URL = sys.argv[1]
 OUT = sys.argv[2]
 WIDTH, HEIGHT = 390, 844
@@ -20,7 +31,7 @@ WIDTH, HEIGHT = 390, 844
 proc = subprocess.Popen(
     ["chromium-browser", "--headless", "--disable-gpu", "--no-sandbox",
      "--ignore-certificate-errors", "--hide-scrollbars",
-     "--remote-debugging-port=9334", "--window-size=%d,%d" % (WIDTH, HEIGHT),
+     "--remote-debugging-port=%d" % PORT, "--window-size=%d,%d" % (WIDTH, HEIGHT),
      "about:blank"],
     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
 )
@@ -28,7 +39,7 @@ proc = subprocess.Popen(
 ws_url = None
 for _ in range(50):
     try:
-        for t in json.load(urllib.request.urlopen("http://127.0.0.1:9334/json")):
+        for t in json.load(urllib.request.urlopen("http://127.0.0.1:%d/json" % PORT)):
             if t.get("type") == "page":
                 ws_url = t["webSocketDebuggerUrl"]
         if ws_url:
