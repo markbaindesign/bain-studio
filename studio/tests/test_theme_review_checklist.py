@@ -26,7 +26,7 @@ def test_item_counts_are_pinned():
     req = cl.live(DATA, "requirement")
     rec = cl.live(DATA, "recommendation")
     assert (len(req), len(rec)) == (212, 36)
-    assert DATA["version"] == "1.0.0"
+    assert DATA["version"] == "1.0.1"
 
 
 def test_every_required_page_section_has_items():
