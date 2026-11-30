@@ -97,6 +97,8 @@ It also writes the sweeps that `checklist.json` items name, one file each:
 starts with its location (`path` or `path:line`); `disallowed-files`, `style-headers`
 and `images` also carry `by_key`, one list per checklist entry. `theme-sweep.py check`
 writes `theme-check` the same way, from Theme Check's REQUIRED lines.
+The gettext sweep reads inline markup, block comment attributes and string literals that
+are echoed, printed or returned as markup; it does not read heredocs.
 
 ## Requirement tables - `checklist.py`
 

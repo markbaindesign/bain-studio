@@ -54,6 +54,10 @@ import zipfile
 from datetime import date
 from pathlib import Path, PurePosixPath
 
+# The scripts run under `python3 -I`, which leaves this folder off the import path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import checklist  # noqa: E402
+
 TOOL = "tier2.py"
 CHECKS = ("main-landmark", "local-fonts", "msgfmt", "images", "block-delimiters",
           "print-stylesheet", "untranslated-text", "email-domains", "resource-inventory",
@@ -63,17 +67,7 @@ BLOCK_DIRS = ("templates/", "parts/", "patterns/")
 SCREENSHOT_MAX = (1200, 900)
 
 
-def zip_files(zip_path):
-    """{relative path: bytes} for every file in the zip, the top folder removed."""
-    out = {}
-    with zipfile.ZipFile(zip_path) as z:
-        for info in z.infolist():
-            if info.is_dir():
-                continue
-            parts = PurePosixPath(info.filename).parts
-            rel = "/".join(parts[1:]) if len(parts) > 1 else parts[0]
-            out[rel] = z.read(info)
-    return out
+zip_files = checklist.zip_files
 
 
 def text(data):
@@ -449,44 +443,129 @@ def line_of(src, pos):
     return src.count("\n", 0, pos) + 1
 
 
-PHP_BLOCK_RE = re.compile(r"<\?(?:php|=)?(.*?)(?:\?>|\Z)", re.S)
+PHP_BLOCK_RE = re.compile(r"<\?(php|=)?(.*?)(?:\?>|\Z)", re.S)
+BLOCK_COMMENT_RE = re.compile(r"<!--\s*wp:([a-z][\w/-]*)\s+(\{.*?\})\s*/?-->", re.S)
 HTML_SKIP_RE = re.compile(r"<!--.*?-->|<script\b.*?</script>|<style\b.*?</style>", re.S | re.I)
 TAG_RE = re.compile(r"<[^>]*>", re.S)
-ATTR_RE = re.compile(r"\b(alt|title|aria-label|placeholder|value)\s*=\s*(['\"])([^'\"<>]*?)\2", re.I)
-ECHO_RE = re.compile(r"\b(?:echo|print)\s+(['\"])((?:\\.|(?!\1).)*)\1", re.S)
+OPEN_TAG_RE = re.compile(r"<[A-Za-z][\w-]*\b[^>]*>", re.S)
+ATTR_RE = re.compile(r"""([A-Za-z][\w-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
+TEXT_ATTRS = {"alt", "title", "aria-label", "placeholder"}
+BUTTON_RE = re.compile(r"""\btype\s*=\s*['"]?(?:submit|button|reset)\b""", re.I)
+BLOCK_TEXT_KEYS = {"label", "alt", "title", "placeholder", "content", "caption", "text", "buttonText",
+                   "linkText", "description", "ariaLabel"}
+STRING_RE = re.compile(r"""'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)\"""", re.S)
+GETTEXT_RE = re.compile(r"\b(?:__|_e|_x|_ex|_n|_nx|_n_noop|_nx_noop|esc_html__|esc_html_e|esc_html_x|"
+                        r"esc_attr__|esc_attr_e|esc_attr_x|translate)\s*\(")
+OUTPUT_RE = re.compile(r"^\s*(echo|print|printf|vprintf|return)\b")
 VISIBLE_RE = re.compile(r"[^\W_]", re.U)
 
 
-def _visible(s):
+def _strip_text(s):
     s = html.unescape(TAG_RE.sub(" ", s))
-    s = re.sub(r"%\d*\$?[sd]|\{[^}]*\}", " ", s)
-    return VISIBLE_RE.search(s) is not None
+    return re.sub(r"%\d*\$?[sdf]|\{[^}]*\}", " ", s)
+
+
+def _visible(s):
+    return VISIBLE_RE.search(_strip_text(s)) is not None
+
+
+def _wordlike(lit):
+    """A PHP string literal that reads as text rather than a slug, class or key:
+    markup, a space between words, a capital, a non-ASCII letter or a currency sign."""
+    t = _strip_text(lit).strip()
+    return VISIBLE_RE.search(t) is not None and (
+        TAG_RE.search(lit) or re.search(r"\w\s+\w", t) or re.search(r"[A-Z]", t) or re.search(r"[^\x00-\x7f]", t)
+        or re.search(r"[$€£¥]\s*\d|\d\s*[$€£¥]", t))
+
+
+def _blank_calls(code):
+    """code with every gettext call, arguments and all, replaced by spaces."""
+    out = list(code)
+    for m in GETTEXT_RE.finditer(code):
+        depth, i, q = 1, m.end(), None
+        while i < len(code) and depth:
+            c = code[i]
+            if q:
+                if c == "\\":
+                    i += 1
+                elif c == q:
+                    q = None
+            elif c in "'\"":
+                q = c
+            elif c == "(":
+                depth += 1
+            elif c == ")":
+                depth -= 1
+            i += 1
+        for j in range(m.start(), i):
+            if out[j] != "\n":
+                out[j] = " "
+    return "".join(out)
+
+
+def _statements(code):
+    """(offset, statement) for each `;`-separated statement, quotes respected."""
+    start, i, q = 0, 0, None
+    while i < len(code):
+        c = code[i]
+        if q:
+            if c == "\\":
+                i += 1
+            elif c == q:
+                q = None
+        elif c in "'\"":
+            q = c
+        elif c == ";":
+            yield start, code[start:i]
+            start = i + 1
+        i += 1
+    if code[start:].strip():
+        yield start, code[start:]
 
 
 def untranslated_in(src):
     """[(offset, text)] of visible text in one PHP file that does not go through gettext:
-    text between PHP blocks (and its translatable attributes), and string literals that
-    are echoed or printed directly."""
+    text and text attributes in the inline markup, text attributes of block comments,
+    and string literals that are echoed, printed or returned as markup. Heredocs are
+    not read."""
     out = []
-    # Blank every PHP block, keeping offsets, to leave only the inline markup.
+    # Inline markup: every PHP block blanked, offsets kept.
     markup = PHP_BLOCK_RE.sub(lambda m: " " * len(m.group(0)), src)
-    markup = HTML_SKIP_RE.sub(lambda m: " " * len(m.group(0)), markup)
-    for m in ATTR_RE.finditer(markup):
-        if m.group(1).lower() == "value" and not re.search(r"type\s*=\s*['\"](?:submit|button)", markup[max(0, m.start() - 120):m.start()], re.I):
+    for m in BLOCK_COMMENT_RE.finditer(markup):
+        try:
+            attrs = json.loads(m.group(2))
+        except ValueError:
             continue
-        if _visible(m.group(3)):
-            out.append((m.start(3), "%s=\"%s\"" % (m.group(1), m.group(3).strip())))
+        for k, v in attrs.items() if isinstance(attrs, dict) else []:
+            if k in BLOCK_TEXT_KEYS and isinstance(v, str) and _visible(v):
+                out.append((m.start(2), 'wp:%s %s="%s"' % (m.group(1), k, v.strip())))
+    markup = HTML_SKIP_RE.sub(lambda m: " " * len(m.group(0)), markup)
+    for tag in OPEN_TAG_RE.finditer(markup):
+        button = BUTTON_RE.search(tag.group(0)) is not None
+        for a in ATTR_RE.finditer(tag.group(0)):
+            name, val = a.group(1).lower(), a.group(2) if a.group(2) is not None else a.group(3)
+            if (name in TEXT_ATTRS or (name == "value" and button)) and _visible(val):
+                out.append((tag.start() + a.start(), '%s="%s"' % (name, val.strip())))
     text_only = TAG_RE.sub(lambda m: " " * len(m.group(0)), markup)
     for m in re.finditer(r"[^\s][^\n]*", text_only):
         t = m.group(0).strip()
         if t and _visible(t):
             out.append((m.start(), t))
+    # PHP: literals output directly, gettext calls blanked first.
     for blk in PHP_BLOCK_RE.finditer(src):
-        code = blk.group(1)
-        for m in ECHO_RE.finditer(code):
-            lit = m.group(2)
-            if _visible(lit):
-                out.append((blk.start(1) + m.start(), "echo %s" % TAG_RE.sub(" ", lit).strip()))
+        code = _blank_calls(blk.group(2))
+        base = blk.start(2)
+        for off, stmt in _statements(code):
+            lead = OUTPUT_RE.match(stmt)
+            if not lead and not (blk.group(1) == "=" and off == 0):
+                continue
+            verb = lead.group(1) if lead else "echo"
+            for lit in STRING_RE.finditer(stmt):
+                val = lit.group(1) if lit.group(1) is not None else lit.group(2)
+                if verb == "return" and not (TAG_RE.search(val) and _visible(val)):
+                    continue
+                if _wordlike(val):
+                    out.append((base + off + lit.start(), "%s %s" % (verb, re.sub(r"\s+", " ", _strip_text(val)).strip())))
     return sorted(out)
 
 
@@ -516,19 +595,14 @@ def is_reserved(host):
     return RESERVED_RE.search(host.lower().rstrip(".")) is not None
 
 
+BARE_HOST_RE = re.compile(r"(?<![/@\w.-])(www\.[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)", re.I)
+
+
 def check_email_domains(files):
-    """Email addresses and URL hosts in theme content that are not on a reserved domain.
-    Theme content is every PHP, HTML and JSON file, not the readme, style.css header or
-    translation files. The Theme URI and Author URI hosts are the credit links, not
-    placeholders."""
-    head = {}
-    m = re.search(r"/\*(.*?)\*/", text(files.get("style.css", b"")), re.S)
-    for line in (m.group(1) if m else "").splitlines():
-        if ":" in line:
-            k, v = line.split(":", 1)
-            head[k.strip().lower()] = v.strip()
-    own = {h.lower() for h in (URL_HOST_RE.findall(head.get("theme uri", "")) +
-                               URL_HOST_RE.findall(head.get("author uri", "")))}
+    """Email addresses and hosts in theme content that are not on a reserved domain:
+    in URLs, and bare `www.` hosts. Theme content is every PHP, HTML and JSON file, not
+    the readme, style.css or translation files. A credit link on the theme's own domain
+    is a hit too, answered as such in the notes (T-1)."""
     checked, findings = [], []
     for p in sorted(files):
         if not p.endswith((".php", ".html", ".json")) or p.startswith(("vendor/", "node_modules/")):
@@ -538,11 +612,12 @@ def check_email_domains(files):
         for m in EMAIL_RE.finditer(src):
             if not is_reserved(m.group(1)):
                 findings.append("%s:%d email %s" % (p, line_of(src, m.start()), m.group(0)))
-        for m in URL_HOST_RE.finditer(src):
-            host = m.group(1).lower()
-            if is_reserved(host) or KNOWN_HOSTS_RE.search(host) or host in own:
-                continue
-            findings.append("%s:%d url %s" % (p, line_of(src, m.start()), host))
+        for rx, kind in ((URL_HOST_RE, "url"), (BARE_HOST_RE, "host")):
+            for m in rx.finditer(src):
+                host = m.group(1).lower().rstrip(".")
+                if is_reserved(host) or KNOWN_HOSTS_RE.search(host):
+                    continue
+                findings.append("%s:%d %s %s" % (p, line_of(src, m.start()), kind, host))
     return result("email-domains", True, not findings, checked, findings,
                   "reserved: example.com/.net/.org, *.test, *.example, *.invalid, *.localhost")
 
@@ -613,12 +688,7 @@ HEADERS = ["Theme Name", "Author", "Description", "Version", "Requires at least"
 
 def check_style_headers(files, slug=None):
     by_key = {h: [] for h in HEADERS}
-    m = re.search(r"/\*(.*?)\*/", text(files.get("style.css", b"")), re.S)
-    head = {}
-    for line in (m.group(1) if m else "").splitlines():
-        if ":" in line:
-            k, v = line.split(":", 1)
-            head[k.strip().lower()] = v.strip()
+    head = checklist.header_fields(text(files.get("style.css", b"")))
     for h in HEADERS:
         v = head.get(h.lower())
         if not v:

@@ -24,7 +24,8 @@ shape it assumes.
 **No opinion until every item has been reviewed, one at a time.** This holds for
 a partial review too: partial means fewer items, not items held to a lower
 standard. An item is reviewed when you have opened the file, read the code
-around it, and read the rule on the handbook page. Until then it is a candidate,
+around it, and read the rule: its checklist item and the handbook text it quotes.
+Until then it is a candidate,
 not a finding, and it does not go in a comment, a report or a reply.
 
 The mechanical sweep produces candidates by design and says so at the top of
@@ -32,7 +33,9 @@ every report. Passing one on unopened is not a shortcut, it is skipping the
 review. Three of the four items in one theme's first pass came off the sweep
 unopened and all three dissolved on inspection: the TGMPA config was compliant
 and its plugin hosted on wordpress.org, `yourwebsite.com` was a form placeholder
-attribute, and the tags had evidence the block-shaped test could not see.
+attribute, and the tags had evidence the block-shaped test could not see. (Under
+checklist item T-1 that placeholder is now a hit to answer, not a finding to raise
+unread.)
 
 **Nothing is approved until every line and every requirement has a verdict.**
 Not a grep list, not a pattern set: before approval is proposed, the whole of

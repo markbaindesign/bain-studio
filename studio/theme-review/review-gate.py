@@ -211,15 +211,7 @@ def claim(text):
 zip_files = checklist.zip_files
 
 
-def style_header(files):
-    css = files.get("style.css", b"").decode("utf-8", "replace")
-    m = re.search(r"/\*(.*?)\*/", css, re.S)
-    head = {}
-    for line in (m.group(1) if m else "").splitlines():
-        if ":" in line:
-            k, v = line.split(":", 1)
-            head[k.strip().lower()] = v.strip()
-    return head
+style_header = checklist.style_header
 
 
 def is_accessibility_ready(header):
@@ -383,7 +375,7 @@ def check_requirements(notes_text, files, evidence, stem, data=None):
 
     hit_rows = checklist.table_rows(checklist.section_body(notes_text, checklist.SWEEP_HITS),
                                     checklist.HIT_HEAD) or []
-    answered = Counter((c[0], c[1]) for c in hit_rows
+    answered = Counter((checklist.strip_id(c[0]), checklist.strip_id(c[1])) for c in hit_rows
                        if len(c) >= 3 and not checklist.placeholder(c[2]))
 
     def judge(kind, verdicts):
@@ -409,7 +401,9 @@ def check_requirements(notes_text, files, evidence, stem, data=None):
     count_bad, hit_bad = [], []
     for it in items:
         cells = got.get(it["id"])
-        if not it.get("sweep") or cells is None or checklist.verdict(cells[2]) not in ("pass", "fail"):
+        # n/a does not excuse an applicable sweep item: the sweep still has to have run,
+        # its count cited, and its hits answered, as for a Pass.
+        if not it.get("sweep") or cells is None or checklist.verdict(cells[2]) not in ("pass", "fail", "n/a"):
             continue
         lab = checklist.label(it)
         ev, err = checklist.load_evidence(evidence, stem, it["sweep"])
@@ -421,11 +415,13 @@ def check_requirements(notes_text, files, evidence, stem, data=None):
         if said != len(found):
             count_bad.append("%s says %s=%s, sweep found %d" % (it["id"], lab, "?" if said is None else said, len(found)))
             continue
-        if checklist.verdict(cells[2]) == "pass" and found:
+        if checklist.verdict(cells[2]) in ("pass", "n/a") and found:
             need = Counter(checklist.hit_key(f) for f in found)
             short = sum(max(0, n - answered[(lab, k)]) for k, n in need.items())
             if short:
-                hit_bad.append("%s passes with %d of %d hit(s) unanswered" % (it["id"], short, len(found)))
+                hit_bad.append("%s %s with %d of %d hit(s) unanswered" % (
+                    it["id"], "passes" if checklist.verdict(cells[2]) == "pass" else "is n/a",
+                    short, len(found)))
     rows.append(Row("requirements", "every sweep item cites the sweep's count", not count_bad,
                     "; ".join(count_bad[:8]) + (" ..." if len(count_bad) > 8 else "")))
     rows.append(Row("requirements", "a Pass with sweep hits answers every hit", not hit_bad,

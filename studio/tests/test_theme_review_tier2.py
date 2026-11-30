@@ -239,7 +239,8 @@ def test_untranslated_text_finds_visible_text_outside_gettext():
     assert 'alt="Bowl of soup"' in hits
     assert 'value="Order now"' in hits
     assert "echo Closed Mondays" in hits
-    assert not any("Starters" in h or "Open daily" in h or "Type here" in h for h in hits)
+    assert 'wp:paragraph placeholder="Type here"' in hits
+    assert not any("Starters" in h or "Open daily" in h for h in hits)
     assert all(f.startswith("patterns/menu.php:") for f in res["findings"])
 
 
@@ -250,17 +251,46 @@ def test_untranslated_text_exempts_html_templates():
 
 def test_email_domains_reserved_pass_real_ones_hit():
     body = ('<a href="mailto:hello@example.com">a</a> info@lantern.test '
-            'book@restaurant.es <a href="https://lantern-row.com/menu">m</a> '
+            'book@lanternrow-bistro.es <a href="https://lantern-row.com/menu">m</a> '
             '<a href="https://wordpress.org/themes/">w</a> https://shop.example.org')
     res = tier2.check_email_domains(files(BLOCK, **{"patterns/contact.php": body}))
-    assert [f.split(" ", 1)[1] for f in res["findings"]] == ["email book@restaurant.es", "url lantern-row.com"]
+    assert [f.split(" ", 1)[1] for f in res["findings"]] == ["email book@lanternrow-bistro.es", "url lantern-row.com"]
 
 
-def test_email_domains_theme_and_author_uri_are_credit_links():
+def test_email_domains_credit_link_on_own_domain_is_still_a_hit():
     style = "/*\nTheme Name: Lantern Row\nTheme URI: https://lantern-row.com/\n*/"
     res = tier2.check_email_domains(files(BLOCK, **{"style.css": style,
-                                                    "parts/footer.html": '<a href="https://lantern-row.com">c</a>'}))
-    assert res["findings"] == []
+                                                    "parts/footer.html": '<a href="https://lantern-row.com">c</a> www.lanternrow-bistro.es'}))
+    assert [f.split(" ", 1)[1] for f in res["findings"]] == ["url lantern-row.com", "host www.lanternrow-bistro.es"]
+
+
+GETTEXT_CASES = [
+    ("<?php echo esc_html( 'Price list' ); ?>", "echo Price list"),
+    ("<?= 'Hello' ?>", "echo Hello"),
+    ("<?php echo '<p>' . 'Hello'; ?>", "echo Hello"),
+    ("<?php printf( '<h2>%s items</h2>', $n ); ?>", "printf items"),
+    ("<?php return '<p>Hello</p>'; ?>", "return Hello"),
+    ('<!-- wp:navigation-link {"label":"Our Menu","url":"#"} /-->', 'wp:navigation-link label="Our Menu"'),
+    ("<img alt=\"Chef's plate\">", "alt=\"Chef's plate\""),
+    ('<input value="Send" type="submit">', 'value="Send"'),
+    ("<?php echo get_theme_mod( 'hero', 'Welcome home' ); ?>", "echo Welcome home"),
+]
+
+
+@pytest.mark.parametrize("src,hit", GETTEXT_CASES)
+def test_untranslated_text_catches(src, hit):
+    assert [t for _, t in tier2.untranslated_in(src)] == [hit]
+
+
+@pytest.mark.parametrize("src", [
+    "<?php echo esc_attr( 'my-class' ); ?>",
+    "<?php return 'post'; ?>",
+    "<?php esc_html_e( 'Starters', 'x' ); ?>",
+    "<?php printf( esc_html__( 'By %s', 'x' ), $a ); ?>",
+    '<input value="Send" type="hidden">',
+])
+def test_untranslated_text_leaves_alone(src):
+    assert tier2.untranslated_in(src) == []
 
 
 def test_resource_inventory_lists_every_image_and_font():

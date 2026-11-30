@@ -129,20 +129,31 @@ def zip_files(zip_path):
             if info.is_dir():
                 continue
             parts = PurePosixPath(info.filename).parts
-            rel = "/".join(parts[1:]) if len(parts) > 1 else parts[0]
+            # The theme's top folder is dropped; a __MACOSX folder beside it is kept
+            # whole, so the disallowed-files sweep sees it (R9.F11).
+            keep = parts[0] == "__MACOSX" or len(parts) == 1
+            rel = "/".join(parts if keep else parts[1:])
             out[rel] = z.read(info)
     return out
 
 
-def style_header(files):
-    css = files.get("style.css", b"").decode("utf-8", "replace")
-    m = re.search(r"/\*(.*?)\*/", css, re.S)
+def header_fields(css):
+    """{lower-case field: value} from the style.css comment that holds 'Theme Name',
+    with any leading ` * ` on its lines (the docblock form) ignored."""
+    blocks = [m.group(1) for m in re.finditer(r"/\*(.*?)\*/", css, re.S)]
+    pick = next((b for b in blocks if re.search(r"^[\s*]*theme name\s*:", b, re.I | re.M)),
+                blocks[0] if blocks else "")
     head = {}
-    for line in (m.group(1) if m else "").splitlines():
+    for line in pick.splitlines():
+        line = line.strip().lstrip("*").strip()
         if ":" in line:
             k, v = line.split(":", 1)
-            head[k.strip().lower()] = v.strip()
+            head.setdefault(k.strip().lower(), v.strip())
     return head
+
+
+def style_header(files):
+    return header_fields(files.get("style.css", b"").decode("utf-8", "replace"))
 
 
 def theme_facts(files):
@@ -197,11 +208,16 @@ def hits(item, data):
 # --------------------------------------------------------------------------
 
 def split_row(line):
-    return [c.strip() for c in line.strip().strip("|").split("|")]
+    """Cells of a table row. A `\\|` inside a cell is part of the cell."""
+    s = line.strip()
+    s = s[1:] if s.startswith("|") else s
+    s = s[:-1] if s.endswith("|") and not s.endswith("\\|") else s
+    return [c.strip() for c in re.split(r"(?<!\\)\|", s)]
 
 
 def table_rows(body, head):
-    """Rows of the first table in body whose header is `head`, or None."""
+    """Rows of the first table in body whose header is `head`, or None. Blank lines
+    inside the table do not end it; any other line does."""
     want = [h.lower() for h in head]
     cur = None
     out = []
@@ -216,6 +232,8 @@ def table_rows(body, head):
                 continue
             if cur == want:
                 out.append(cells)
+        elif not s:
+            continue
         else:
             if cur == want:
                 return out
@@ -223,18 +241,25 @@ def table_rows(body, head):
     return out if cur == want else None
 
 
+def heading_re(name):
+    """`## name` exactly, or followed by punctuation (`## Requirements, checklist 1.0.0`),
+    never a longer heading that starts the same way."""
+    return r"^## %s(?:\s*[,:(\-][^\n]*)?[ \t]*$" % re.escape(name)
+
+
 def section_body(text, name):
-    m = re.search(r"^## %s\b[^\n]*\n(.*?)(?=^## |\Z)" % re.escape(name), text, re.S | re.M)
+    m = re.search(heading_re(name) + r"\n(.*?)(?=^## |\Z)", text, re.S | re.M)
     return m.group(1) if m else None
 
 
 def verdict(cell):
     """'pass', 'fail', 'n/a', 'followed', 'not followed', or '' from a Verdict cell."""
-    t = re.sub(r"[`*]", "", cell).strip().lower()
+    t = re.sub(r"[`*_]", "", cell).strip().lower()
+    t = re.sub(r"^(passed|failed)\b", lambda m: m.group(1)[:-2], t)
     for v in ("not followed", "followed", "pass", "fail", "n/a"):
-        if t == v or t.startswith(v + ".") or t.startswith(v + ",") or t.startswith(v + " "):
+        if t == v or (t.startswith(v) and t[len(v)] in " .,:;-"):
             return v
-    if t in ("na", "n.a."):
+    if re.fullmatch(r"n\.?a\.?", t):
         return "n/a"
     return ""
 
@@ -244,8 +269,8 @@ def strip_id(cell):
 
 
 def placeholder(cell):
-    t = cell.strip()
-    return not t or (t.startswith("<") and t.endswith(">"))
+    t = re.sub(r"[`*_]", "", cell).strip()
+    return not t or (t.startswith("<") and t.endswith(">")) or re.fullmatch(r"[-–—.?]+", t) is not None
 
 
 def counts(cell):
@@ -262,27 +287,46 @@ def esc(s):
     return s.replace("|", "/")
 
 
+COUNT_ONLY_RE = re.compile(r"^(?:\s*`?[a-z][a-z0-9-]*(?::[a-z0-9.-]+)?=(?:\d+|\?)`?\s*)+$")
+
+
+def cell_text(item):
+    """The Requirement or Recommendation cell: the item, where it comes from when that
+    is not the handbook, and how the studio reads it."""
+    t = item["text"]
+    if item["origin"] == "draft":
+        t += " *(from the draft page)*"
+    elif item["origin"] == "team":
+        t += " *(team rule)*"
+    if item.get("how"):
+        t += " How: " + item["how"]
+    return esc(t)
+
+
 def build_tables(data, facts, evidence, stem, old_text=""):
     """The three sections as markdown, merging rows already filled in old_text."""
-    keep_req = {r[0]: r for r in table_rows(section_body(old_text, REQUIREMENTS), REQ_HEAD) or []}
-    keep_rec = {r[0]: r for r in table_rows(section_body(old_text, RECOMMENDATIONS), REC_HEAD) or []}
+    def kept(name, head):
+        return {strip_id(r[0]): r for r in table_rows(section_body(old_text, name), head) or [] if r}
+    keep_req, keep_rec = kept(REQUIREMENTS, REQ_HEAD), kept(RECOMMENDATIONS, REC_HEAD)
     keep_hit = {}
     for r in table_rows(section_body(old_text, SWEEP_HITS), HIT_HEAD) or []:
-        if len(r) >= 3 and r[2]:
-            keep_hit.setdefault((r[0], r[1]), []).append(r[2])
+        if len(r) >= 3 and not placeholder(r[2]):
+            keep_hit.setdefault((strip_id(r[0]), strip_id(r[1])), []).append(r[2])
 
-    def row(item, kept, head_len):
+    def row(item, keep, head_len):
         ok, why = applies(item, facts)
-        k = kept.get(item["id"])
-        if k and len(k) >= head_len and (k[2] or k[3]):
-            return "| %s | %s | %s | %s |" % (item["id"], esc(item["text"]), k[2], k[3])
+        k = keep.get(item["id"])
+        if k and len(k) >= head_len:
+            filled_ev = k[3] and not placeholder(k[3]) and not COUNT_ONLY_RE.match(k[3])
+            if k[2] or filled_ev:
+                return "| %s | %s | %s | %s |" % (item["id"], cell_text(item), k[2], k[3])
         if not ok:
-            return "| %s | %s | n/a | does not apply: %s |" % (item["id"], esc(item["text"]), why)
+            return "| %s | %s | n/a | does not apply: %s |" % (item["id"], cell_text(item), why)
         ev = ""
         if item.get("sweep"):
             d, _ = load_evidence(evidence, stem, item["sweep"])
             ev = "`%s=%s`" % (label(item), len(hits(item, d)) if d is not None else "?")
-        return "| %s | %s |  | %s |" % (item["id"], esc(item["text"]), ev)
+        return "| %s | %s |  | %s |" % (item["id"], cell_text(item), ev)
 
     v = data["version"]
     out = ["## %s" % REQUIREMENTS, "",
@@ -316,27 +360,45 @@ def build_tables(data, facts, evidence, stem, old_text=""):
             k = hit_key(f)
             answers = keep_hit.get((lab, k), [])
             ans = answers.pop(0) if answers else ""
-            out.append("| %s | %s | %s |" % (lab, esc(k), esc(ans) if ans else "<%s>" % esc(f[len(k):].strip(" :")[:140])))
+            out.append("| %s | %s | %s |" % (lab, esc(k), ans if ans else "<%s>" % esc(f[len(k):].strip(" :")[:140])))
     return "\n".join(out) + "\n"
 
 
+SUPERSEDED = ("Handbook required", "Accessibility guidelines")
+
+
 def write_skeleton(notes, tables_md):
-    """Replace the three sections in notes (or the old Handbook required and
-    Accessibility guidelines sections), else insert them before ## Tags."""
+    """Put the three sections into notes: in place of the ones already there, else in
+    place of an old Handbook required section, else before ## Tags. An old Handbook
+    required or Accessibility guidelines section is kept, renamed 'Superseded: ...',
+    after the new tables, so nothing written by hand is lost."""
     text = notes.read_text() if notes.exists() else ""
-    names = (REQUIREMENTS, RECOMMENDATIONS, SWEEP_HITS, "Handbook required", "Accessibility guidelines")
-    pat = re.compile(r"^## (?:%s)\b[^\n]*\n.*?(?=^## |\Z)" % "|".join(re.escape(n) for n in names), re.S | re.M)
-    first = pat.search(text)
-    if first:
-        at = first.start()
-        text = pat.sub("", text)
+    sec = lambda n: re.compile(heading_re(n) + r"\n.*?(?=^## |\Z)", re.S | re.M)
+    old = []
+    for n in SUPERSEDED:
+        m = sec(n).search(text)
+        if m:
+            old.append((m.start(), "## Superseded: " + m.group(0)[3:].rstrip("\n") + "\n\n"))
+    starts = [m.start() for n in (REQUIREMENTS, RECOMMENDATIONS, SWEEP_HITS) + SUPERSEDED
+              for m in [sec(n).search(text)] if m]
+    if starts:
+        at = min(starts)
+        for n in (REQUIREMENTS, RECOMMENDATIONS, SWEEP_HITS) + SUPERSEDED:
+            before = len(text)
+            m = sec(n).search(text)
+            if m:
+                text = text[:m.start()] + text[m.end():]
+                if m.start() < at:
+                    at -= before - len(text)
     else:
         tags = re.search(r"^## Tags\b", text, re.M)
-        at = tags.start() if tags else len(text)
-        if not tags and text and not text.endswith("\n\n"):
-            text = text.rstrip("\n") + "\n\n"
+        if tags:
+            at = tags.start()
+        else:
+            text = text.rstrip("\n") + ("\n\n" if text else "")
             at = len(text)
-    notes.write_text(text[:at] + tables_md + "\n" + text[at:])
+    insert = tables_md + "\n" + "".join(o for _, o in sorted(old))
+    notes.write_text(text[:at] + insert + text[at:])
 
 
 # --------------------------------------------------------------------------

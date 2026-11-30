@@ -285,7 +285,7 @@ def _sweep(ev, name, findings, by_key=None):
 PRICES = ["patterns/menu.php:%d $%d" % (10 + i, 12 + i) for i in range(18)]
 
 
-def test_sobremesa_replay_pass_with_unanswered_hits_fails(tmp_path):
+def test_untranslated_prices_replay_pass_with_unanswered_hits_fails(tmp_path):
     """The failure behind BSTD-932: 18 plain-text prices in a PHP pattern, and the
     gettext row marked Pass."""
     notes, z, comment, ev, mirror = build(tmp_path)
@@ -584,3 +584,27 @@ def test_a_missing_comment_still_fails_a_normal_review(tmp_path):
     rows = gate.check_claims("", tmp_path / "missing-trac-comment.txt", "partial")
     comment = [r for r in rows if r.name.startswith("comment claims")][0]
     assert not comment.ok and not comment.na
+
+
+def test_na_on_an_applicable_sweep_item_still_needs_the_sweep(tmp_path):
+    notes, z, comment, ev, mirror = build(tmp_path)
+    _sweep(ev, "untranslated-text", PRICES)
+    (ev / ("%s-theme-check.json" % STEM)).unlink()
+    text = notes.read_text().replace("Pass | `untranslated-text=0` checked", "n/a | `untranslated-text=18` no strings")
+    text = re.sub(r"(\| TC-1 \|[^|]*\|) Pass \| `theme-check=0` checked", r"\1 n/a | not run", text)
+    notes.write_text(text)
+    r = gate.run_gate(notes, z, comment, ev, mirror)
+    counts = [x for x in r["rows"] if x.name == "every sweep item cites the sweep's count"][0]
+    hits = [x for x in r["rows"] if x.name == "a Pass with sweep hits answers every hit"][0]
+    assert not counts.ok and "TC-1 no %s-theme-check.json" % STEM in counts.detail
+    assert not hits.ok and "R8.1 is n/a with 18 of 18 hit(s) unanswered" in hits.detail
+
+
+def test_backticked_hit_rows_count_as_answered(tmp_path):
+    notes, z, comment, ev, mirror = build(tmp_path)
+    _sweep(ev, "untranslated-text", PRICES)
+    text = notes.read_text().replace("`untranslated-text=0` checked", "`untranslated-text=18` see hits")
+    answers = "".join("| `untranslated-text` | `%s` | fixture |\n" % checklist.hit_key(f) for f in PRICES)
+    text = text.replace("| Sweep | Hit | Answer |\n|---|---|---|\n", "| Sweep | Hit | Answer |\n|---|---|---|\n" + answers)
+    notes.write_text(text)
+    assert failed(gate.run_gate(notes, z, comment, ev, mirror)) == []

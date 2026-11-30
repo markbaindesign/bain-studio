@@ -295,7 +295,7 @@
    "text": "Provide a unique prefix for everything the theme defines in the public namespace.",
    "applies": "all",
    "quote": "Provide a unique prefix for everything the theme defines in the public namespace",
-   "how": "Options, functions, global variables, constants, post meta, script and style handles, image sizes, wp_script_add_data keys, block pattern category slugs. Not prefixed: menu locations and sidebar IDs."
+   "how": "Options, functions, global variables, constants, post meta, script and style handles, image sizes, wp_script_add_data keys, block pattern category slugs. The page's exceptions, not prefixed: script and style handles of third-party assets (a framework's CSS, any third-party script), menu locations and sidebar IDs."
   },
   {
    "id": "R4.7",
@@ -307,16 +307,6 @@
    "applies": "all",
    "quote": "A minimum of four letters is necessary for prefix length.",
    "how": "Four letters. The draft page's 'at least 3 characters' does not apply: the required page decides (decision 2026-11-30)."
-  },
-  {
-   "id": "R4.8",
-   "kind": "requirement",
-   "origin": "handbook",
-   "source": "required",
-   "section": "4 Code",
-   "text": "Script and style handles of third-party assets are not prefixed.",
-   "applies": "all",
-   "quote": "should not be prefixed if they are 3rd-party assets"
   },
   {
    "id": "R5.1",
@@ -1094,7 +1084,7 @@
    "text": "A valid readme.txt file must be included.",
    "applies": "all",
    "quote": "A valid readme.txt file must be included.",
-   "how": "Follows the page's sample: Contributors holds one wordpress.org username; short description no more than 150 characters; upgrade notices no more than 300 characters."
+   "how": "The sample readme's notes (one Contributors username, a 150-character short description, 300-character upgrade notices) sit in the example, not in a numbered requirement (template: 'Before you set approved')."
   },
   {
    "id": "R9.12",
@@ -1743,7 +1733,7 @@
    "origin": "handbook",
    "source": "tags",
    "section": "Theme tags",
-   "text": "one-column: Layout with one column e.g. custom page template or default layout with one column (no sidebar\u0001",
+   "text": "one-column: Layout with one column e.g. custom page template or default layout with one column (no sidebar)",
    "applies": "tag:one-column",
    "quote": "Layout with one column e.g. custom page "
   },
@@ -1833,7 +1823,7 @@
    "origin": "handbook",
    "source": "tags",
    "section": "Theme tags",
-   "text": "custom-background: Ability to change background image and color uses add_theme_support('custom-background'\u0001;",
+   "text": "custom-background: Ability to change background image and color uses add_theme_support('custom-background');",
    "applies": "tag:custom-background",
    "quote": "Ability to change background image and c"
   },
@@ -1843,7 +1833,7 @@
    "origin": "handbook",
    "source": "tags",
    "section": "Theme tags",
-   "text": "custom-colors: Ability to customize colors from theme options(customizer\u0001 Important, the color customization must be something different from custom background implementation",
+   "text": "custom-colors: Ability to customize colors from theme options(customizer) Important, the color customization must be something different from custom background implementation",
    "applies": "tag:custom-colors",
    "quote": "Ability to customize colors from theme o"
   },
@@ -1853,7 +1843,7 @@
    "origin": "handbook",
    "source": "tags",
    "section": "Theme tags",
-   "text": "custom-header: Ability to change the header image uses add_theme_support('custom-header'\u0001;",
+   "text": "custom-header: Ability to change the header image uses add_theme_support('custom-header');",
    "applies": "tag:custom-header",
    "quote": "Ability to change the header image uses "
   },
@@ -1863,7 +1853,7 @@
    "origin": "handbook",
    "source": "tags",
    "section": "Theme tags",
-   "text": "custom-logo: Support custom logos, use add_theme_support('custom-logo'\u0001;",
+   "text": "custom-logo: Support custom logos, use add_theme_support('custom-logo');",
    "applies": "tag:custom-logo",
    "quote": "Support custom logos"
   },
@@ -1873,7 +1863,7 @@
    "origin": "handbook",
    "source": "tags",
    "section": "Theme tags",
-   "text": "custom-menu: Support custom menus, use register_nav_menu() / register_nav_menus()\u0001 and wp_nav_menu()",
+   "text": "custom-menu: Support custom menus, use register_nav_menu() / register_nav_menus(), and wp_nav_menu()",
    "applies": "tag:custom-menu",
    "quote": "Support custom menus"
   },
@@ -1893,7 +1883,7 @@
    "origin": "handbook",
    "source": "tags",
    "section": "Theme tags",
-   "text": "featured-image-header: Outputs a featured image via, add_theme_support('post-thumbnails'\u0001 in place of the custom header image via add_theme_support('custom-header'\u0001\u0001 on single-post view",
+   "text": "featured-image-header: Outputs a featured image via, add_theme_support('post-thumbnails') in place of the custom header image via add_theme_support('custom-header'), on single-post view",
    "applies": "tag:featured-image-header",
    "quote": "Outputs a featured image via"
   },
@@ -1903,7 +1893,7 @@
    "origin": "handbook",
    "source": "tags",
    "section": "Theme tags",
-   "text": "featured-images: Support feature images on a post in a blog, use add_theme_support('post-thumbnails'\u0001",
+   "text": "featured-images: Support feature images on a post in a blog, use add_theme_support('post-thumbnails')",
    "applies": "tag:featured-images",
    "quote": "Support feature images on a post in a bl"
   },
@@ -1913,7 +1903,7 @@
    "origin": "handbook",
    "source": "tags",
    "section": "Theme tags",
-   "text": "flexible-header: Uses ‘flex-height’ and/or ‘flex-width’ parameter of add_theme_support('custom-header'\u0001;",
+   "text": "flexible-header: Uses ‘flex-height’ and/or ‘flex-width’ parameter of add_theme_support('custom-header');",
    "applies": "tag:flexible-header",
    "quote": "Uses ‘flex-height’ and/or ‘flex-width’ p"
   },
@@ -1933,7 +1923,7 @@
    "origin": "handbook",
    "source": "tags",
    "section": "Theme tags",
-   "text": "front-page-post-form: Ability to add new posts from the site front-end (reference P2 Theme\u0001",
+   "text": "front-page-post-form: Ability to add new posts from the site front-end (reference P2 Theme)",
    "applies": "tag:front-page-post-form",
    "quote": "Ability to add new posts from the site f"
   },
@@ -1973,7 +1963,7 @@
    "origin": "handbook",
    "source": "tags",
    "section": "Theme tags",
-   "text": "post-formats: Support post formats with clear visual distinction, use add_theme_support('post-formats'\u0001",
+   "text": "post-formats: Support post formats with clear visual distinction, use add_theme_support('post-formats')",
    "applies": "tag:post-formats",
    "quote": "Support post formats with clear visual d"
   },
@@ -2013,7 +2003,7 @@
    "origin": "handbook",
    "source": "tags",
    "section": "Theme tags",
-   "text": "template-editing: Supports custom page templates with blocks. add_theme_support('block-templates'\u0001;",
+   "text": "template-editing: Supports custom page templates with blocks. add_theme_support('block-templates');",
    "applies": "tag:template-editing",
    "quote": "Supports custom page templates with bloc"
   },
@@ -2045,7 +2035,8 @@
    "section": "Theme tags",
    "text": "translation-ready: All visible texts (front and backend) are internationalized. The text domain is defined via load_theme_textdomain() and the language folder is added. The “Text Domain” tag is defined in the header of the style.css",
    "applies": "tag:translation-ready",
-   "quote": "All visible texts (front and backend) ar"
+   "quote": "All visible texts (front and backend) ar",
+   "how": "The page marks this tag '(required)'. R8.1 to R8.3 apply to every theme whether or not it declares the tag."
   },
   {
    "id": "TAG-42",
@@ -2293,7 +2284,7 @@
    "text": "Placeholder email addresses and URLs in theme content use a reserved domain.",
    "applies": "all",
    "sweep": "email-domains",
-   "how": "Reserved (RFC 2606): example.com, example.net, example.org, and anything under .test, .example, .invalid or .localhost, so theme-name.test passes. A real-looking domain (theme-name.com, info@restaurant.es) could reach a real person and blocks. Credit links (R13.1), the Theme and Author URIs and wordpress.org links are not placeholders."
+   "how": "Reserved (RFC 2606): example.com, example.net, example.org, and anything under .test, .example, .invalid or .localhost, so theme-name.test passes. A real-looking domain (theme-name.com, info@restaurant.es) could reach a real person and blocks. Credit links (R13.1), the Theme and Author URIs and wordpress.org links are not placeholders. A form field's placeholder hint (yourwebsite.com) and a credit link on the theme's own domain are still hits: answer them in Sweep hits."
   },
   {
    "id": "T-2",
@@ -2512,7 +2503,7 @@
    "source": "recommended",
    "section": "Post navigation",
    "text": "Supports post navigation (posts_nav_link, paginate_links, the_posts_pagination or the_posts_navigation).",
-   "applies": "classic",
+   "applies": "all",
    "quote": "Themes are recommended to support post navigation"
   },
   {
