@@ -91,6 +91,28 @@ Reads the submitted zip (default `<project>/review-zips/<slug>.<version>.zip`, o
 `msgfmt` (needs `gettext`), `images` (dimensions, metadata, screenshot size),
 `block-delimiters` and `print-stylesheet`. No WordPress or browser needed.
 
+It also writes the sweeps that `checklist.json` items name, one file each:
+`untranslated-text`, `email-domains`, `resource-inventory`, `disallowed-files`,
+`style-headers`, `line-endings`, `minified-sources` and `remote-resources`. Each finding
+starts with its location (`path` or `path:line`); `disallowed-files`, `style-headers`
+and `images` also carry `by_key`, one list per checklist entry. `theme-sweep.py check`
+writes `theme-check` the same way, from Theme Check's REQUIRED lines.
+The gettext sweep reads inline markup, block comment attributes and string literals that
+are echoed, printed or returned as markup; it does not read heredocs.
+
+## Requirement tables - `checklist.py`
+
+```bash
+python3 -I checklist.py skeleton <reports>/<slug>-<version>.md
+python3 -I checklist.py validate
+python3 -I checklist.py diff-handbook        # maintenance only
+```
+
+`skeleton` writes `## Requirements`, `## Recommendations` and `## Sweep hits` into the
+notes from `checklist.json`, after tier2.py and theme-sweep.py have run. It replaces an
+old `## Handbook required` section, keeps rows already filled in, and can be run again.
+See `docs/utilities/theme-review-checklist.md`.
+
 Each file records what was checked, `applicable`, `pass` and `findings`. Findings are
 facts for the reviewer to judge: the gate counts a check as **done** once its file
 exists, whatever it found. Two contracts:

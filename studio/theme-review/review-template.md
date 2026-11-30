@@ -24,7 +24,8 @@ shape it assumes.
 **No opinion until every item has been reviewed, one at a time.** This holds for
 a partial review too: partial means fewer items, not items held to a lower
 standard. An item is reviewed when you have opened the file, read the code
-around it, and read the rule on the handbook page. Until then it is a candidate,
+around it, and read the rule: its checklist item and the handbook text it quotes.
+Until then it is a candidate,
 not a finding, and it does not go in a comment, a report or a reply.
 
 The mechanical sweep produces candidates by design and says so at the top of
@@ -32,12 +33,14 @@ every report. Passing one on unopened is not a shortcut, it is skipping the
 review. Three of the four items in one theme's first pass came off the sweep
 unopened and all three dissolved on inspection: the TGMPA config was compliant
 and its plugin hosted on wordpress.org, `yourwebsite.com` was a form placeholder
-attribute, and the tags had evidence the block-shaped test could not see.
+attribute, and the tags had evidence the block-shaped test could not see. (Under
+checklist item T-1 that placeholder is now a hit to answer, not a finding to raise
+unread.)
 
 **Nothing is approved until every line and every requirement has a verdict.**
 Not a grep list, not a pattern set: before approval is proposed, the whole of
-each non-vendored file has been read and every requirement on the handbook
-pages carries a recorded verdict. Greps catch what is already known to be worth
+each non-vendored file has been read and every item in the studio checklist
+(`checklist.json`, beside this file) carries a recorded verdict. Greps catch what is already known to be worth
 catching, so they are a first pass over a file and never the review of it.
 
 This is the approval gate, not a change to the order of work. The tiers under
@@ -72,9 +75,11 @@ What approval requires:
 - A hook and function inventory: every `add_action`, `add_filter` and function
   declaration in the theme, each with a one-line verdict. An entry in that
   inventory is what surfaces a hook nobody thought to grep for.
-- The requirement list is built by reading the handbook pages at review time,
-  and every requirement gets a verdict, including the ones no code read can
-  settle. An item on "Still needs a human" without a recorded verdict is an
+- The requirement list is the studio checklist, `checklist.json`: one item per
+  requirement of the handbook's required, tags, Theme Check and accessibility-ready
+  pages and the FAQ, the team's own rules, and the recommendations. Every item gets
+  a verdict and evidence, including the ones no code read can settle. An item on
+  "Still needs a human" without a recorded verdict is an
   unreviewed item, not a note.
 
 Written 2026-11-15, after a key reviewer raised three items on a theme's
@@ -136,7 +141,7 @@ content", the four read in full all put it in the list the author has to fix,
 once as an explicit required item alongside the front-end symptom, once as a
 numbered item among licensing and screenshot failures, once as a line in a fix
 list, and once as a condition the reviewer set "before I finish" on a ticket that
-was then approved. None of them calls it optional.
+was then approved. None of them calls it optional. It is checklist item T-2.
 
 That last one is worth the warning. Its comment opens "I found nothing that
 blocks approval so far", and read quickly that looks like a reviewer classing
@@ -400,12 +405,15 @@ review:
    Images are viewed one at a time, and fonts are checked one by one for their
    name tables and licence.
 2. **Every function and every hook** has a one-line verdict in an inventory.
-3. **The requirement list is built by reading the pages at review time**: every
-   section of https://make.wordpress.org/themes/handbook/review/required/, and for
-   an `accessibility-ready` theme every guideline page under
-   https://wpaccessibility.org/docs/topics/theme-guidelines/, with its testing
-   steps. Every requirement gets a verdict with its evidence. A verdict from a
-   page's title, from memory or from an earlier review does not count.
+3. **Every checklist item has a verdict and evidence.** `checklist.py skeleton`
+   writes one row per item of `checklist.json` into the notes; items that do not
+   apply to this theme come pre-filled n/a. The checklist is the studio's fixed
+   reading of the handbook, so it is never re-read from the live pages during a
+   review. An item that says all, every or no is settled by its sweep over the whole
+   zip: the row cites the sweep's count (`untranslated-text=18`), and a Pass with
+   hits answers every hit in Sweep hits. A verdict from memory, from an item's title
+   or from an earlier review does not count. For an `accessibility-ready` theme the
+   A11Y items are run with their guideline page's testing steps.
 4. **All three tiers are run** (see "Order the checks by cost" below), including
    the running site at 390px and at desktop width, a keyboard pass at both widths,
    and a long site title.
@@ -599,24 +607,26 @@ decision can be revisited without redoing the work.>
 <New code that has never run gets run. Snapshot first, numbers before and after,
 restore afterwards.>
 
-## Handbook required
+## Requirements
 
-Page https://make.wordpress.org/themes/handbook/review/required/, fetched and read
-<YYYY-MM-DD>. One row per numbered section, keyed by its number.
+<Written by `checklist.py skeleton <notes.md>`, after tier2.py and theme-sweep.py
+have written the evidence. Do not type these tables by hand.> Checklist <X.Y.Z>.
 
-| § | Verdict |
-|---|---|
-| 1 Licensing | <Pass, Fail, n/a, with the evidence> |
+| ID | Requirement | Verdict | Evidence |
+|---|---|---|---|
+| R8.1 | All text strings must be translatable using gettext ... | <Pass, Fail or n/a> | `untranslated-text=<n>` <what was checked> |
 
-## Accessibility guidelines
+## Recommendations
 
-<accessibility-ready themes only; delete the section otherwise.> Index
-https://wpaccessibility.org/docs/topics/theme-guidelines/, every page read
-<YYYY-MM-DD> with its testing steps. One row per guideline, keyed by its URL slug.
+| ID | Recommendation | Verdict | Evidence |
+|---|---|---|---|
+| REC-1 | Use the same license as WordPress, GPLv2 or later. | <Followed, Not followed or n/a> | <evidence> |
 
-| Guideline | Verdict |
-|---|---|
-| skip-to-content | <verdict, with the evidence> |
+## Sweep hits
+
+| Sweep | Hit | Answer |
+|---|---|---|
+| untranslated-text | patterns/menu.php:12 | <why it is not a failure; for resource-inventory, the origin and licence> |
 
 ## Tags
 
@@ -762,7 +772,10 @@ task to exist already. A comment is not posted until the gate says ready to post
 
 The scripts beside this file write those results:
 
-- tier 2: `tier2.py <reports>/<slug>-<version>.md` writes all six from the zip;
+- tier 2: `tier2.py <reports>/<slug>-<version>.md` writes the tier 2 checks and the
+  checklist sweeps from the zip; `theme-sweep.py` writes Theme Check's (`theme-check`);
+- the requirement tables: `checklist.py skeleton <reports>/<slug>-<version>.md`, run
+  after those, and again whenever they are re-run (filled rows are kept);
 - tier 3: `cdp/cdp_check.py ... --long-title --json <reports>/evidence/<slug>-<version>-cdp.json`
   and, for a block theme with the theme active,
   `cdp/cdp_site_editor.py <site> <slug> --version <version> --json <reports>/evidence/<slug>-<version>-site-editor.json`.

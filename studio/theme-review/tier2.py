@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Tier 2 of a wordpress.org theme review: the scripted structural checks.
 
-Runs the six checks the review template's tier 2 names against the submitted zip
-and writes one result per check where the review gate reads them:
+Runs the scripted checks against the submitted zip and writes one result per check
+where the review gate and checklist.py read them:
 
     <evidence>/<slug>-<version>-<check>.json
 
@@ -12,6 +12,20 @@ and writes one result per check where the review gate reads them:
     images            dimensions and metadata of every image, screenshot size
     block-delimiters  `wp:` comment delimiters balance in every template, part, pattern
     print-stylesheet  `@media print` present, when the readme claims a print stylesheet
+
+The sweeps named by checklist.json items, each a list of hits for the reviewer:
+
+    untranslated-text   visible text in PHP files outside a gettext call (R8.1)
+    email-domains       email addresses and URL hosts in theme content not on a reserved domain (T-1)
+    resource-inventory  every image and font, for its origin and licence (R1.5)
+    disallowed-files    files the required page lists, keyed by entry (R9.3, R9.F*)
+    style-headers       style.css headers, keyed by header (R9.H*)
+    line-endings        files that mix CRLF and LF (R9.4)
+    minified-sources    minified files with no original beside them (R9.12)
+    remote-resources    scripts, styles, images and fonts loaded from another host (R9.6, R9.7)
+
+A finding starts with where it is (`path` or `path:line`), so the notes can answer it
+by that location.
 
 Usage:
     tier2.py <notes.md> [--zip FILE] [--evidence DIR] [--project DIR]
@@ -28,6 +42,7 @@ no print claim in the readme) is still written, with "applicable": false.
 Stdlib only, plus `msgfmt` from gettext when the theme ships a .po file.
 """
 import argparse
+import html
 import json
 import re
 import shutil
@@ -39,24 +54,20 @@ import zipfile
 from datetime import date
 from pathlib import Path, PurePosixPath
 
+# The scripts run under `python3 -I`, which leaves this folder off the import path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import checklist  # noqa: E402
+
 TOOL = "tier2.py"
 CHECKS = ("main-landmark", "local-fonts", "msgfmt", "images", "block-delimiters",
-          "print-stylesheet")
+          "print-stylesheet", "untranslated-text", "email-domains", "resource-inventory",
+          "disallowed-files", "style-headers", "line-endings", "minified-sources",
+          "remote-resources")
 BLOCK_DIRS = ("templates/", "parts/", "patterns/")
 SCREENSHOT_MAX = (1200, 900)
 
 
-def zip_files(zip_path):
-    """{relative path: bytes} for every file in the zip, the top folder removed."""
-    out = {}
-    with zipfile.ZipFile(zip_path) as z:
-        for info in z.infolist():
-            if info.is_dir():
-                continue
-            parts = PurePosixPath(info.filename).parts
-            rel = "/".join(parts[1:]) if len(parts) > 1 else parts[0]
-            out[rel] = z.read(info)
-    return out
+zip_files = checklist.zip_files
 
 
 def text(data):
@@ -355,6 +366,7 @@ def image_metadata(data):
 def check_images(files):
     images = sorted(p for p in files if p.lower().endswith(IMAGE_EXT))
     findings, details = [], []
+    by_key = {"screenshot-size": [], "screenshot-ratio": []}
     for p in images:
         data = files[p]
         size = image_size(data)
@@ -369,13 +381,17 @@ def check_images(files):
             w, h = size
             if w > SCREENSHOT_MAX[0] or h > SCREENSHOT_MAX[1]:
                 findings.append("%s is %dx%d, larger than %dx%d" % ((p, w, h) + SCREENSHOT_MAX))
+                by_key["screenshot-size"].append(findings[-1])
             if w * 3 != h * 4:
                 findings.append("%s is %dx%d, not 4:3" % (p, w, h))
+                by_key["screenshot-ratio"].append(findings[-1])
     if not any(PurePosixPath(p).name.lower().startswith("screenshot.") and "/" not in p
                for p in images):
-        findings.append("no screenshot.png or screenshot.jpg at the theme root")
-    return result("images", True, not findings, details, findings,
-                  "%d image(s)" % len(images))
+        findings.append("screenshot.png missing: no screenshot.png or screenshot.jpg at the theme root")
+        by_key["screenshot-size"].append(findings[-1])
+    r = result("images", True, not findings, details, findings, "%d image(s)" % len(images))
+    r["by_key"] = by_key
+    return r
 
 
 # --------------------------------------------------------------------------
@@ -416,8 +432,340 @@ def check_print_stylesheet(files):
 
 
 # --------------------------------------------------------------------------
+# Checklist sweeps
+# --------------------------------------------------------------------------
 
-def run_checks(files, msgfmt=None):
+TEXT_EXT = (".php", ".html", ".htm", ".css", ".scss", ".js", ".json", ".txt", ".md", ".xml", ".svg",
+            ".po", ".pot")
+
+
+def line_of(src, pos):
+    return src.count("\n", 0, pos) + 1
+
+
+PHP_BLOCK_RE = re.compile(r"<\?(php|=)?(.*?)(?:\?>|\Z)", re.S)
+BLOCK_COMMENT_RE = re.compile(r"<!--\s*wp:([a-z][\w/-]*)\s+(\{.*?\})\s*/?-->", re.S)
+HTML_SKIP_RE = re.compile(r"<!--.*?-->|<script\b.*?</script>|<style\b.*?</style>", re.S | re.I)
+TAG_RE = re.compile(r"<[^>]*>", re.S)
+OPEN_TAG_RE = re.compile(r"<[A-Za-z][\w-]*\b[^>]*>", re.S)
+ATTR_RE = re.compile(r"""([A-Za-z][\w-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
+TEXT_ATTRS = {"alt", "title", "aria-label", "placeholder"}
+BUTTON_RE = re.compile(r"""\btype\s*=\s*['"]?(?:submit|button|reset)\b""", re.I)
+BLOCK_TEXT_KEYS = {"label", "alt", "title", "placeholder", "content", "caption", "text", "buttonText",
+                   "linkText", "description", "ariaLabel"}
+STRING_RE = re.compile(r"""'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)\"""", re.S)
+GETTEXT_RE = re.compile(r"\b(?:__|_e|_x|_ex|_n|_nx|_n_noop|_nx_noop|esc_html__|esc_html_e|esc_html_x|"
+                        r"esc_attr__|esc_attr_e|esc_attr_x|translate)\s*\(")
+OUTPUT_RE = re.compile(r"^\s*(echo|print|printf|vprintf|return)\b")
+VISIBLE_RE = re.compile(r"[^\W_]", re.U)
+
+
+def _strip_text(s):
+    s = html.unescape(TAG_RE.sub(" ", s))
+    return re.sub(r"%\d*\$?[sdf]|\{[^}]*\}", " ", s)
+
+
+def _visible(s):
+    return VISIBLE_RE.search(_strip_text(s)) is not None
+
+
+def _wordlike(lit):
+    """A PHP string literal that reads as text rather than a slug, class or key:
+    markup, a space between words, a capital, a non-ASCII letter or a currency sign."""
+    t = _strip_text(lit).strip()
+    return VISIBLE_RE.search(t) is not None and (
+        TAG_RE.search(lit) or re.search(r"\w\s+\w", t) or re.search(r"[A-Z]", t) or re.search(r"[^\x00-\x7f]", t)
+        or re.search(r"[$€£¥]\s*\d|\d\s*[$€£¥]", t))
+
+
+def _blank_calls(code):
+    """code with every gettext call, arguments and all, replaced by spaces."""
+    out = list(code)
+    for m in GETTEXT_RE.finditer(code):
+        depth, i, q = 1, m.end(), None
+        while i < len(code) and depth:
+            c = code[i]
+            if q:
+                if c == "\\":
+                    i += 1
+                elif c == q:
+                    q = None
+            elif c in "'\"":
+                q = c
+            elif c == "(":
+                depth += 1
+            elif c == ")":
+                depth -= 1
+            i += 1
+        for j in range(m.start(), i):
+            if out[j] != "\n":
+                out[j] = " "
+    return "".join(out)
+
+
+def _statements(code):
+    """(offset, statement) for each `;`-separated statement, quotes respected."""
+    start, i, q = 0, 0, None
+    while i < len(code):
+        c = code[i]
+        if q:
+            if c == "\\":
+                i += 1
+            elif c == q:
+                q = None
+        elif c in "'\"":
+            q = c
+        elif c == ";":
+            yield start, code[start:i]
+            start = i + 1
+        i += 1
+    if code[start:].strip():
+        yield start, code[start:]
+
+
+def untranslated_in(src):
+    """[(offset, text)] of visible text in one PHP file that does not go through gettext:
+    text and text attributes in the inline markup, text attributes of block comments,
+    and string literals that are echoed, printed or returned as markup. Heredocs are
+    not read."""
+    out = []
+    # Inline markup: every PHP block blanked, offsets kept.
+    markup = PHP_BLOCK_RE.sub(lambda m: " " * len(m.group(0)), src)
+    for m in BLOCK_COMMENT_RE.finditer(markup):
+        try:
+            attrs = json.loads(m.group(2))
+        except ValueError:
+            continue
+        for k, v in attrs.items() if isinstance(attrs, dict) else []:
+            if k in BLOCK_TEXT_KEYS and isinstance(v, str) and _visible(v):
+                out.append((m.start(2), 'wp:%s %s="%s"' % (m.group(1), k, v.strip())))
+    markup = HTML_SKIP_RE.sub(lambda m: " " * len(m.group(0)), markup)
+    for tag in OPEN_TAG_RE.finditer(markup):
+        button = BUTTON_RE.search(tag.group(0)) is not None
+        for a in ATTR_RE.finditer(tag.group(0)):
+            name, val = a.group(1).lower(), a.group(2) if a.group(2) is not None else a.group(3)
+            if (name in TEXT_ATTRS or (name == "value" and button)) and _visible(val):
+                out.append((tag.start() + a.start(), '%s="%s"' % (name, val.strip())))
+    text_only = TAG_RE.sub(lambda m: " " * len(m.group(0)), markup)
+    for m in re.finditer(r"[^\s][^\n]*", text_only):
+        t = m.group(0).strip()
+        if t and _visible(t):
+            out.append((m.start(), t))
+    # PHP: literals output directly, gettext calls blanked first.
+    for blk in PHP_BLOCK_RE.finditer(src):
+        code = _blank_calls(blk.group(2))
+        base = blk.start(2)
+        for off, stmt in _statements(code):
+            lead = OUTPUT_RE.match(stmt)
+            if not lead and not (blk.group(1) == "=" and off == 0):
+                continue
+            verb = lead.group(1) if lead else "echo"
+            for lit in STRING_RE.finditer(stmt):
+                val = lit.group(1) if lit.group(1) is not None else lit.group(2)
+                if verb == "return" and not (TAG_RE.search(val) and _visible(val)):
+                    continue
+                if _wordlike(val):
+                    out.append((base + off + lit.start(), "%s %s" % (verb, re.sub(r"\s+", " ", _strip_text(val)).strip())))
+    return sorted(out)
+
+
+def check_untranslated_text(files):
+    php = sorted(p for p in files if p.endswith(".php"))
+    findings = []
+    for p in php:
+        src = text(files[p])
+        for pos, t in untranslated_in(src):
+            findings.append("%s:%d %s" % (p, line_of(src, pos), re.sub(r"\s+", " ", t)[:120]))
+    return result("untranslated-text", True, not findings, php, findings,
+                  "%d PHP file(s); .html templates and parts are exempt" % len(php))
+
+
+RESERVED_RE = re.compile(r"(?:^|\.)(?:example\.(?:com|net|org)|[a-z0-9-]+\.(?:test|example|invalid|localhost)|"
+                         r"test|example|invalid|localhost)$", re.I)
+EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})\b")
+URL_HOST_RE = re.compile(r"\bhttps?://([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)", re.I)
+# Hosts that are never placeholders: WordPress's own, standards bodies, font hosts.
+KNOWN_HOSTS_RE = re.compile(r"(?:^|\.)(?:wordpress\.(?:org|com)|w\.org|wp\.org|gravatar\.com|gnu\.org|opensource\.org|"
+                            r"w3\.org|schema\.org|gmpg\.org|ogp\.me|fonts\.googleapis\.com|"
+                            r"fonts\.gstatic\.com|creativecommons\.org|scripts\.sil\.org|openfontlicense\.org)$", re.I)
+CONTENT_DIRS = ("templates/", "parts/", "patterns/", "styles/", "inc/", "assets/")
+
+
+def is_reserved(host):
+    return RESERVED_RE.search(host.lower().rstrip(".")) is not None
+
+
+BARE_HOST_RE = re.compile(r"(?<![/@\w.-])(www\.[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)", re.I)
+
+
+def check_email_domains(files):
+    """Email addresses and hosts in theme content that are not on a reserved domain:
+    in URLs, and bare `www.` hosts. Theme content is every PHP, HTML and JSON file, not
+    the readme, style.css or translation files. A credit link on the theme's own domain
+    is a hit too, answered as such in the notes (T-1)."""
+    checked, findings = [], []
+    for p in sorted(files):
+        if not p.endswith((".php", ".html", ".json")) or p.startswith(("vendor/", "node_modules/")):
+            continue
+        checked.append(p)
+        src = text(files[p])
+        for m in EMAIL_RE.finditer(src):
+            if not is_reserved(m.group(1)):
+                findings.append("%s:%d email %s" % (p, line_of(src, m.start()), m.group(0)))
+        for rx, kind in ((URL_HOST_RE, "url"), (BARE_HOST_RE, "host")):
+            for m in rx.finditer(src):
+                host = m.group(1).lower().rstrip(".")
+                if is_reserved(host) or KNOWN_HOSTS_RE.search(host):
+                    continue
+                findings.append("%s:%d %s %s" % (p, line_of(src, m.start()), kind, host))
+    return result("email-domains", True, not findings, checked, findings,
+                  "reserved: example.com/.net/.org, *.test, *.example, *.invalid, *.localhost")
+
+
+FONT_EXT = (".woff2", ".woff", ".ttf", ".otf", ".eot")
+RESOURCE_EXT = IMAGE_EXT + (".svg", ".ico", ".avif", ".bmp") + FONT_EXT + (".mp4", ".webm", ".mp3", ".ogg")
+
+
+def check_resource_inventory(files):
+    res = sorted(p for p in files if p.lower().endswith(RESOURCE_EXT))
+    return result("resource-inventory", True, not res, res, res,
+                  "%d resource(s): answer each with its origin and licence" % len(res))
+
+
+VCS = (".git", ".svn", ".hg", ".bzr")
+DISALLOWED = ["thumbs.db", "desktop.ini", "project.properties", "project.xml", ".kpf", "php.ini",
+              "dwsync.xml", "error_log", "web.config", ".sql", "__MACOSX", ".lubith", ".wie", ".dat",
+              ".xml", ".sh", "favicon.ico", "hidden", "zip"]
+ALLOWED_XML = ("wpml-config.xml", "loco.xml", "phpcs.xml")
+
+
+def disallowed_keys(path):
+    parts = path.split("/")
+    name = parts[-1].lower()
+    keys = []
+    if any(c in VCS for c in parts):
+        keys.append("vcs")
+    for k in DISALLOWED:
+        if k == "hidden":
+            hit = any(c.startswith(".") for c in parts)
+        elif k == "zip":
+            hit = name.endswith(".zip")
+        elif k == "__MACOSX":
+            hit = "__MACOSX" in parts
+        elif k == ".xml":
+            hit = name.endswith(".xml") and name not in ALLOWED_XML and name not in ("project.xml", "dwsync.xml")
+        elif k.startswith("."):
+            hit = name.endswith(k)
+        else:
+            hit = name == k
+        if hit:
+            keys.append(k)
+    return keys
+
+
+def check_disallowed_files(files):
+    by_key = {k: [] for k in ["vcs"] + DISALLOWED}
+    for p in sorted(files):
+        for k in disallowed_keys(p):
+            by_key[k].append(p)
+    findings = sorted({f for v in by_key.values() for f in v})
+    r = result("disallowed-files", True, not findings, sorted(files), findings,
+               "%d file(s) checked against the required page's list" % len(files))
+    r["by_key"] = by_key
+    return r
+
+
+HEADER_FORMATS = {
+    "Version": r"\d+\.\d+(?:\.\d+)?",
+    "Requires at least": r"\d+\.\d+",
+    "Tested up to": r"\d+\.\d+",
+    "Requires PHP": r"\d+\.\d+",
+    "License URI": r"https?://\S+",
+}
+HEADERS = ["Theme Name", "Author", "Description", "Version", "Requires at least", "Tested up to",
+           "Requires PHP", "License", "License URI", "Text Domain"]
+
+
+def check_style_headers(files, slug=None):
+    by_key = {h: [] for h in HEADERS}
+    head = checklist.header_fields(text(files.get("style.css", b"")))
+    for h in HEADERS:
+        v = head.get(h.lower())
+        if not v:
+            by_key[h].append("style.css has no '%s' header" % h)
+        elif h in HEADER_FORMATS and not re.fullmatch(HEADER_FORMATS[h], v):
+            by_key[h].append("style.css '%s: %s' is not in the required format" % (h, v))
+        elif h == "Text Domain" and slug and v != slug:
+            by_key[h].append("style.css 'Text Domain: %s' is not the theme slug %s" % (v, slug))
+    findings = [f for h in HEADERS for f in by_key[h]]
+    r = result("style-headers", True, not findings, ["style.css"], findings,
+               "; ".join("%s: %s" % (h, head.get(h.lower(), "-")) for h in HEADERS))
+    r["by_key"] = by_key
+    return r
+
+
+def check_line_endings(files):
+    """Files that mix CRLF and LF. Per file, as Theme Check's line-endings check
+    raises it: a CRLF file among LF files is not a hit (see the template's 'Where a
+    handbook sentence is narrower than it reads')."""
+    kinds = {}
+    for p in sorted(files):
+        if not p.lower().endswith(TEXT_EXT):
+            continue
+        data = files[p]
+        crlf = data.count(b"\r\n")
+        lf = data.count(b"\n") - crlf
+        kinds[p] = "mixed" if crlf and lf else "crlf" if crlf else "lf" if lf else "none"
+    findings = ["%s mixes CRLF and LF line endings" % p for p, v in kinds.items() if v == "mixed"]
+    return result("line-endings", True, not findings, sorted(kinds), findings,
+                  "%d LF, %d CRLF, %d mixed" % tuple(sum(1 for v in kinds.values() if v == k)
+                                                    for k in ("lf", "crlf", "mixed")))
+
+
+def check_minified_sources(files):
+    mins = sorted(p for p in files if re.search(r"\.min\.(?:js|css)$", p))
+    findings = []
+    for p in mins:
+        base = re.sub(r"\.min\.(js|css)$", r".\1", p)
+        name = PurePosixPath(base).name
+        if base not in files and not any(PurePosixPath(q).name == name for q in files):
+            findings.append("%s has no original (%s) in the zip" % (p, name))
+    return result("minified-sources", True, not findings, mins, findings, "%d minified file(s)" % len(mins))
+
+
+REMOTE_LOAD_RES = [
+    re.compile(r"url\(\s*['\"]?((?:https?:)?//[^'\")\s]+)", re.I),
+    re.compile(r"\bsrc\s*=\s*['\"]((?:https?:)?//[^'\"]+)", re.I),
+    re.compile(r"<link\b[^>]*\bhref\s*=\s*['\"]((?:https?:)?//[^'\"]+)", re.I),
+    re.compile(r"wp_(?:enqueue|register)_(?:script|style)\s*\([^;]*?['\"]((?:https?:)?//[^'\"]+)", re.I | re.S),
+    re.compile(r"@import\s+(?:url\()?\s*['\"]?((?:https?:)?//[^'\")\s;]+)", re.I),
+]
+GOOGLE_FONTS_RE = re.compile(r"//fonts\.(?:googleapis|gstatic)\.com/", re.I)
+
+
+def check_remote_resources(files):
+    checked, findings = [], []
+    for p in sorted(files):
+        if not p.endswith((".php", ".html", ".css", ".js", ".json")):
+            continue
+        checked.append(p)
+        src = text(files[p])
+        seen = set()
+        for rx in REMOTE_LOAD_RES:
+            for m in rx.finditer(src):
+                url = m.group(1)
+                ln = line_of(src, m.start(1))
+                if GOOGLE_FONTS_RE.search(url) or (ln, url) in seen:
+                    continue
+                seen.add((ln, url))
+                findings.append("%s:%d loads %s" % (p, ln, url[:120]))
+    return result("remote-resources", True, not findings, checked, findings,
+                  "Google Fonts is the one allowed exception")
+
+
+# --------------------------------------------------------------------------
+
+def run_checks(files, msgfmt=None, slug=None):
     return {
         "main-landmark": check_main_landmark(files),
         "local-fonts": check_local_fonts(files),
@@ -425,6 +773,14 @@ def run_checks(files, msgfmt=None):
         "images": check_images(files),
         "block-delimiters": check_block_delimiters(files),
         "print-stylesheet": check_print_stylesheet(files),
+        "untranslated-text": check_untranslated_text(files),
+        "email-domains": check_email_domains(files),
+        "resource-inventory": check_resource_inventory(files),
+        "disallowed-files": check_disallowed_files(files),
+        "style-headers": check_style_headers(files, slug),
+        "line-endings": check_line_endings(files),
+        "minified-sources": check_minified_sources(files),
+        "remote-resources": check_remote_resources(files),
     }
 
 
@@ -459,7 +815,7 @@ def main(argv=None):
         return 2
     evidence = Path(a.evidence) if a.evidence else notes.parent / "evidence"
 
-    results = run_checks(zip_files(zip_path))
+    results = run_checks(zip_files(zip_path), slug=slug)
     write_results(results, evidence, notes.stem, slug, version)
     print("tier 2: %s %s -> %s" % (slug, version, evidence))
     for name, res in results.items():

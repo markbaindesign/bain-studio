@@ -22,7 +22,7 @@ name. Defaults, all overridable:
 Two questions, kept apart:
 
 - **Review type.** FULL only when every check in the five-point definition passes
-  (ledger, functions and hooks, requirements read at review time, tiers 2 and 3,
+  (ledger, functions and hooks, every checklist item answered, tiers 2 and 3,
   notes complete with Not done empty). Anything else is PARTIAL, and the failing
   rows are its gaps.
 - **Ready to post.** The notes' header and the comment both claim the type the gate
@@ -37,9 +37,9 @@ Exit status: 0 ready to post (FULL or PARTIAL), 1 not ready, 2 could not run. Th
 under --pre-submission, where 0 means ready to submit.
 
 Every check is an exact match against keys the review template prescribes: a
-handbook section by its number, an accessibility guideline by its URL slug, a ledger
-row by file path. A page that cannot be fetched is a FAIL row, never a skipped one:
-a gate that passes what it could not check is worse than no gate.
+checklist item by its ID (checklist.json, never the live handbook), a ledger row by
+file path, a sweep hit by its location. Evidence that is missing is a FAIL row, never
+a skipped one: a gate that passes what it could not check is worse than no gate.
 
 `--handover-json` writes the handover page's JSON fragment built from these results
 (review type, review note, the definition group, the gate group). `--handover`
@@ -48,24 +48,23 @@ replacing those keys and leaving everything else on the page alone.
 """
 import argparse
 import fnmatch
-import html
 import json
 import re
 import sys
-import urllib.request
-import zipfile
+from collections import Counter
 from datetime import date
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
-HANDBOOK_URL = "https://make.wordpress.org/themes/handbook/review/required/"
-GUIDELINES_URL = "https://wpaccessibility.org/docs/topics/theme-guidelines/"
-USER_AGENT = "theme-review-gate/1.0"
+# The scripts run under `python3 -I`, which leaves this folder off the import path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import checklist  # noqa: E402
 
 # Notes sections the template prescribes, in order. Matched on the start of an `## `
-# heading, so "## Handbook required, by section" satisfies "Handbook required".
+# heading, so "## Requirements, checklist 1.0.0" satisfies "Requirements".
 SECTIONS = [
     "Verdict",
-    "Handbook required",
+    "Requirements",
+    "Recommendations",
     "Tags",
     "Functions and hooks",
     "File ledger",
@@ -73,7 +72,6 @@ SECTIONS = [
     "Not done",
     "Outcome",
 ]
-GUIDELINES_SECTION = "Accessibility guidelines"  # accessibility-ready themes only
 
 # Evidence contract. Every file is <evidence>/<slug>-<version>-<name>.json, so one
 # folder holds several versions without one standing in for another. tier2.py, beside
@@ -116,7 +114,7 @@ class Row:
 DEFINITION = [
     ("files", "Every file read line by line in this version"),
     ("functions", "Every function and hook has a verdict"),
-    ("requirements", "Requirements read at review time"),
+    ("requirements", "Every checklist item has a verdict and evidence"),
     ("tiers", "Tiers 2 and 3 results present (tier 1 is the sweep, not checked)"),
     ("notes", "Notes complete, Not done empty"),
 ]
@@ -210,28 +208,10 @@ def claim(text):
 # Zip
 # --------------------------------------------------------------------------
 
-def zip_files(zip_path):
-    """{relative path: bytes} for every file in the zip, the top folder removed."""
-    out = {}
-    with zipfile.ZipFile(zip_path) as z:
-        for info in z.infolist():
-            if info.is_dir():
-                continue
-            parts = PurePosixPath(info.filename).parts
-            rel = "/".join(parts[1:]) if len(parts) > 1 else parts[0]
-            out[rel] = z.read(info)
-    return out
+zip_files = checklist.zip_files
 
 
-def style_header(files):
-    css = files.get("style.css", b"").decode("utf-8", "replace")
-    m = re.search(r"/\*(.*?)\*/", css, re.S)
-    head = {}
-    for line in (m.group(1) if m else "").splitlines():
-        if ":" in line:
-            k, v = line.split(":", 1)
-            head[k.strip().lower()] = v.strip()
-    return head
+style_header = checklist.style_header
 
 
 def is_accessibility_ready(header):
@@ -361,93 +341,100 @@ def check_functions(notes_secs, files):
 
 
 # --------------------------------------------------------------------------
-# Requirements, read at review time
+# Requirements, from the studio's fixed checklist
 # --------------------------------------------------------------------------
 
-def fetch(url):
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return r.read().decode("utf-8", "replace")
-
-
-def handbook_sections(page):
-    """{number: title} from the handbook page's `<h3>N. Title</h3>` headings."""
-    out = {}
-    for m in re.finditer(r"<h3[^>]*>(.*?)</h3>", page, re.S):
-        t = html.unescape(re.sub(r"<[^>]+>", "", m.group(1))).strip()
-        n = re.match(r"(\d+)\.\s*(.+)", t)
-        if n:
-            out[int(n.group(1))] = n.group(2).strip()
-    return out
-
-
-def guideline_slugs(page):
-    path = re.escape("/docs/topics/theme-guidelines/")
-    return sorted(set(re.findall(r'href="[^"]*%s([a-z0-9-]+)/?"' % path, page)))
-
-
-def dated(body, url):
-    return url.rstrip("/") in (body or "") and re.search(r"\b\d{4}-\d{2}-\d{2}\b", body or "")
-
-
-def check_handbook(notes_secs, get):
+def check_requirements(notes_text, files, evidence, stem, data=None):
+    """One row per question, each listing what fails it. The items come from
+    checklist.json, never from the live handbook, so every review reads the handbook
+    the same way (BSTD-932)."""
+    data = data or checklist.load()
+    facts = checklist.theme_facts(files)
+    req_body = checklist.section_body(notes_text, checklist.REQUIREMENTS)
+    rec_body = checklist.section_body(notes_text, checklist.RECOMMENDATIONS)
+    req_rows = checklist.table_rows(req_body, checklist.REQ_HEAD) if req_body is not None else None
+    rec_rows = checklist.table_rows(rec_body, checklist.REC_HEAD) if rec_body is not None else None
+    if req_rows is None:
+        return [Row("requirements", "requirements table", False,
+                    "no `## Requirements` with an ID | Requirement | Verdict | Evidence table: "
+                    "run checklist.py skeleton")]
     rows = []
-    try:
-        wanted = handbook_sections(get(HANDBOOK_URL))
-    except Exception as e:  # any failure to read the page is a failing row
-        return [Row("requirements", "handbook page fetched", False, "%s: %s" % (HANDBOOK_URL, e))]
-    if not wanted:
-        return [Row("requirements", "handbook page fetched", False,
-                    "no numbered sections found on %s" % HANDBOOK_URL)]
-    rows.append(Row("requirements", "handbook page fetched", True,
-                    "%d sections, %s" % (len(wanted), date.today().isoformat())))
-    _, body = find_section(notes_secs, "Handbook required")
-    table = table_with(body, ["§", "Verdict"]) if body else None
-    if table is None:
-        rows.append(Row("requirements", "handbook verdict table", False,
-                        "no `## Handbook required` with a § | Verdict table"))
-        return rows
-    rows.append(Row("requirements", "handbook page cited with its read date", bool(dated(body, HANDBOOK_URL)),
-                    "" if dated(body, HANDBOOK_URL) else "the section must name %s and the date it was read" % HANDBOOK_URL))
+    cited = re.search(r"\bchecklist\s+(\d+\.\d+\.\d+)", req_body, re.I)
+    rows.append(Row("requirements", "notes cite checklist %s" % data["version"],
+                    bool(cited) and cited.group(1) == data["version"],
+                    "cites %s" % cited.group(1) if cited else "no 'Checklist X.Y.Z' line"))
+
+    known = {i["id"]: i for i in data["items"]}
     got = {}
-    for cells in table:
-        m = re.match(r"(\d+)\b", strip_md(cells[0]))
-        if m and len(cells) >= 2 and cells[1]:
-            got[int(m.group(1))] = cells[1]
-    missing = ["%d %s" % (n, wanted[n]) for n in sorted(wanted) if n not in got]
-    rows.append(Row("requirements", "every handbook section has a verdict", not missing,
-                    "%d of %d%s" % (len(wanted) - len(missing), len(wanted),
-                                    "; missing: " + ", ".join(missing) if missing else "")))
-    return rows
+    for cells in req_rows + (rec_rows or []):
+        if cells and cells[0]:
+            got[checklist.strip_id(cells[0])] = cells + [""] * (4 - len(cells))
+    unknown = sorted(k for k in got if k not in known)
+    rows.append(Row("requirements", "every row is a checklist item", not unknown,
+                    "unknown: " + ", ".join(unknown[:10]) if unknown else ""))
 
+    hit_rows = checklist.table_rows(checklist.section_body(notes_text, checklist.SWEEP_HITS),
+                                    checklist.HIT_HEAD) or []
+    answered = Counter((checklist.strip_id(c[0]), checklist.strip_id(c[1])) for c in hit_rows
+                       if len(c) >= 3 and not checklist.placeholder(c[2]))
 
-def check_guidelines(notes_secs, get):
-    try:
-        slugs = guideline_slugs(get(GUIDELINES_URL))
-    except Exception as e:
-        return [Row("requirements", "guideline index fetched", False, "%s: %s" % (GUIDELINES_URL, e))]
-    if not slugs:
-        return [Row("requirements", "guideline index fetched", False,
-                    "no guideline pages linked from %s" % GUIDELINES_URL)]
-    rows = [Row("requirements", "guideline index fetched", True, "%d guidelines" % len(slugs))]
-    _, body = find_section(notes_secs, GUIDELINES_SECTION)
-    table = table_with(body, ["Guideline", "Verdict"]) if body else None
-    if table is None:
-        rows.append(Row("requirements", "guideline verdict table", False,
-                        "accessibility-ready: no `## %s` with a Guideline | Verdict table" % GUIDELINES_SECTION))
-        return rows
-    rows.append(Row("requirements", "guideline index cited with its read date", bool(dated(body, GUIDELINES_URL)),
-                    "" if dated(body, GUIDELINES_URL) else "the section must name %s and the date it was read" % GUIDELINES_URL))
-    got = set()
-    for cells in table:
-        if len(cells) < 2 or not cells[1]:
+    def judge(kind, verdicts):
+        bad = []
+        items = [i for i in checklist.live(data, kind) if checklist.applies(i, facts)[0]]
+        for it in items:
+            cells = got.get(it["id"])
+            if cells is None:
+                bad.append("%s no row" % it["id"])
+                continue
+            v = checklist.verdict(cells[2])
+            if v not in verdicts:
+                bad.append("%s no verdict" % it["id"])
+            elif checklist.placeholder(cells[3]):
+                bad.append("%s no evidence" % it["id"])
+        return items, bad
+
+    items, bad = judge("requirement", checklist.REQ_VERDICTS)
+    rows.append(Row("requirements", "every requirement has a verdict and evidence", not bad,
+                    "%d of %d%s" % (len(items) - len(bad), len(items),
+                                    "; " + ", ".join(bad[:12]) + (" ..." if len(bad) > 12 else "") if bad else "")))
+
+    count_bad, hit_bad = [], []
+    for it in items:
+        cells = got.get(it["id"])
+        # n/a does not excuse an applicable sweep item: the sweep still has to have run,
+        # its count cited, and its hits answered, as for a Pass.
+        if not it.get("sweep") or cells is None or checklist.verdict(cells[2]) not in ("pass", "fail", "n/a"):
             continue
-        key = strip_md(cells[0]).rstrip("/").rsplit("/", 1)[-1]
-        got.add(key)
-    missing = [s for s in slugs if s not in got]
-    rows.append(Row("requirements", "every guideline has a verdict, keyed by slug", not missing,
-                    "%d of %d%s" % (len(slugs) - len(missing), len(slugs),
-                                    "; missing: " + ", ".join(missing) if missing else "")))
+        lab = checklist.label(it)
+        ev, err = checklist.load_evidence(evidence, stem, it["sweep"])
+        if ev is None:
+            count_bad.append("%s %s" % (it["id"], err))
+            continue
+        found = checklist.hits(it, ev)
+        said = checklist.counts(cells[3]).get(lab)
+        if said != len(found):
+            count_bad.append("%s says %s=%s, sweep found %d" % (it["id"], lab, "?" if said is None else said, len(found)))
+            continue
+        if checklist.verdict(cells[2]) in ("pass", "n/a") and found:
+            need = Counter(checklist.hit_key(f) for f in found)
+            short = sum(max(0, n - answered[(lab, k)]) for k, n in need.items())
+            if short:
+                hit_bad.append("%s %s with %d of %d hit(s) unanswered" % (
+                    it["id"], "passes" if checklist.verdict(cells[2]) == "pass" else "is n/a",
+                    short, len(found)))
+    rows.append(Row("requirements", "every sweep item cites the sweep's count", not count_bad,
+                    "; ".join(count_bad[:8]) + (" ..." if len(count_bad) > 8 else "")))
+    rows.append(Row("requirements", "a Pass with sweep hits answers every hit", not hit_bad,
+                    "; ".join(hit_bad[:8]) + (" ..." if len(hit_bad) > 8 else "")))
+
+    if rec_rows is None:
+        rows.append(Row("requirements", "recommendations table", False,
+                        "no `## Recommendations` with an ID | Recommendation | Verdict | Evidence table"))
+    else:
+        recs, bad = judge("recommendation", checklist.REC_VERDICTS)
+        rows.append(Row("requirements", "every recommendation has a verdict and evidence", not bad,
+                        "%d of %d%s" % (len(recs) - len(bad), len(recs),
+                                        "; " + ", ".join(bad[:12]) + (" ..." if len(bad) > 12 else "") if bad else "")))
     return rows
 
 
@@ -532,8 +519,8 @@ def check_tier3(evidence, stem, block):
 # Notes and claims
 # --------------------------------------------------------------------------
 
-def check_notes(notes_secs, a11y):
-    want = SECTIONS + ([GUIDELINES_SECTION] if a11y else [])
+def check_notes(notes_secs):
+    want = SECTIONS
     missing = [s for s in want if find_section(notes_secs, s)[0] is None]
     rows = [Row("notes", "every template section present", not missing,
                 "missing: " + ", ".join(missing) if missing else "")]
@@ -606,7 +593,7 @@ def check_posting(mirror, theme_name, version, pre_submission=False, already_pos
 # Gate
 # --------------------------------------------------------------------------
 
-def run_gate(notes_path, zip_path, comment_path, evidence, mirror, get=fetch,
+def run_gate(notes_path, zip_path, comment_path, evidence, mirror,
              pre_submission=False, already_posted=False):
     notes_path = Path(notes_path)
     stem = notes_path.stem
@@ -621,12 +608,10 @@ def run_gate(notes_path, zip_path, comment_path, evidence, mirror, get=fetch,
     rows = []
     rows += check_ledger(secs, files)
     rows += check_functions(secs, files)
-    rows += check_handbook(secs, get)
-    if a11y:
-        rows += check_guidelines(secs, get)
+    rows += check_requirements(notes_text, files, Path(evidence), stem)
     rows += check_tier2(Path(evidence), stem, files)
     rows += check_tier3(Path(evidence), stem, block)
-    rows += check_notes(secs, a11y)
+    rows += check_notes(secs)
     granted = "full" if all(r.ok for r in rows) else "partial"
     rows += check_claims(notes_text, Path(comment_path), granted, pre_submission)
     rows += check_posting(Path(mirror), header.get("theme name", ""), version, pre_submission,
