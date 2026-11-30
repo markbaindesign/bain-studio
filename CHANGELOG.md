@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.21.2] - 2026-11-30
+
+### Fixed
+- **The theme review gate finds the posting task whatever its title prefix.** It matches "sign off the {Theme} {version} review" anywhere in the title, case-insensitively; the old prefixed form still works (BSTD-922).
+- **Browser checks no longer clash on one port.** Each CDP run gets its own browser port, so two runs at once do not collide (BSTD-922).
+
 ## [2.21.1] - 2026-11-27
 
 ### Fixed
