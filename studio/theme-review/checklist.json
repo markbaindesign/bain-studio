@@ -1,5 +1,5 @@
 {
- "version": "1.0.1",
+ "version": "1.0.2",
  "handbook_read": "2026-11-30",
  "about": "The studio's fixed reading of the WordPress.org Theme Handbook, one item per requirement. Reviews use this file, never the live pages. IDs are never renumbered or reused; a retired item keeps its ID with \"retired\": true. Bump version on any change.",
  "sources": {
@@ -36,6 +36,16 @@
    "title": "Themes team, beyond the handbook",
    "url": "",
    "note": "Rules the review team enforces that no handbook page states. T-1 and R1.5's AI declaration: lead reviewer, Trac, 2026-11-28, comment read from the Trac notification mail 2026-11-30. T-2: the team's tickets, read 2026-11 (template: 'Block validation')."
+  },
+  "meeting-2025-05-13": {
+   "title": "Themes team meeting notes, 13 May 2025",
+   "url": "https://make.wordpress.org/themes/2025/05/14/themes-team-meeting-notes-for-may-13-2025/",
+   "note": "Team meeting, not handbook text. The post body says 2024; the URL and publish date are right."
+  },
+  "meeting-2025-08-12": {
+   "title": "Themes team meeting notes, 12 August 2025",
+   "url": "https://make.wordpress.org/themes/2025/08/13/themes-team-meeting-notes-for-august-12-2025/",
+   "note": "Team meeting, not handbook text. The post body says 2024; the URL and publish date are right."
   }
  },
  "items": [
@@ -1063,7 +1073,8 @@
    "section": "9 Files",
    "text": "Theme URI, if used, is about the theme hosted on WordPress.org, and does not use WordPress.org (reserved for the default themes).",
    "applies": "all",
-   "quote": "Theme URI is optional. If used, it must be about the theme we’re hosting on WordPress.org."
+   "quote": "Theme URI is optional. If used, it must be about the theme we’re hosting on WordPress.org.",
+   "how": "Open the Theme URI and confirm the page is about the free theme hosted on WordPress.org: its name, what it does, and the free download. A store or pro-version page that does not describe the free theme fails. If anything looks wrong, ask another reviewer before approving, and record in the notes that you did. Team meeting agreement, 13 May 2025 (https://make.wordpress.org/themes/2025/05/14/themes-team-meeting-notes-for-may-13-2025/), not handbook text."
   },
   {
    "id": "R9.10",
@@ -1125,7 +1136,8 @@
    "section": "9 Files",
    "text": "The screenshot must not look like an advertisement.",
    "applies": "all",
-   "quote": "The screenshot must not look like an advertisement."
+   "quote": "The screenshot must not look like an advertisement.",
+   "how": "Promotional text in the screenshot (pricing, 'Pro', 'Buy', feature lists, badges, calls to action) makes it look like an advertisement and fails. The required page adds: 'The reviewer can subjectively ask you to change screenshots if they find that it is not appropriate.' The team restated this on 12 August 2025 (https://make.wordpress.org/themes/2025/08/13/themes-team-meeting-notes-for-august-12-2025/)."
   },
   {
    "id": "R9.16",
@@ -2655,6 +2667,17 @@
    "text": "wp_title() is not used; title-tag support instead.",
    "applies": "classic",
    "quote": "Use add_theme_support( \"title-tag\" ) instead."
+  },
+  {
+   "id": "REC-37",
+   "kind": "recommendation",
+   "origin": "team",
+   "source": "meeting-2025-05-13",
+   "section": "7 Naming, spelling, and trademarks",
+   "text": "The theme name has no registered trademark in it.",
+   "applies": "all",
+   "quote": "Almost all of the attendees were agreed not to have Trademark in the theme name.",
+   "how": "Suggest it to the author; it never blocks. The team discussed it on 13 May 2025 but reached no decision, and no later decision was published. A trademark use that breaks R7.4 itself still blocks."
   }
  ]
 }
