@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
-- **Theme reviews check one row per handbook requirement, from a fixed studio checklist.** `studio/theme-review/checklist.json` holds 213 requirements (the required page item by item, the disallowed files and style.css headers one entry each, tags, Theme Check, the FAQ, the 18 accessibility-ready guidelines, two team rules) and 36 recommendations. `checklist.py skeleton` writes them into the notes; the review gate fails any applicable row without a verdict and evidence, a sweep count that does not match, or a Pass that leaves a sweep hit unanswered. Nothing is fetched from the handbook at review time (BSTD-932).
+- **Theme reviews check one row per handbook requirement, from a fixed studio checklist.** `studio/theme-review/checklist.json` holds 212 requirements (the required page item by item, the disallowed files and style.css headers one entry each, tags, Theme Check, the FAQ, the 18 accessibility-ready guidelines, two team rules) and 36 recommendations. `checklist.py skeleton` writes them into the notes; the review gate fails any applicable row without a verdict and evidence, a sweep count that does not match, or a Pass that leaves a sweep hit unanswered. Nothing is fetched from the handbook at review time (BSTD-932).
 
 ### Added
 - **Checklist sweeps in `tier2.py`:** untranslated text in PHP, non-reserved email and URL domains, a resource inventory for image origins, disallowed files, style.css headers, mixed line endings, minified files without originals, remote resources. `theme-sweep.py` writes Theme Check's REQUIRED lines as evidence (BSTD-932).
