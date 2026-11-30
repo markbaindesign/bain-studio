@@ -1,8 +1,9 @@
 """Tests for studio/theme-review/review-gate.py.
 
 Every review here is synthetic: a fictional block theme, "Quill Press", built in a temp
-folder, with notes, comment, evidence and mirror written to match. The handbook and
-guideline pages are stubbed, so nothing is fetched.
+folder, with notes, comment, evidence and mirror written to match. The requirement
+tables come from the real checklist.json through checklist.py, then are filled in, so
+nothing is fetched.
 """
 import importlib.util
 import json
@@ -16,6 +17,7 @@ _DIR = Path(__file__).parent.parent / "theme-review"
 _spec = importlib.util.spec_from_file_location("review_gate", _DIR / "review-gate.py")
 gate = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(gate)
+checklist = gate.checklist
 
 SLUG, VERSION = "quill-press", "1.2.0"
 STEM = "%s-%s" % (SLUG, VERSION)
@@ -41,19 +43,6 @@ THEME_FILES = {
     "assets/fonts/b.woff2": "x",
 }
 
-HANDBOOK = "".join("<h3>%d. Section %d</h3>" % (n, n) for n in (1, 2, 3))
-GUIDES = ('<a href="/docs/topics/theme-guidelines/skip-to-content/">a</a>'
-          '<a href="/docs/topics/theme-guidelines/sufficient-color-contrast/">b</a>')
-
-
-def stub(url):
-    return GUIDES if "wpaccessibility" in url else HANDBOOK
-
-
-def failing(url):
-    raise OSError("network down")
-
-
 NOTES = """# Quill Press 1.2.0 - review notes
 
 Ticket #1. Reviewed 2026-01-02.
@@ -64,16 +53,7 @@ Ticket #1. Reviewed 2026-01-02.
 
 0 required.
 
-## Handbook required
-
-Page https://make.wordpress.org/themes/handbook/review/required/, fetched and read 2026-01-02.
-
-| § | Verdict |
-|---|---|
-| 1 Licensing | Pass |
-| 2 Privacy | Pass |
-| 3 Accessibility | Pass |
-{guides}
+{tables}
 ## Tags
 
 | Tag | Evidence |
@@ -108,21 +88,26 @@ Theme Check clean.
 
 Pending.
 """
-GUIDE_SECTION = """
-## Accessibility guidelines
 
-Index https://wpaccessibility.org/docs/topics/theme-guidelines/, read 2026-01-02.
 
-| Guideline | Verdict |
-|---|---|
-| skip-to-content | pass |
-| sufficient-color-contrast | pass |
-"""
+def fill(tables):
+    """The skeleton with every open row answered: Pass and a line of evidence, and
+    every sweep hit answered."""
+    out = []
+    for line in tables.splitlines():
+        cells = checklist.split_row(line) if line.startswith("| ") else None
+        if cells and len(cells) == 4 and re.fullmatch(r"[A-Z0-9.-]+", cells[0]) and not cells[2]:
+            v = "Followed" if cells[0].startswith("REC-") else "Pass"
+            line = "| %s | %s | %s | %s |" % (cells[0], cells[1], v, ((cells[3] + " ") if cells[3] else "") + "checked")
+        elif cells and len(cells) == 3 and cells[2].startswith("<"):
+            line = "| %s | %s | not a failure: test fixture |" % (cells[0], cells[1])
+        out.append(line)
+    return "\n".join(out) + "\n"
 
 
 def evidence_files(ev):
     ev.mkdir(parents=True, exist_ok=True)
-    for name in list(gate.TIER2) + [gate.SITE_EDITOR]:
+    for name in list(gate.TIER2) + list(checklist.SWEEPS) + [gate.SITE_EDITOR]:
         (ev / ("%s-%s.json" % (STEM, name))).write_text("{}")
     pages = [{"path": "/", "width": w, "title": t, "status": "ok", "keyboard": {"stops": 3}}
              for w in (390, 1440) for t in ("default", "long")]
@@ -144,14 +129,16 @@ def build(tmp_path, claim="Full", comment_claim="full", not_done="Nothing.",
                 z.writestr("%s/%s" % (SLUG, rel), text)
     reports = tmp_path / "reports"
     reports.mkdir()
-    notes = NOTES.format(claim=claim, guides=GUIDE_SECTION if a11y else "", not_done=not_done)
+    if evidence:
+        evidence_files(reports / "evidence")
+    facts = checklist.theme_facts(checklist.zip_files(zpath))
+    tables = fill(checklist.build_tables(checklist.load(), facts, reports / "evidence", STEM))
+    notes = NOTES.format(claim=claim, tables=tables, not_done=not_done)
     if notes_edit:
         notes = notes_edit(notes)
     (reports / ("%s.md" % STEM)).write_text(notes)
     (reports / ("%s-trac-comment.txt" % STEM)).write_text(
         "Hi,\n\nI did a %s review of Quill Press 1.2.0.\n" % comment_claim)
-    if evidence:
-        evidence_files(reports / "evidence")
     mirror = tmp_path / "asana-mirror.md"
     mirror.write_text("## TO DO\n\n" + (
         "### WPTR-900 — Quill Press: sign off the 1.2.0 review and post the comment on Trac\n"
@@ -160,9 +147,9 @@ def build(tmp_path, claim="Full", comment_claim="full", not_done="Nothing.",
         reports / "evidence", mirror
 
 
-def run(tmp_path, get=stub, **kw):
+def run(tmp_path, **kw):
     notes, z, comment, ev, mirror = build(tmp_path, **kw)
-    return gate.run_gate(notes, z, comment, ev, mirror, get=get)
+    return gate.run_gate(notes, z, comment, ev, mirror)
 
 
 def failed(result):
@@ -175,21 +162,19 @@ def test_complete_review_is_full_and_postable(tmp_path):
     assert r["review"] == "full" and r["postable"]
 
 
-def test_accessibility_ready_needs_every_guideline_by_slug(tmp_path):
+def test_accessibility_ready_needs_every_a11y_item(tmp_path):
     r = run(tmp_path, a11y=True)
     assert r["review"] == "full"
+    (tmp_path / "b").mkdir()
+    r = run(tmp_path / "b", a11y=True, notes_edit=lambda n: re.sub(r"\| A11Y-7 \|[^\n]*\n", "", n))
+    row = [x for x in r["rows"] if x.name == "every requirement has a verdict and evidence"][0]
+    assert not row.ok and "A11Y-7 no row" in row.detail
 
 
-def test_guideline_named_not_slugged_fails(tmp_path):
-    r = run(tmp_path, a11y=True,
-            notes_edit=lambda n: n.replace("| skip-to-content |", "| Skip link |"))
-    assert "every guideline has a verdict, keyed by slug" in failed(r)
-    assert r["review"] == "partial"
-
-
-def test_missing_guideline_section_on_accessibility_ready(tmp_path):
-    r = run(tmp_path, a11y=True, notes_edit=lambda n: n.replace(GUIDE_SECTION, ""))
-    assert "guideline verdict table" in failed(r)
+def test_a11y_items_are_na_without_the_tag(tmp_path):
+    notes, *_ = build(tmp_path)
+    assert re.search(r"\| A11Y-1 \|[^|]*\| n/a \| does not apply: tag accessibility-ready not declared \|",
+                     notes.read_text())
 
 
 def test_partial_that_says_partial_is_postable(tmp_path):
@@ -256,22 +241,118 @@ def test_function_prefix_does_not_count_as_another(tmp_path):
     assert not row.ok and "quill_press" in row.detail
 
 
-def test_handbook_section_missing(tmp_path):
-    r = run(tmp_path, notes_edit=lambda n: n.replace("| 3 Accessibility | Pass |\n", ""))
-    row = [x for x in r["rows"] if x.name == "every handbook section has a verdict"][0]
-    assert not row.ok and "3 Section 3" in row.detail
-
-
-def test_handbook_must_be_cited_with_date(tmp_path):
-    r = run(tmp_path, notes_edit=lambda n: n.replace(", fetched and read 2026-01-02", ""))
-    assert "handbook page cited with its read date" in failed(r)
-
-
-def test_fetch_failure_is_a_fail_not_a_skip(tmp_path):
-    r = run(tmp_path, get=failing, a11y=True)
-    assert "handbook page fetched" in failed(r)
-    assert "guideline index fetched" in failed(r)
+def test_requirement_without_verdict_fails(tmp_path):
+    r = run(tmp_path, notes_edit=lambda n: re.sub(r"(\| R2\.1 \|[^|]*\|) Pass \|", r"\1  |", n))
+    row = [x for x in r["rows"] if x.name == "every requirement has a verdict and evidence"][0]
+    assert not row.ok and "R2.1 no verdict" in row.detail
     assert r["review"] == "partial"
+
+
+def test_requirement_without_evidence_fails(tmp_path):
+    r = run(tmp_path, notes_edit=lambda n: re.sub(r"(\| R2\.1 \|[^|]*\| Pass \|)[^\n]*", r"\1  |", n))
+    row = [x for x in r["rows"] if x.name == "every requirement has a verdict and evidence"][0]
+    assert not row.ok and "R2.1 no evidence" in row.detail
+
+
+def test_unknown_id_fails(tmp_path):
+    r = run(tmp_path, notes_edit=lambda n: n.replace("| R2.1 |", "| R2.1 |", 1).replace(
+        "\n## Recommendations", "| R99.1 | invented | Pass | x |\n\n## Recommendations", 1))
+    assert "every row is a checklist item" in failed(r)
+
+
+def test_checklist_version_must_match(tmp_path):
+    r = run(tmp_path, notes_edit=lambda n: re.sub(r"Checklist \d+\.\d+\.\d+", "Checklist 0.0.1", n))
+    assert "notes cite checklist %s" % checklist.load()["version"] in failed(r)
+
+
+def test_old_section_table_is_not_enough(tmp_path):
+    def old(n):
+        start = n.index("## Requirements")
+        return n[:start] + "## Handbook required\n\n| § | Verdict |\n|---|---|\n| 1 Licensing | Pass |\n\n" + \
+            n[n.index("## Tags"):]
+    r = run(tmp_path, notes_edit=old)
+    assert "requirements table" in failed(r)
+    assert r["review"] == "partial"
+
+
+def _sweep(ev, name, findings, by_key=None):
+    d = {"check": name, "findings": findings}
+    if by_key is not None:
+        d["by_key"] = by_key
+    (ev / ("%s-%s.json" % (STEM, name))).write_text(json.dumps(d))
+
+
+PRICES = ["patterns/menu.php:%d $%d" % (10 + i, 12 + i) for i in range(18)]
+
+
+def test_sobremesa_replay_pass_with_unanswered_hits_fails(tmp_path):
+    """The failure behind BSTD-932: 18 plain-text prices in a PHP pattern, and the
+    gettext row marked Pass."""
+    notes, z, comment, ev, mirror = build(tmp_path)
+    _sweep(ev, "untranslated-text", PRICES)
+    text = notes.read_text().replace("`untranslated-text=0` checked", "`untranslated-text=18` all fine")
+    notes.write_text(text)
+    r = gate.run_gate(notes, z, comment, ev, mirror)
+    row = [x for x in r["rows"] if x.name == "a Pass with sweep hits answers every hit"][0]
+    assert not row.ok and "R8.1 passes with 18 of 18 hit(s) unanswered" in row.detail
+    assert r["review"] == "partial"
+
+
+def test_count_must_match_the_sweep(tmp_path):
+    notes, z, comment, ev, mirror = build(tmp_path)
+    _sweep(ev, "untranslated-text", PRICES)
+    r = gate.run_gate(notes, z, comment, ev, mirror)
+    row = [x for x in r["rows"] if x.name == "every sweep item cites the sweep's count"][0]
+    assert not row.ok and "R8.1 says untranslated-text=0, sweep found 18" in row.detail
+
+
+def test_pass_with_every_hit_answered_is_full(tmp_path):
+    notes, z, comment, ev, mirror = build(tmp_path)
+    _sweep(ev, "untranslated-text", PRICES)
+    text = notes.read_text().replace("`untranslated-text=0` checked", "`untranslated-text=18` see Sweep hits")
+    answers = "".join("| untranslated-text | %s | not visible: fixture |\n" % checklist.hit_key(f) for f in PRICES)
+    text = text.replace("| Sweep | Hit | Answer |\n|---|---|---|\n", "| Sweep | Hit | Answer |\n|---|---|---|\n" + answers)
+    notes.write_text(text)
+    r = gate.run_gate(notes, z, comment, ev, mirror)
+    assert failed(r) == [] and r["review"] == "full"
+
+
+def test_fail_with_hits_needs_no_answers(tmp_path):
+    notes, z, comment, ev, mirror = build(tmp_path)
+    _sweep(ev, "untranslated-text", PRICES)
+    text = re.sub(r"(\| R8\.1 \|[^|]*\|) Pass \| `untranslated-text=0` checked",
+                  r"\1 Fail | `untranslated-text=18` raised as required", notes.read_text())
+    notes.write_text(text)
+    r = gate.run_gate(notes, z, comment, ev, mirror)
+    assert failed(r) == []
+
+
+def test_keyed_sweep_counts_only_its_key(tmp_path):
+    notes, z, comment, ev, mirror = build(tmp_path)
+    _sweep(ev, "disallowed-files", ["thumbs.db"], {"thumbs.db": ["thumbs.db"]})
+    r = gate.run_gate(notes, z, comment, ev, mirror)
+    row = [x for x in r["rows"] if x.name == "every sweep item cites the sweep's count"][0]
+    assert not row.ok and "R9.F1 says disallowed-files:thumbs.db=0, sweep found 1" in row.detail
+    assert "R9.3" not in row.detail
+
+
+def test_missing_sweep_evidence_fails(tmp_path):
+    notes, z, comment, ev, mirror = build(tmp_path)
+    (ev / ("%s-email-domains.json" % STEM)).unlink()
+    r = gate.run_gate(notes, z, comment, ev, mirror)
+    row = [x for x in r["rows"] if x.name == "every sweep item cites the sweep's count"][0]
+    assert not row.ok and "T-1 no %s-email-domains.json" % STEM in row.detail
+
+
+def test_recommendation_needs_a_verdict(tmp_path):
+    r = run(tmp_path, notes_edit=lambda n: re.sub(r"(\| REC-1 \|[^|]*\|) Followed \|", r"\1  |", n))
+    row = [x for x in r["rows"] if x.name == "every recommendation has a verdict and evidence"][0]
+    assert not row.ok and "REC-1 no verdict" in row.detail
+
+
+def test_recommendation_not_followed_still_full(tmp_path):
+    r = run(tmp_path, notes_edit=lambda n: re.sub(r"(\| REC-1 \|[^|]*\|) Followed \|", r"\1 Not followed |", n))
+    assert failed(r) == [] and r["review"] == "full"
 
 
 def test_not_done_listing_makes_partial(tmp_path):
@@ -298,7 +379,7 @@ def test_evidence_needs_both_widths_and_long_title(tmp_path):
     rec["long_title"] = False
     cdp.write_text(json.dumps(rec))
     (ev / ("%s-home-390.png" % STEM)).unlink()
-    r = gate.run_gate(notes, z, comment, ev, mirror, get=stub)
+    r = gate.run_gate(notes, z, comment, ev, mirror)
     f = failed(r)
     assert "tier 3: running site at 390 and desktop" in f
     assert "tier 3: keyboard pass at both widths" in f
@@ -310,7 +391,7 @@ def test_other_versions_evidence_does_not_count(tmp_path):
     notes, z, comment, ev, mirror = build(tmp_path)
     for p in ev.iterdir():
         p.rename(ev / p.name.replace(VERSION, "1.1.0"))
-    r = gate.run_gate(notes, z, comment, ev, mirror, get=stub)
+    r = gate.run_gate(notes, z, comment, ev, mirror)
     assert r["review"] == "partial"
     assert "tier 2: <main> in every template" in failed(r)
 
@@ -320,7 +401,7 @@ def test_classic_theme_needs_no_site_editor_result(tmp_path):
         "| templates/index.html, parts/header.html | 1 each | OK |\n", ""),
         files_edit={"templates/index.html": None, "parts/header.html": None})
     (ev / ("%s-%s.json" % (STEM, gate.SITE_EDITOR))).unlink()
-    r = gate.run_gate(notes, z, comment, ev, mirror, get=stub)
+    r = gate.run_gate(notes, z, comment, ev, mirror)
     assert r["shape"] == "classic" and r["review"] == "full"
 
 
@@ -334,7 +415,7 @@ def test_posting_task_required(tmp_path):
 def _posting_row(tmp_path, title, **kw):
     notes, z, comment, ev, mirror = build(tmp_path, posting=False)
     mirror.write_text("## TO DO\n\n### WPTR-901 \u2014 %s\n" % title)
-    r = gate.run_gate(notes, z, comment, ev, mirror, get=stub, **kw)
+    r = gate.run_gate(notes, z, comment, ev, mirror, **kw)
     return [x for x in r["rows"] if x.group == "posting"][0], r
 
 
@@ -362,7 +443,7 @@ def test_posting_task_must_name_this_theme_and_version(tmp_path):
 
 def test_already_posted_needs_no_posting_task(tmp_path):
     notes, z, comment, ev, mirror = build(tmp_path, posting=False)
-    r = gate.run_gate(notes, z, comment, ev, mirror, get=stub, already_posted=True)
+    r = gate.run_gate(notes, z, comment, ev, mirror, already_posted=True)
     row = [x for x in r["rows"] if x.group == "posting"][0]
     assert row.ok and row.na and r["postable"]
 
@@ -371,16 +452,16 @@ def test_template_skeleton_has_every_section():
     text = (_DIR / "review-template.md").read_text()
     m = re.search(r"## Internal notes.*?```\n(.*?)```", text, re.S)
     secs = gate.sections(m.group(1))
-    for s in gate.SECTIONS + [gate.GUIDELINES_SECTION]:
+    for s in gate.SECTIONS:
         assert gate.find_section(secs, s)[0] is not None, s
     _, body = gate.find_section(secs, "File ledger")
     assert gate.table_with(body, ["File", "Lines", "Verdict"]) is not None
-    _, body = gate.find_section(secs, "Handbook required")
-    assert gate.table_with(body, ["§", "Verdict"]) is not None
+    _, body = gate.find_section(secs, "Requirements")
+    assert gate.table_with(body, checklist.REQ_HEAD) is not None
+    _, body = gate.find_section(secs, "Recommendations")
+    assert gate.table_with(body, checklist.REC_HEAD) is not None
     _, body = gate.find_section(secs, "Functions and hooks")
     assert gate.table_with(body, ["Name", "Verdict"]) is not None
-    _, body = gate.find_section(secs, gate.GUIDELINES_SECTION)
-    assert gate.table_with(body, ["Guideline", "Verdict"]) is not None
 
 
 def test_handover_fragment_and_page(tmp_path):
@@ -414,8 +495,6 @@ def test_handover_fragment_and_page(tmp_path):
 
 def test_cli_exit_status(tmp_path, monkeypatch):
     notes, z, comment, ev, mirror = build(tmp_path)
-    monkeypatch.setattr(gate, "fetch", stub)
-    monkeypatch.setattr(gate.run_gate, "__defaults__", (stub, False, False))
     assert gate.main([str(notes), "--zip", str(z), "--mirror", str(mirror)]) == 0
     (ev / ("%s-msgfmt.json" % STEM)).unlink()
     assert gate.main([str(notes), "--zip", str(z), "--mirror", str(mirror)]) == 1
@@ -445,7 +524,7 @@ def test_handover_gate_item_fails_when_not_postable(tmp_path):
 
 def test_pre_submission_posting_row_is_na_and_ready_to_submit(tmp_path):
     notes, z, comment, ev, mirror = build(tmp_path, posting=False)
-    r = gate.run_gate(notes, z, comment, ev, mirror, get=stub, pre_submission=True)
+    r = gate.run_gate(notes, z, comment, ev, mirror, pre_submission=True)
     row = [x for x in r["rows"] if x.group == "posting"][0]
     assert row.na and row.ok and row.line().startswith("N/A ")
     assert r["review"] == "full" and r["postable"]
@@ -454,8 +533,8 @@ def test_pre_submission_posting_row_is_na_and_ready_to_submit(tmp_path):
 
 def test_pre_submission_leaves_every_other_row_alone(tmp_path):
     notes, z, comment, ev, mirror = build(tmp_path, evidence=False)
-    normal = gate.run_gate(notes, z, comment, ev, mirror, get=stub)
-    pre = gate.run_gate(notes, z, comment, ev, mirror, get=stub, pre_submission=True)
+    normal = gate.run_gate(notes, z, comment, ev, mirror)
+    pre = gate.run_gate(notes, z, comment, ev, mirror, pre_submission=True)
 
     def strip(res):
         return [(x.group, x.name, x.ok) for x in res["rows"] if x.group != "posting"]
@@ -466,7 +545,7 @@ def test_pre_submission_leaves_every_other_row_alone(tmp_path):
 
 def test_pre_submission_handover_has_no_ticket(tmp_path):
     notes, z, comment, ev, mirror = build(tmp_path, posting=False)
-    r = gate.run_gate(notes, z, comment, ev, mirror, get=stub, pre_submission=True)
+    r = gate.run_gate(notes, z, comment, ev, mirror, pre_submission=True)
     frag = gate.handover_fragment(r)
     assert frag["ticket"] == 0
     posting = [i for i in frag["groups"][1]["items"] if i["label"] == "sign-off and posting task"][0]
@@ -488,7 +567,6 @@ def test_normal_review_handover_keeps_its_ticket(tmp_path):
 
 def test_cli_pre_submission(tmp_path, monkeypatch, capsys):
     notes, z, comment, ev, mirror = build(tmp_path, posting=False)
-    monkeypatch.setattr(gate.run_gate, "__defaults__", (stub, False, False))
     assert gate.main([str(notes), "--zip", str(z), "--mirror", str(mirror)]) == 1
     assert "ready to post: no" in capsys.readouterr().out
     assert gate.main([str(notes), "--zip", str(z), "--mirror", str(mirror), "--pre-submission"]) == 0

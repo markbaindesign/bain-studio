@@ -69,7 +69,8 @@ def files(base, **edits):
 
 def test_block_theme_passes_every_check():
     res = tier2.run_checks(files(BLOCK), msgfmt="")
-    assert {k: r["pass"] for k, r in res.items()} == {
+    assert set(res) == set(tier2.CHECKS)
+    assert {k: res[k]["pass"] for k in tier2.CHECKS[:6]} == {
         "main-landmark": True, "local-fonts": True, "msgfmt": True, "images": True,
         "block-delimiters": True, "print-stylesheet": None}
     assert res["print-stylesheet"]["claimed"] is False
@@ -206,3 +207,105 @@ def test_site_editor_summary_counts_and_database_copies():
     assert out["invalid_total"] == 3
     assert out["database_copies"] == ["lantern-row//home"]
     assert out["tool"] == "cdp_site_editor.py" and out["version"] == "1.0.0"
+
+
+# --------------------------------------------------------------------------
+# Checklist sweeps (BSTD-932)
+# --------------------------------------------------------------------------
+
+MENU = """<?php
+/**
+ * Title: Menu
+ * Slug: lantern-row/menu
+ */
+?>
+<!-- wp:paragraph {"placeholder":"Type here"} -->
+<p>Soup of the day</p>
+<!-- /wp:paragraph -->
+<p><?php esc_html_e( 'Starters', 'lantern-row' ); ?></p>
+<p>$12</p><p>&euro;9.50</p>
+<img src="<?php echo esc_url( get_template_directory_uri() ); ?>/a.jpg" alt="Bowl of soup">
+<button type="submit" value="Order now"></button>
+<?php echo '<strong>Closed Mondays</strong>'; ?>
+<?php echo esc_html__( 'Open daily', 'lantern-row' ); ?>
+"""
+
+
+def test_untranslated_text_finds_visible_text_outside_gettext():
+    res = tier2.check_untranslated_text(files(BLOCK, **{"patterns/menu.php": MENU}))
+    hits = [f.split(" ", 1)[1] for f in res["findings"] if f.startswith("patterns/menu.php")]
+    assert "Soup of the day" in hits
+    assert "$12 &euro;9.50" in hits
+    assert 'alt="Bowl of soup"' in hits
+    assert 'value="Order now"' in hits
+    assert "echo Closed Mondays" in hits
+    assert not any("Starters" in h or "Open daily" in h or "Type here" in h for h in hits)
+    assert all(f.startswith("patterns/menu.php:") for f in res["findings"])
+
+
+def test_untranslated_text_exempts_html_templates():
+    res = tier2.check_untranslated_text(files(BLOCK, **{"templates/x.html": "<p>Plain text</p>"}))
+    assert res["findings"] == []
+
+
+def test_email_domains_reserved_pass_real_ones_hit():
+    body = ('<a href="mailto:hello@example.com">a</a> info@lantern.test '
+            'book@restaurant.es <a href="https://lantern-row.com/menu">m</a> '
+            '<a href="https://wordpress.org/themes/">w</a> https://shop.example.org')
+    res = tier2.check_email_domains(files(BLOCK, **{"patterns/contact.php": body}))
+    assert [f.split(" ", 1)[1] for f in res["findings"]] == ["email book@restaurant.es", "url lantern-row.com"]
+
+
+def test_email_domains_theme_and_author_uri_are_credit_links():
+    style = "/*\nTheme Name: Lantern Row\nTheme URI: https://lantern-row.com/\n*/"
+    res = tier2.check_email_domains(files(BLOCK, **{"style.css": style,
+                                                    "parts/footer.html": '<a href="https://lantern-row.com">c</a>'}))
+    assert res["findings"] == []
+
+
+def test_resource_inventory_lists_every_image_and_font():
+    res = tier2.check_resource_inventory(files(BLOCK))
+    assert res["findings"] == ["assets/fonts/serif.woff2", "screenshot.png"]
+
+
+def test_disallowed_files_by_key():
+    res = tier2.check_disallowed_files(files(BLOCK, **{
+        "thumbs.db": "x", ".git/config": "x", "dump.sql": "x", "wpml-config.xml": "x", "feed.xml": "x",
+        "extra.zip": "x", "__MACOSX/a": "x"}))
+    k = res["by_key"]
+    assert k["thumbs.db"] == ["thumbs.db"] and k["vcs"] == [".git/config"] and k[".sql"] == ["dump.sql"]
+    assert k[".xml"] == ["feed.xml"] and k["zip"] == ["extra.zip"] and k["__MACOSX"] == ["__MACOSX/a"]
+    assert ".git/config" in k["hidden"]
+
+
+def test_style_headers_by_key():
+    style = ("/*\nTheme Name: Lantern Row\nAuthor: a\nDescription: d\nVersion: 1.0\n"
+             "Requires at least: 6.4\nTested up to: WordPress 6.7\nRequires PHP: 7.4\nLicense: GPL\n"
+             "License URI: https://www.gnu.org/licenses/gpl-2.0.html\nText Domain: lantern\n*/")
+    res = tier2.check_style_headers(files(BLOCK, **{"style.css": style}), slug="lantern-row")
+    bad = {k: v for k, v in res["by_key"].items() if v}
+    assert set(bad) == {"Tested up to", "Text Domain"}
+
+
+def test_line_endings_per_file_only():
+    res = tier2.check_line_endings(files(BLOCK, **{"a.php": b"a\r\nb\r\n", "b.php": b"a\r\nb\n"}))
+    assert res["findings"] == ["b.php mixes CRLF and LF line endings"]
+
+
+def test_minified_needs_its_original():
+    res = tier2.check_minified_sources(files(BLOCK, **{"assets/a.min.js": "x", "assets/b.min.css": "x",
+                                                        "src/b.css": "x"}))
+    assert res["findings"] == ["assets/a.min.js has no original (a.js) in the zip"]
+
+
+def test_remote_resources_allow_google_fonts_only():
+    php = ("<?php wp_enqueue_style( 'f', 'https://fonts.googleapis.com/css2?family=X' );\n"
+           "wp_enqueue_script( 'b', 'https://cdn.jsdelivr.net/npm/bootstrap.js' );\n")
+    res = tier2.check_remote_resources(files(BLOCK, **{"functions.php": php,
+                                                       "assets/s.css": "a{background:url(//cdn.example.net/x.png)}"}))
+    assert sorted(f.split(" ")[0] for f in res["findings"]) == ["assets/s.css:1", "functions.php:2"]
+
+
+def test_images_screenshot_hits_by_key():
+    res = tier2.check_images(files(BLOCK, **{"screenshot.png": png(1300, 900)}))
+    assert len(res["by_key"]["screenshot-size"]) == 1 and len(res["by_key"]["screenshot-ratio"]) == 1

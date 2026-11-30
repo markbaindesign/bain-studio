@@ -1,0 +1,88 @@
+---
+tags: [tool, wordpress, theme-review, qa]
+god: themis
+invoke: studio/theme-review/checklist.py
+description: The studio's fixed reading of the WordPress.org Theme Handbook - one checklist item per requirement, written into each review's notes as a table and checked row by row by the review gate
+---
+
+# Theme review checklist
+
+`studio/theme-review/checklist.json` is the studio's reading of the WordPress.org Theme
+Handbook, one item per requirement. `checklist.py`, beside it, writes the items into a
+review's notes as tables, and the review gate ([[theme-review-gate]]) fails any item that
+applies to the theme and has no verdict or no evidence.
+
+## Why a fixed file
+
+Until checklist 1.0.0 (BSTD-932), the notes had one row per numbered section of the
+handbook's required page: 14 rows standing in for over a hundred separate requirements.
+A section-level "Pass" let an approved theme go back to its author with three required
+items the review had marked as passed, among them 18 plain-text prices in a PHP pattern
+under "every string through gettext".
+
+The checklist is also deliberately **not read from the live pages at review time**.
+Reading the pages anew each time lets two reviews interpret them differently. The
+handbook changes rarely and the Themes team announces changes, so the studio fixes its
+reading once, tests it, and changes it on purpose.
+
+## What is in it
+
+| Prefix | Source | Applies |
+|---|---|---|
+| `R1.1` to `R14.5` | the required page, one item per requirement, section by section | all, or classic (§10) or block (§11) |
+| `R9.F1`-`R9.F19`, `R9.H1`-`R9.H10` | the required page's list of disallowed files and the `style.css` headers, one item per entry | all |
+| `FAQ-` | the FAQ's requirements (recommended plugins, block theme options) | all, or block |
+| `TC-1` | the Theme Check page: no REQUIRED errors, each one raised or confirmed a false positive | all |
+| `TAG-` | the theme tags page, one item per tag, plus the three-subject-tag limit | only when the theme declares the tag |
+| `A11Y-1`-`A11Y-18` | the accessibility-ready guidelines | accessibility-ready themes only |
+| `T-` | the review team's rules that no handbook page states | as marked |
+| `REC-` | recommendations: the recommended page and the page titled "How to do a review (Draft)" | as marked; never blocks |
+
+Each item carries `text` (what is checked), `quote` (the handbook's words, where the text
+is not a quote itself), `source` and `section`, `applies`, and where an item needs a
+fixed interpretation, `how`. An item that says all, every or no names a `sweep`: tier2.py
+(or theme-sweep.py, for Theme Check) writes that sweep's hits over the whole zip, the row
+cites the count, and a Pass with hits must answer each hit in `## Sweep hits`.
+
+**The draft page.** "How to do a review (Draft)" is a published handbook page, but it is
+titled a draft and calls itself opinionated. Nothing from it decides a pass on its own:
+its points are recommendations (`origin: draft`), or a sentence in a requirement's `how`
+marked "(from the draft page)".
+
+**Decisions fixed in 1.0.0** (Mark, 2026-11-30): prefixes need four letters (the
+required page, over the draft page's three); an image's origin may be anything (made by
+the author by any means, AI included, photographed, or third party with its source), as
+long as origin and licence are stated and fit; placeholder email addresses and URLs use a
+reserved domain (example.com/.net/.org, `.test`, `.example`, `.invalid`, `.localhost`),
+so `theme-name.test` passes; obfuscated PHP is caught by Theme Check (TC-1); Theme Check
+errors are each raised or confirmed false positives; a Pass with sweep hits answers every
+hit; reviews open when 1.0.0 shipped are moved onto the new tables with `skeleton`.
+
+## Usage
+
+```bash
+# After tier2.py and theme-sweep.py have written the evidence:
+python3 -I studio/theme-review/checklist.py skeleton <reports>/<slug>-<version>.md
+
+# The file itself: unique IDs, known sources and sweeps
+python3 -I studio/theme-review/checklist.py validate
+
+# Maintenance only, when the Themes team announces a handbook change:
+python3 -I studio/theme-review/checklist.py diff-handbook
+```
+
+`skeleton` writes `## Requirements`, `## Recommendations` and `## Sweep hits`, replacing
+an old `## Handbook required` / `## Accessibility guidelines` section. Items that do not
+apply come pre-filled `n/a` with the reason; sweep items come with their count; every
+hit gets a Sweep hits row. Run it again after a sweep is re-run: rows already filled in
+are kept.
+
+`diff-handbook` fetches each source page and lists every item whose quote is no longer
+on it. It is never part of a review.
+
+## Changing the checklist
+
+Edit `checklist.json` by hand. Never renumber or reuse an ID: a retired item keeps its
+ID with `"retired": true`. Bump `version` on any change; the gate checks that the notes
+cite the version it runs with. Update the pinned counts in
+`studio/tests/test_theme_review_checklist.py` in the same commit.
