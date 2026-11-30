@@ -34,6 +34,7 @@ python3 -I /home/bain/ops/bain-studio/studio/theme-review/review-gate.py \
 | `--handover-json FILE` | write the handover fragment to a file |
 | `--handover PAGE` | write the fragment into the page's `handover-data` block |
 | `--pre-submission` | the studio's own theme, before submission: no Trac ticket |
+| `--already-posted` | the review comment is already on Trac: the posting row prints `N/A` |
 
 The slug and version come from the notes file's name.
 
@@ -75,7 +76,7 @@ Exit status: `0` ready to post, `1` not ready, `2` could not run (no notes, no z
 | notes | every template section present | `## ` headings starting Verdict, Handbook required, Tags, Functions and hooks, File ledger, Other checks, Not done, Outcome (and Accessibility guidelines when tagged) |
 | notes | Not done is empty | the section is empty or starts "Nothing" / "None". An optional step not run is said after that word |
 | claims | notes header / comment claims … | "full review" or "partial review" before the first `##` of the notes, and in the comment, matches the gate's answer |
-| posting | sign-off and posting task | a `### …` heading in the mirror containing `<Theme Name>: sign off the <version> review` |
+| posting | sign-off and posting task | a `### …` heading in the mirror containing "sign off the", the theme name, the version and "review", in any order or case: "Sign off the <Theme> <version> review and post the comment on Trac" |
 
 Everything is matched exactly on keys the template prescribes. A guideline row named
 "Skip link" does not count for `skip-to-content`. A page that cannot be fetched is a
