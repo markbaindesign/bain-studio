@@ -61,6 +61,11 @@ an `@theme-name.test` address); an image's origin names its method, and an AI-ge
 image is declared as such in the readme. The handbook states neither rule; the AI question
 goes to the Themes team, and any answer comes back as a further change.
 
+**Changed in 1.0.2** (Mark, 2026-11-30): two Themes team meeting rulings added as notes on
+how R9.9 (the Theme URI page must be about the free theme) and R9.15 (promotional text
+makes a screenshot an advertisement) are checked, and REC-37, a non-blocking suggestion to
+keep registered trademarks out of theme names, which the team discussed without deciding.
+
 ## Usage
 
 ```bash
