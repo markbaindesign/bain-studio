@@ -52,7 +52,6 @@ from pathlib import Path
 
 DEFAULT_WIDTHS = (390, 1440)
 HEIGHT = 844
-PORT = 9371
 LONG_TITLE = ("A Considerably Longer Site Title Than Any Theme Author Tested "
               "With, Still Going")
 # Selector pairs (nav container, opener) for the menu pass, tried in order on each
@@ -199,22 +198,32 @@ def run_record(base, theme, widths, paths, long_title, pages):
 # Browser
 # --------------------------------------------------------------------------
 
+def free_port():
+    """A port nothing is listening on, so concurrent runs each get their own
+    browser rather than attaching to another run's (BSTD-922)."""
+    import socket
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
 class Browser:
     def __init__(self, width):
         import websocket  # imported here so the summaries above test without it
 
         self.width = width
+        self.port = port = free_port()
         self.proc = subprocess.Popen(
             ["chromium-browser", "--headless", "--disable-gpu", "--no-sandbox",
              "--ignore-certificate-errors", "--hide-scrollbars",
-             "--remote-debugging-port=%d" % PORT, "--window-size=%d,%d" % (width, HEIGHT),
+             "--remote-debugging-port=%d" % port, "--window-size=%d,%d" % (width, HEIGHT),
              "about:blank"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         url = None
         for _ in range(60):
             try:
                 pages = [t for t in json.load(urllib.request.urlopen(
-                    "http://127.0.0.1:%d/json" % PORT)) if t.get("type") == "page"]
+                    "http://127.0.0.1:%d/json" % port)) if t.get("type") == "page"]
                 if pages:
                     url = pages[0]["webSocketDebuggerUrl"]
                     break
@@ -223,7 +232,7 @@ class Browser:
             time.sleep(0.3)
         if not url:
             self.proc.kill()
-            raise RuntimeError("no debugger target on port %d" % PORT)
+            raise RuntimeError("no debugger target on port %d" % port)
         self.ws = websocket.create_connection(url, timeout=60)
         self.n = 0
         self.send("Page.enable")

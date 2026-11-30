@@ -22,7 +22,16 @@ import urllib.request
 import websocket
 
 URL, OUT, WIDTH, HEIGHT = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
-PORT = int(sys.argv[5]) if len(sys.argv) > 5 else 9360
+def free_port():
+    """A port nothing is listening on, so concurrent runs each get their own
+    browser rather than attaching to another run's (BSTD-922)."""
+    import socket
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+PORT = int(sys.argv[5]) if len(sys.argv) > 5 else free_port()
 
 proc = subprocess.Popen(
     ["chromium-browser", "--headless", "--disable-gpu", "--no-sandbox",
