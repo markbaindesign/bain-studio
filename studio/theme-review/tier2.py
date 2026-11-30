@@ -16,7 +16,7 @@ where the review gate and checklist.py read them:
 The sweeps named by checklist.json items, each a list of hits for the reviewer:
 
     untranslated-text   visible text in PHP files outside a gettext call (R8.1)
-    email-domains       email addresses and URL hosts in theme content not on a reserved domain (T-1)
+    email-domains       email addresses and URL hosts in theme content not on example.com/.net/.org (T-1)
     resource-inventory  every image and font, for its origin and licence (R1.5)
     disallowed-files    files the required page lists, keyed by entry (R9.3, R9.F*)
     style-headers       style.css headers, keyed by header (R9.H*)
@@ -580,8 +580,8 @@ def check_untranslated_text(files):
                   "%d PHP file(s); .html templates and parts are exempt" % len(php))
 
 
-RESERVED_RE = re.compile(r"(?:^|\.)(?:example\.(?:com|net|org)|[a-z0-9-]+\.(?:test|example|invalid|localhost)|"
-                         r"test|example|invalid|localhost)$", re.I)
+# Checklist T-1: only the example domains pass. .test does not: the team rejects it.
+RESERVED_RE = re.compile(r"(?:^|\.)example\.(?:com|net|org)$", re.I)
 EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})\b")
 URL_HOST_RE = re.compile(r"\bhttps?://([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)", re.I)
 # Hosts that are never placeholders: WordPress's own, standards bodies, font hosts.
@@ -619,7 +619,7 @@ def check_email_domains(files):
                     continue
                 findings.append("%s:%d %s %s" % (p, line_of(src, m.start()), kind, host))
     return result("email-domains", True, not findings, checked, findings,
-                  "reserved: example.com/.net/.org, *.test, *.example, *.invalid, *.localhost")
+                  "allowed: example.com, example.net, example.org")
 
 
 FONT_EXT = (".woff2", ".woff", ".ttf", ".otf", ".eot")
