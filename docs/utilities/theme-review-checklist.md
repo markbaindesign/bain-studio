@@ -50,13 +50,16 @@ its points are recommendations (`origin: draft`), or a sentence in a requirement
 marked "(from the draft page)".
 
 **Decisions fixed in 1.0.0** (Mark, 2026-11-30): prefixes need four letters (the
-required page, over the draft page's three); an image's origin may be anything (made by
-the author by any means, AI included, photographed, or third party with its source), as
-long as origin and licence are stated and fit; placeholder email addresses and URLs use a
-reserved domain (example.com/.net/.org, `.test`, `.example`, `.invalid`, `.localhost`),
-so `theme-name.test` passes; obfuscated PHP is caught by Theme Check (TC-1); Theme Check
-errors are each raised or confirmed false positives; a Pass with sweep hits answers every
+required page, over the draft page's three); obfuscated PHP is caught by Theme Check
+(TC-1); Theme Check errors are each raised or confirmed false positives; a Pass with sweep hits answers every
 hit; reviews open when 1.0.0 shipped are moved onto the new tables with `skeleton`.
+
+**Changed in 1.0.1** (Mark, 2026-11-30), once the lead reviewer's comment behind the two
+team rules was read from the Trac notification mail: placeholder email addresses and URLs
+use example.com, example.net or example.org only, and `.test` blocks (the comment rejected
+an `@theme-name.test` address); an image's origin names its method, and an AI-generated
+image is declared as such in the readme. The handbook states neither rule; the AI question
+goes to the Themes team, and any answer comes back as a further change.
 
 ## Usage
 

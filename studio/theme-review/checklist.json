@@ -1,5 +1,5 @@
 {
- "version": "1.0.0",
+ "version": "1.0.1",
  "handbook_read": "2026-11-30",
  "about": "The studio's fixed reading of the WordPress.org Theme Handbook, one item per requirement. Reviews use this file, never the live pages. IDs are never renumbered or reused; a retired item keeps its ID with \"retired\": true. Bump version on any change.",
  "sources": {
@@ -35,7 +35,7 @@
   "team": {
    "title": "Themes team, beyond the handbook",
    "url": "",
-   "note": "Rules the review team enforces that no handbook page states. T-1: lead reviewer, Trac, 2026-11-28 (comment not yet read by the studio). T-2: the team's tickets, read 2026-11 (template: 'Block validation')."
+   "note": "Rules the review team enforces that no handbook page states. T-1 and R1.5's AI declaration: lead reviewer, Trac, 2026-11-28, comment read from the Trac notification mail 2026-11-30. T-2: the team's tickets, read 2026-11 (template: 'Block validation')."
   }
  },
  "items": [
@@ -89,7 +89,7 @@
    "applies": "all",
    "quote": "Include license, copyright information, and source for all resources included, such as fonts or images (For assets in the public domain, copyright information is excluded).",
    "sweep": "resource-inventory",
-   "how": "Every image and font in the zip is a hit, answered in Sweep hits with where it came from and its licence. The origin is one of: made by the author (by hand, in a design tool such as Canva, or with AI - all the same), photographed by the author, or third party with its source. AI is an origin like any other, not a special case. Author-made assets still need copyright and licence but no source link (onboarding page 'Licensing - assets'). The reviewer checks the stated origin and licence fit together; a doubt about an origin is a question to the author."
+   "how": "Every image and font in the zip is a hit, answered in Sweep hits with its origin and licence. The origin names the method: photographed by the author, drawn or designed by the author (and in what), AI-generated, or third party with its source. An AI-generated image is declared as AI-generated in the readme, with its licence (team rule: the lead reviewer asked authors to say so). 'Original artwork', or a credit to the author with no method, does not pass for an AI-generated image. If an image looks generated and the readme does not say so, ask the author. Author-made assets still need copyright and licence but no source link (onboarding page 'Licensing - assets')."
   },
   {
    "id": "R1.6",
@@ -2281,10 +2281,10 @@
    "origin": "team",
    "source": "team",
    "section": "Team",
-   "text": "Placeholder email addresses and URLs in theme content use a reserved domain.",
+   "text": "Email addresses and placeholder URLs in theme content use example.com, example.net or example.org.",
    "applies": "all",
    "sweep": "email-domains",
-   "how": "Reserved (RFC 2606): example.com, example.net, example.org, and anything under .test, .example, .invalid or .localhost, so theme-name.test passes. A real-looking domain (theme-name.com, info@restaurant.es) could reach a real person and blocks. Credit links (R13.1), the Theme and Author URIs and wordpress.org links are not placeholders. A form field's placeholder hint (yourwebsite.com) and a credit link on the theme's own domain are still hits: answer them in Sweep hits."
+   "how": "Only example.com, example.net and example.org (and their subdomains) pass. Every other domain blocks, .test included: the lead reviewer rejected an @theme-name.test address and asked for @example.com. WordPress's own hosts, standards bodies and font hosts are not placeholders. A form field's placeholder hint (yourwebsite.com) and a credit link on the theme's own domain are still hits: answer them in Sweep hits."
   },
   {
    "id": "T-2",

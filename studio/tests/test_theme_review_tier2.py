@@ -249,12 +249,13 @@ def test_untranslated_text_exempts_html_templates():
     assert res["findings"] == []
 
 
-def test_email_domains_reserved_pass_real_ones_hit():
+def test_email_domains_only_example_domains_pass():
     body = ('<a href="mailto:hello@example.com">a</a> info@lantern.test '
             'book@lanternrow-bistro.es <a href="https://lantern-row.com/menu">m</a> '
             '<a href="https://wordpress.org/themes/">w</a> https://shop.example.org')
     res = tier2.check_email_domains(files(BLOCK, **{"patterns/contact.php": body}))
-    assert [f.split(" ", 1)[1] for f in res["findings"]] == ["email book@lanternrow-bistro.es", "url lantern-row.com"]
+    assert [f.split(" ", 1)[1] for f in res["findings"]] == [
+        "email info@lantern.test", "email book@lanternrow-bistro.es", "url lantern-row.com"]
 
 
 def test_email_domains_credit_link_on_own_domain_is_still_a_hit():
