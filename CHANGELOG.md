@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.22.0] - 2026-11-30
+
 ### Changed
 - **Theme reviews check one row per handbook requirement, from a fixed studio checklist.** `studio/theme-review/checklist.json` holds 212 requirements (the required page item by item, the disallowed files and style.css headers one entry each, tags, Theme Check, the FAQ, the 18 accessibility-ready guidelines, two team rules) and 36 recommendations. `checklist.py skeleton` writes them into the notes; the review gate fails any applicable row without a verdict and evidence, a sweep count that does not match, or a Pass that leaves a sweep hit unanswered. Nothing is fetched from the handbook at review time (BSTD-932).
 
