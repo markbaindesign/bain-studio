@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.22.1] - 2026-11-30
+
+### Fixed
+- **Theme review team rules follow the lead reviewer's own comment (checklist 1.0.1).** Placeholder email addresses and URLs must use example.com, example.net or example.org; `.test` is a hit. An image's origin names its method, and an AI-generated image is declared as such in the readme (BSTD-932).
+
 ## [2.22.0] - 2026-11-30
 
 ### Changed
