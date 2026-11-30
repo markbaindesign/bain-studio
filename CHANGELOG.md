@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.22.2] - 2026-11-30
+
+### Changed
+- **Theme review checklist 1.0.2: Themes team meeting rulings.** The Theme URI page must be about the free theme (R9.9), promotional text makes a screenshot an advertisement (R9.15), and a new non-blocking REC-37 suggests keeping registered trademarks out of theme names (BSTD-932).
+
 ## [2.22.1] - 2026-11-30
 
 ### Fixed
