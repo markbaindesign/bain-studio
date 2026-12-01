@@ -4,8 +4,9 @@ Studio Asana sync — full bidirectional sync across all active studio projects.
 Syncs each project's Asana tasks to <project>/asana-mirror.md (project root — moved out of
 .claude/ 2026-07-22 so unattended agents can edit mirrors without sensitive-path prompts).
 
-Conflict resolution: mirror file mtime vs Asana task modified_at.
-- asana_modified_at > mirror_mtime → Asana wins, pull all fields into mirror
+Conflict resolution: Asana task modified_at vs the task's last-sync stamp (the
+time this run read Asana, or Asana's own modified_at after a bot write).
+- asana_modified_at > last_sync_time → Asana wins, pull all fields into mirror
 - otherwise → mirror wins, push changed fields to Asana
 
 Required env vars (set in studio/.env):
@@ -2361,6 +2362,12 @@ def warn_discarded_edits(prefix: str, pulled_over: dict, written: dict) -> list:
     return lost
 
 
+# Seconds the fetch stamp is set back, so a local clock running ahead of
+# Asana's cannot hide an edit made just after the fetch. Erring early only
+# means a task edited in that window is pulled a second time.
+FETCH_SKEW_S = 30
+
+
 def sync_project(proj: ProjectConfig, dry_run=False) -> bool:
     log.info(f"\n[{proj.prefix}] {proj.name}")
     log.info(f"  Path: {proj.root}")
@@ -2372,6 +2379,14 @@ def sync_project(proj: ProjectConfig, dry_run=False) -> bool:
         field_gid       = ensure_custom_field(proj, state, dry_run)
         last_synced_gid = ensure_last_synced_field(proj, state)
 
+        # The moment Asana's state was read, not the moment the run finishes
+        # reading it. Every task this run does not write to is stamped with it,
+        # so an edit made in Asana after the fetch stays newer and is pulled
+        # next run. Stamping the end of the fetch instead (it takes minutes on a
+        # large project) hid such an edit, and the next run pushed the stale
+        # mirror value back over it: KF-WEB-1302/1303, 2026-12-01, where Mark's
+        # due dates and a tag were reverted an hour after he set them.
+        fetched_at = (datetime.utcnow() - timedelta(seconds=FETCH_SKEW_S)).strftime("%Y-%m-%dT%H:%M:%S")
         tasks = fetch_tasks(proj, field_gid)
         log.info(f"  {len(tasks)} task(s) in project.")
         for t in tasks:
@@ -2407,7 +2422,7 @@ def sync_project(proj: ProjectConfig, dry_run=False) -> bool:
         # mirror every run, so mirror_mtime was always "now", causing any Asana
         # change made after the last run to be overwritten by the local mirror.
         last_sync_times = state.get("last_sync_times", {})
-        now_utc = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S")
+        now_utc = fetched_at
 
         # --- Bidirectional field sync ---
         pushed = 0
@@ -2599,19 +2614,19 @@ def sync_project(proj: ProjectConfig, dry_run=False) -> bool:
                 dry_run,
             )
 
-        # Re-stamp tasks WE wrote to with a post-write timestamp. Our own writes
-        # bump each task's modified_at to AFTER the sync-start now_utc stamp, so
-        # the next run's "Asana is newer" gate saw every bot-touched task as
-        # externally modified and silently skipped pushing its mirror changes —
-        # the cause of the Review-push drops and the resulting duplicate-work
-        # cycles of 2026-07-18/19. A 60s margin absorbs clock skew vs Asana's
-        # servers; genuine human edits after this sync still register as newer
-        # and win, as intended. This must cover every task stamped above, or the
-        # stamp PUT itself would trip that same gate on the next run.
+        # Re-stamp tasks WE wrote to with their modified_at after our writes.
+        # Our own writes bump modified_at past the fetch stamp, so the next
+        # run's "Asana is newer" gate saw every bot-touched task as externally
+        # modified and silently skipped pushing its mirror changes — the cause
+        # of the Review-push drops and the duplicate-work cycles of
+        # 2026-07-18/19. Asana's own value, read back, needs no clock-skew
+        # margin; the old "now + 60s" stamp also hid any human edit made in
+        # that minute. This must cover every task stamped above, or the stamp
+        # PUT itself would trip that same gate on the next run.
         if stamp_gids and not dry_run:
-            post_write = (datetime.utcnow() + timedelta(seconds=60)).strftime("%Y-%m-%dT%H:%M:%S")
+            fallback = (datetime.utcnow() + timedelta(seconds=60)).strftime("%Y-%m-%dT%H:%M:%S")
             for gid in stamp_gids:
-                last_sync_times[gid] = post_write
+                last_sync_times[gid] = _asana_modified(gid) or fallback
             state["last_sync_times"] = last_sync_times
 
         save_ids(proj, state, dry_run)
