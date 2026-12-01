@@ -1,6 +1,6 @@
 import os
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch, MagicMock
 
@@ -2393,3 +2393,64 @@ def test_reopen_task():
     with patch.object(sync, "_get", return_value={"data": _fake_task()}):
         with pytest.raises(ValueError, match="not completed"):
             sync.reopen_task("T1", "x")
+
+
+# --- Last-sync stamps are the fetch time (KF-WEB-1302/1303, 2026-12-01) -----
+
+def test_sync_stamps_untouched_tasks_with_the_fetch_time_not_the_end(proj, sample_task, monkeypatch):
+    """An Asana edit made while the run is still reading must stay newer than
+    the stamp, so the next run pulls it instead of pushing the mirror over it."""
+    monkeypatch.setattr(sync, "BAINBOT_GID", "bot_gid")
+    sample_task["assignee"]["gid"] = "bot_gid"
+    proj.mirror_file.write_text(
+        "### TEST-001 — Fix the bug\n"
+        "- **Local ID:** TEST-001\n"
+        "- **Asana ID:** 111222333\n"
+        "- **Section:** DOING\n"
+        "- **Assignee:** Bot (bot_gid)\n\n"
+    )
+    proj.ids_file.write_text(json.dumps({
+        "custom_field_gid": "cf_gid", "last_synced_field_gid": "ls_gid",
+        "tasks": {"111222333": "TEST-001"}, "next_seq": 2, "posted_progress": {},
+        "last_sync_times": {"111222333": "2026-05-19T00:00:00"},
+    }))
+    sample_task["modified_at"] = "2026-05-20T10:00:00.000Z"
+    before = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S")
+
+    def slow_fetch(p, f):
+        # The fetch takes minutes on a large project; Mark edits meanwhile.
+        monkeypatch.setattr(sync, "datetime", _ShiftedDatetime)
+        return [sample_task]
+
+    monkeypatch.setattr(sync, "fetch_tasks", slow_fetch)
+    monkeypatch.setattr(sync, "fetch_sections", lambda p: {"DOING": "s1"})
+    with patch("sync.requests.get") as mock_get, patch("sync.requests.put"), patch("sync.requests.post"):
+        mock_get.return_value.json.return_value = {"data": [], "next_page": None}
+        assert sync_project(proj, dry_run=False)
+    stamp = json.loads(proj.ids_file.read_text())["last_sync_times"]["111222333"]
+    assert stamp <= before, "stamp must not run past the moment Asana was read"
+
+
+class _ShiftedDatetime(datetime):
+    """datetime whose utcnow() is ten minutes later: the run after a slow fetch."""
+    @classmethod
+    def utcnow(cls):
+        return datetime.utcnow() + timedelta(minutes=10)
+
+
+def test_sync_restamps_written_tasks_with_asanas_modified_at(proj, sample_task, monkeypatch):
+    monkeypatch.setattr(sync, "BAINBOT_GID", "bot_gid")
+    sample_task["assignee"]["gid"] = "bot_gid"
+    proj.mirror_file.write_text("")  # task is new to the mirror, so it is stamped
+    proj.ids_file.write_text(json.dumps({
+        "custom_field_gid": "cf_gid", "last_synced_field_gid": "ls_gid",
+        "tasks": {}, "next_seq": 1, "posted_progress": {},
+    }))
+    monkeypatch.setattr(sync, "fetch_tasks", lambda p, f: [sample_task])
+    monkeypatch.setattr(sync, "fetch_sections", lambda p: {"DOING": "s1"})
+    monkeypatch.setattr(sync, "_asana_modified", lambda gid: "2026-05-21T08:00:00")
+    with patch("sync.requests.get") as mock_get, patch("sync.requests.put"), patch("sync.requests.post"):
+        mock_get.return_value.json.return_value = {"data": [], "next_page": None}
+        assert sync_project(proj, dry_run=False)
+    stamp = json.loads(proj.ids_file.read_text())["last_sync_times"]["111222333"]
+    assert stamp == "2026-05-21T08:00:00"
