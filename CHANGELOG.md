@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.22.3] - 2026-12-01
+
+### Fixed
+- `sync.py`: an Asana edit made while the hourly sync was still reading a project was overwritten by the next run with the stale mirror value. The last-sync stamp is now the moment Asana was read, and tasks the sync writes to are re-stamped with Asana's own `modified_at`.
+
 ## [2.22.2] - 2026-11-30
 
 ### Changed
