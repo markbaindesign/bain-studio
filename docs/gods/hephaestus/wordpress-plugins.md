@@ -174,5 +174,5 @@ For deep per-plugin, per-project docs, run `/wp-plugin-expert <slug>` to generat
 - **Always install via WP-CLI** when possible: `wp plugin install slug --activate`
 - **Update cadence:** Check for plugin updates before starting any session on a client site
 - **Security:** Premium plugins should have valid licences — never use nulled versions
-- **Testing pattern:** Always test on staging with a full production database clone before activating on production
+- **Testing pattern:** Always test on the local copy (VVV or DDEV) with a fresh pull of the production database before activating on production. Not on staging.
 - **Version pinning:** For critical plugins (WPML, MemberPress), note the exact version in the project CLAUDE.md so regressions are caught
