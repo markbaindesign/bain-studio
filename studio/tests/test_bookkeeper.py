@@ -900,3 +900,78 @@ def test_harvest_iva_only_invoice_balances():
     from studio.bookkeeper.sources.harvest import build_legs
     legs = build_legs(Fraction(121), Fraction(21), Fraction(0), "EUR")
     assert sum(l.amount for l in legs) == 0 and len(legs) == 3
+
+
+# ------------------------------------------------- Upwork mirror invoices
+
+def _earnings(title, rows, currency="USD"):
+    return [(day, title, to_fraction(amount), currency) for day, amount in rows]
+
+
+UPWORK_ROWS = _earnings("Site maintenance (ongoing)", [
+    (date(2026, 7, 3), "400.00"),
+    (date(2026, 7, 10), "250.00"),
+    (date(2026, 9, 25), "400.00"),
+    (date(2026, 10, 2), "400.00"),
+    (date(2026, 10, 9), "400.00"),
+])
+CONTRACTS = {"Acme Ltd": ["site maintenance"]}
+
+
+def _client_invoice(number, amount, day, client="Acme Ltd", currency="USD"):
+    txn = _invoice(number, amount, day, currency)
+    txn.counterparty = client
+    return txn
+
+
+def test_mirror_invoice_is_skipped_not_booked():
+    """The Upwork import already booked this income; the invoice is paperwork."""
+    from studio.bookkeeper.sources.harvest import screen_upwork_mirrors
+    inv = _client_invoice("886", "650.00", date(2026, 7, 31))
+    kept, mirrors = screen_upwork_mirrors([inv], UPWORK_ROWS, CONTRACTS)
+    assert kept == [] and mirrors[0][0] is inv
+
+
+def test_mirror_prefers_the_run_nearest_the_issue_date():
+    """Two runs sum to 800; the one ending 2 October is the invoice's."""
+    from studio.bookkeeper.sources.harvest import find_run
+    rows = [(d, g) for d, _, g, _ in UPWORK_ROWS]
+    found = find_run(to_fraction("800.00"), date(2026, 9, 30), rows)
+    assert found == (date(2026, 9, 25), date(2026, 10, 2), "gross")
+
+
+def test_mirror_invoice_raised_net_of_the_fee_is_skipped():
+    from studio.bookkeeper.sources.harvest import screen_upwork_mirrors
+    inv = _client_invoice("875", "585.00", date(2026, 7, 31))  # 650 less 10%
+    kept, mirrors = screen_upwork_mirrors([inv], UPWORK_ROWS, CONTRACTS)
+    assert kept == [] and "net of fee" in mirrors[0][1]
+
+
+def test_same_clients_direct_invoice_in_another_currency_still_books():
+    """Skipping by client would drop this real income."""
+    from studio.bookkeeper.sources.harvest import screen_upwork_mirrors
+    inv = _client_invoice("895", "600.00", date(2026, 10, 3), currency="EUR")
+    kept, mirrors = screen_upwork_mirrors([inv], UPWORK_ROWS, CONTRACTS)
+    assert kept == [inv] and mirrors == [] and not inv.needs_review
+
+
+def test_upwork_client_invoice_matching_no_run_is_held():
+    from studio.bookkeeper.sources.harvest import screen_upwork_mirrors
+    inv = _client_invoice("900", "123.45", date(2026, 9, 30))
+    kept, mirrors = screen_upwork_mirrors([inv], UPWORK_ROWS, CONTRACTS)
+    assert kept == [inv] and inv.needs_review
+
+
+def test_unlisted_client_matching_an_upwork_run_is_held():
+    """A new Upwork client is noticed before its invoice is double counted."""
+    from studio.bookkeeper.sources.harvest import screen_upwork_mirrors
+    inv = _client_invoice("901", "800.00", date(2026, 9, 30), client="New Co")
+    kept, mirrors = screen_upwork_mirrors([inv], UPWORK_ROWS, CONTRACTS)
+    assert kept == [inv] and inv.needs_review and "upwork_contracts" in inv.review_reason
+
+
+def test_unrelated_invoice_passes_untouched():
+    from studio.bookkeeper.sources.harvest import screen_upwork_mirrors
+    inv = _client_invoice("902", "1234.00", date(2026, 9, 30), client="Other Co")
+    kept, mirrors = screen_upwork_mirrors([inv], UPWORK_ROWS, CONTRACTS)
+    assert kept == [inv] and not inv.needs_review
