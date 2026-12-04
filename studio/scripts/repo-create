@@ -85,18 +85,18 @@ load_bitbucket_creds() {
 }
 
 # ── shared local wiring ──────────────────────────────────────────────────────
+# Production lives on $branch (main). It is never built from whatever branch
+# happens to be checked out: an existing main is pushed as it is, a master is
+# renamed to main, and anything else is refused. develop and the tags are
+# pushed alongside, and the checkout is left where it was.
+has_branch() { git show-ref --verify --quiet "refs/heads/$1"; }
+
 wire_local() {
   local remote_url="$1" branch="$2"
 
   if ! git rev-parse --git-dir &>/dev/null; then
     git init -q
     echo "git initialized"
-  fi
-
-  local current_branch
-  current_branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")
-  if [[ "$current_branch" != "$branch" ]]; then
-    git checkout -B "$branch" -q
   fi
 
   if git remote get-url origin &>/dev/null; then
@@ -106,12 +106,43 @@ wire_local() {
   fi
   echo "remote 'origin' -> $remote_url"
 
-  if git rev-parse HEAD &>/dev/null; then
-    git push -u origin "$branch"
-  else
+  if ! git rev-parse -q --verify HEAD &>/dev/null; then
+    # No commits yet: start the production branch here.
+    git symbolic-ref HEAD "refs/heads/$branch"
     echo "No commits yet — skipping push. Commit, then run:"
     echo "  git push -u origin $branch"
     return 1
+  fi
+
+  if has_branch "$branch"; then
+    :
+  elif [[ "$branch" != "master" ]] && has_branch master; then
+    git branch -m master "$branch"
+    echo "renamed local 'master' to '$branch'"
+  else
+    local current
+    current=$(git rev-parse --abbrev-ref HEAD)
+    local others
+    others=$(git for-each-ref --format='%(refname:short)' refs/heads | grep -vx "$current" || true)
+    if [[ -z "$others" && "$current" != "develop" && "$current" != "HEAD" ]]; then
+      # A single-branch repo: that branch is all there is, so it becomes main.
+      git branch -m "$current" "$branch"
+      echo "renamed local '$current' to '$branch'"
+    else
+      echo "Refusing to push: no '$branch' or 'master' branch to publish as '$branch'." >&2
+      echo "Create it from the released commit, then run repo-create again:" >&2
+      echo "  git branch $branch <release-commit>" >&2
+      echo "The repo is created and 'origin' is set; nothing was pushed." >&2
+      return 2
+    fi
+  fi
+
+  git push -u origin "$branch"
+  if [[ "$branch" != "develop" ]] && has_branch develop; then
+    git push -u origin develop
+  fi
+  if [[ -n "$(git tag)" ]]; then
+    git push origin --tags
   fi
 }
 
@@ -138,7 +169,9 @@ create_github() {
     gh repo clone "$gh_user/$name" "$clone_path"
     echo "Cloned to: $clone_path"
   elif [[ "$do_push" -eq 1 ]]; then
-    wire_local "$remote_url" "$branch" || true
+    local rc=0
+    wire_local "$remote_url" "$branch" || rc=$?
+    [[ "$rc" -eq 2 ]] && exit 2
   fi
 
   echo ""
@@ -193,7 +226,10 @@ print(json.dumps(d))
     git clone "$remote_url" "$clone_path"
     echo "Cloned to: $clone_path"
   elif [[ "$do_push" -eq 1 ]]; then
-    wire_local "$remote_url" "$branch" && pushed=1 || true
+    local rc=0
+    wire_local "$remote_url" "$branch" || rc=$?
+    [[ "$rc" -eq 0 ]] && pushed=1
+    [[ "$rc" -eq 2 ]] && exit 2
   fi
 
   # Default branch can only be set once the branch exists on the remote.
