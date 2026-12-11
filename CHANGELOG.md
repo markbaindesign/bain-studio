@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.23.0] - 2026-12-11
+
+### Added
+- **Finished Claude turns are announced and stay flagged until answered.** A new `done` status in `session-status` and the conky panel, sorted under `waiting`, magenta and pulsing, marks a session whose turn ended after the last prompt sent to it. `studio/scripts/session-unseen`, run as Stop, UserPromptSubmit and SessionEnd hooks, sets and clears the mark, and for turns of a minute or more sends a desktop notification and a sound. `claude -p` runs and studio-looper sessions are skipped.
+
 ## [2.22.3] - 2026-12-01
 
 ### Fixed
