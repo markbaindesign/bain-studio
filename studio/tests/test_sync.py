@@ -2395,6 +2395,48 @@ def test_reopen_task():
             sync.reopen_task("T1", "x")
 
 
+def _fake_story(**over):
+    story = {"resource_subtype": "comment_added", "text": "Blocked: stale note\nsecond line",
+             "created_by": {"gid": "bot_gid", "name": "DevBot"}, "target": {"gid": "T1"}}
+    story.update(over)
+    return {"data": story}
+
+
+def test_delete_comment_removes_a_bainbot_comment(monkeypatch):
+    monkeypatch.setattr(sync, "BAINBOT_GID", "bot_gid")
+    with patch.object(sync, "_get", return_value=_fake_story()), \
+         patch.object(sync, "_delete") as delete:
+        sync.delete_comment("S1")
+    delete.assert_called_once_with("/stories/S1")
+
+
+def test_delete_comment_dry_run_deletes_nothing(monkeypatch):
+    monkeypatch.setattr(sync, "BAINBOT_GID", "bot_gid")
+    with patch.object(sync, "_get", return_value=_fake_story()), \
+         patch.object(sync, "_delete") as delete:
+        sync.delete_comment("S1", dry_run=True)
+    delete.assert_not_called()
+
+
+def test_delete_comment_refuses_a_human_comment_or_a_non_comment(monkeypatch):
+    monkeypatch.setattr(sync, "BAINBOT_GID", "bot_gid")
+    with patch.object(sync, "_delete") as delete:
+        with patch.object(sync, "_get", return_value=_fake_story(created_by={"gid": "u1", "name": "Sam"})):
+            with pytest.raises(ValueError, match="Sam"):
+                sync.delete_comment("S1")
+        with patch.object(sync, "_get", return_value=_fake_story(resource_subtype="assigned")):
+            with pytest.raises(ValueError, match="not a comment"):
+                sync.delete_comment("S1")
+    delete.assert_not_called()
+
+
+def test_format_task_shows_each_comment_gid():
+    stories = [{"gid": "S9", "resource_subtype": "comment_added", "text": "hello",
+                "created_at": "2026-12-11T10:00", "created_by": {"name": "DevBot"}}]
+    out = sync.format_task({"gid": "7", "name": "x"}, stories, {})
+    assert "- [S9] 2026-12-11 DevBot: hello" in out
+
+
 # --- Last-sync stamps are the fetch time (KF-WEB-1302/1303, 2026-12-01) -----
 
 def test_sync_stamps_untouched_tasks_with_the_fetch_time_not_the_end(proj, sample_task, monkeypatch):
