@@ -289,7 +289,7 @@ The marks come from three hooks, all `studio/scripts/session-unseen`, kept in
 
 | Hook | Argument | Does |
 |---|---|---|
-| `Stop` | `stop` | marks the session unseen; if the turn ran 60s or more, a desktop notification (project, tmux target, session title) and a sound |
+| `Stop` | `stop` | marks the session unseen; if the turn ran 60s or more, a desktop notification (project, tmux target, session title) and a soft drip (GNOME `drip.ogg`, `paplay --volume=30000`) |
 | `UserPromptSubmit` | `prompt` | clears the mark and notes when the new turn started |
 | `SessionEnd` | `end` | drops the session's files |
 
