@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.23.1] - 2026-12-11
+
+### Fixed
+- The finished-turn sound is GNOME's soft `drip` at about half volume, not the freedesktop `complete` chime at full volume.
+
 ## [2.23.0] - 2026-12-11
 
 ### Added
