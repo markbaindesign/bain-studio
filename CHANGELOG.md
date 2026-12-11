@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.24.0] - 2026-12-11
+
+### Added
+- `session-status`: `x` ends the session under the cursor, after `y` to confirm (`K` forces it). The signal is refused if the process is gone, is no longer `claude`, shares its pid with another row, or is the app's own session.
+
+### Changed
+- `session-status`: the quota is one line per account, with a ten-cell gauge per window in the terminal.
+- `idle` is grey, dimmed and still (`◌`) in the terminal and on the panel: a parked session with nothing unanswered.
+
 ## [2.23.1] - 2026-12-11
 
 ### Fixed
