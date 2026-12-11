@@ -96,3 +96,16 @@ def test_a_headless_run_is_left_alone(monkeypatch, tmp_path):
 def test_a_looper_session_is_left_alone(monkeypatch, tmp_path):
     calls, marks = _run(monkeypatch, tmp_path, "stop", looper=True)
     assert not calls and not marks
+
+
+def test_a_session_with_no_claude_ancestor_still_announces(monkeypatch, tmp_path):
+    monkeypatch.setattr(hook, "claude_argv", lambda: None)
+    calls = []
+    monkeypatch.setattr(hook, "announce", lambda h: calls.append(h))
+    monkeypatch.setattr(hook, "LOOPER_STATE", tmp_path / "looper")
+    root = tmp_path / "state"
+    fn = u.turn_ended
+    monkeypatch.setattr(u, "turn_ended", lambda sid: fn(sid, root=root))
+    monkeypatch.setattr(u, "sweep", lambda: None)
+    hook.main("stop", {"session_id": "abc"})
+    assert calls and "abc" in u.unseen(root)

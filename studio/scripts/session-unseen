@@ -58,6 +58,9 @@ def claude_argv(pid=None):
 
 
 def headless(argv):
+    """True for a `claude -p` run. An argv that could not be found counts as
+    interactive: a stray popup is visible and can be traced, while a session
+    that silently never announces anything is the failure this exists to end."""
     return argv is not None and any(a in (b"-p", b"--print") for a in argv)
 
 
