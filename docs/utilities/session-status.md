@@ -11,8 +11,9 @@ One screen showing every Claude Code session running on this machine, **across e
 account**: its status, which tmux pane it is in, its project, the model it is on, how much
 context it is holding, how long it has been in that state, and what it is working on - under a
 header giving each account's five-hour and weekly quota, over a legend naming each column.
-Sorted blocked first, then the parked sessions, then the ones working - `waiting`, `shell`,
-`idle`, `working` - and within a status, most recently active first. Working sits last because
+Sorted blocked first, then finished turns nobody has answered, then the parked sessions, then
+the ones working - `waiting`, `done`, `shell`, `idle`, `working` - and within a status, most
+recently active first. Working sits last because
 a session mid-turn is asking for nothing, while an idle one may be waiting to be picked up.
 
 ```
@@ -70,6 +71,7 @@ before you read a word:
 | Status | Motion | Colour |
 |---|---|---|
 | `waiting` | pulses every tick - glyph swaps with `◦` | red |
+| `done` | pulses every second tick, `◉` | magenta |
 | `shell` | pulses every third tick, a slower breath | cyan |
 | `idle` | still | orange |
 | `working` | spins clockwise, `◴ ◷ ◶ ◵` | green |
@@ -242,7 +244,7 @@ appears or disappears: conky builds its text before it draws.
 
 ### The pulse is on the bar, not the glyph
 
-`waiting` pulses once a second, and it is the only thing on the panel that moves - a thing in
+`waiting` and `done` pulse once a second, and they are the only things on the panel that move - a thing in
 the corner of the eye all day has to spend movement carefully, or the eye learns to ignore all
 of it. The pulse is drawn by the hook, dimming that card's status bar on alternate seconds.
 
@@ -274,6 +276,36 @@ what made the first two diagnoses of this wrong.
 One more, in the text rather than the paint: **`${goto}` measures from the window's left edge,
 not from the text area**, so a card's body lines have to repeat the 20px inner margin or they
 slide under the status bar. A unit test pins `CARD_BODY_X` to the margin.
+
+## The `done` status: a turn nobody has answered
+
+`idle` alone cannot say whether a session stopped a minute ago with an answer waiting or has
+sat parked since yesterday. `done` can: it is an `idle` or `shell` session whose last turn
+ended **after Mark's last prompt to it**. It sorts directly under `waiting`, in magenta, and
+its card pulses.
+
+The marks come from three hooks, all `studio/scripts/session-unseen`, kept in
+`$XDG_STATE_HOME/bain-studio/claude-unseen/` by `studio/claude_unseen.py`:
+
+| Hook | Argument | Does |
+|---|---|---|
+| `Stop` | `stop` | marks the session unseen; if the turn ran 60s or more, a desktop notification (project, tmux target, session title) and a sound |
+| `UserPromptSubmit` | `prompt` | clears the mark and notes when the new turn started |
+| `SessionEnd` | `end` | drops the session's files |
+
+Sending a prompt is the only proof of having looked: the panel cannot take focus or a click.
+A short turn is marked but not announced, because in a live back-and-forth Mark is already
+looking at the session. `claude -p` runs and studio-looper sessions are neither marked nor
+announced: nobody is waiting on them. Marks older than three days are swept.
+
+The hooks are in `~/.claude/settings.json` **and** `~/.claude-kf/settings.json`, pointing at
+the ops worktree and guarded by `[ -f ... ]`, so they do nothing until a release carrying the
+script is deployed:
+
+```json
+{"type": "command",
+ "command": "[ -f /home/bain/ops/bain-studio/studio/scripts/session-unseen ] && python3 /home/bain/ops/bain-studio/studio/scripts/session-unseen stop; exit 0"}
+```
 
 ## The `shell` status, and why the CLI cannot be trusted alone
 

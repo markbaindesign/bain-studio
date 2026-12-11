@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Claude Code hook: mark a session whose turn has ended, and say so.
+
+    session-unseen stop     Stop hook. Marks the session unseen; if the turn ran
+                            NOTIFY_AFTER_SECONDS or more, a desktop notification
+                            and a sound.
+    session-unseen prompt   UserPromptSubmit hook. Clears the mark and notes when
+                            the new turn started.
+    session-unseen end      SessionEnd hook. Drops the session's files.
+
+The hook input arrives as JSON on stdin. The marks live in claude_unseen.STATE;
+studio/scripts/session-status reads them and lists those sessions as `done`.
+
+Only interactive sessions are marked. A `claude -p` run (Hermes, Athena, the
+voice agent, a DevBot task, a looper runner) has nobody waiting on it, and a
+studio-looper session would otherwise announce every task it moves on from.
+
+Short turns are marked but not announced: in a live back-and-forth Mark is
+already looking at the session, and a popup on every reply would teach him to
+ignore them. The panel still shows the mark, which costs him nothing.
+
+Every failure is swallowed. A hook that errors shows up in the session it
+belongs to, and this one is never worth that.
+"""
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import claude_unseen  # noqa: E402
+
+NOTIFY_AFTER_SECONDS = 60
+SOUND = "/usr/share/sounds/freedesktop/stereo/complete.oga"
+LOOPER_STATE = Path("/tmp/studio-looper")
+TITLE_TAIL_BYTES = 256 * 1024
+
+
+def claude_argv(pid=None):
+    """argv of the nearest `claude` ancestor of this hook, or None."""
+    pid = pid or os.getppid()
+    for _ in range(12):
+        try:
+            comm = Path(f"/proc/{pid}/comm").read_text().strip()
+            if comm == "claude":
+                return Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+            status = Path(f"/proc/{pid}/status").read_text()
+        except OSError:
+            return None
+        ppid = next((line.split()[1] for line in status.splitlines()
+                     if line.startswith("PPid:")), "0")
+        if ppid in ("0", "1"):
+            return None
+        pid = ppid
+    return None
+
+
+def headless(argv):
+    """True for a `claude -p` run. An argv that could not be found counts as
+    interactive: a stray popup is visible and can be traced, while a session
+    that silently never announces anything is the failure this exists to end."""
+    return argv is not None and any(a in (b"-p", b"--print") for a in argv)
+
+
+def in_looper(session_id):
+    return (LOOPER_STATE / f"studio-looper.{session_id}.local.md").exists()
+
+
+def title_of(transcript):
+    """The session's AI title, from the tail of its transcript."""
+    try:
+        with open(transcript, "rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            handle.seek(max(0, handle.tell() - TITLE_TAIL_BYTES))
+            data = handle.read().decode("utf-8", "replace")
+    except (OSError, TypeError):
+        return ""
+    title = ""
+    for line in data.splitlines():
+        if '"ai-title"' not in line:
+            continue
+        try:
+            title = json.loads(line).get("aiTitle") or title
+        except ValueError:
+            continue
+    return title
+
+
+def tmux_target():
+    pane = os.environ.get("TMUX_PANE")
+    if not pane:
+        return ""
+    try:
+        return subprocess.run(
+            ["tmux", "display-message", "-p", "-t", pane, "#S:#I.#P"],
+            capture_output=True, text=True, timeout=2).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def announce(hook):
+    project = os.path.basename(hook.get("cwd") or "") or "Claude"
+    where = tmux_target()
+    title = title_of(hook.get("transcript_path"))
+    summary = f"{project} is done" + (f"  ·  {where}" if where else "")
+    body = title or "Turn finished"
+    subprocess.Popen(
+        ["notify-send", "-a", "Claude", "-i", "dialog-information",
+         summary, body],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if os.path.exists(SOUND):
+        subprocess.Popen(["paplay", SOUND],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def main(event, hook):
+    session_id = hook.get("session_id") or ""
+    if event == "end":
+        claude_unseen.forget(session_id)
+        return
+    if headless(claude_argv()):
+        return
+    if event == "prompt":
+        claude_unseen.turn_started(session_id)
+        return
+    if event == "stop":
+        if in_looper(session_id):
+            return
+        took = claude_unseen.turn_ended(session_id)
+        claude_unseen.sweep()
+        if took is None or took >= NOTIFY_AFTER_SECONDS:
+            announce(hook)
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1] if len(sys.argv) > 1 else "",
+             json.load(sys.stdin))
+    except Exception:  # noqa: BLE001 - see the module docstring
+        pass
+    sys.exit(0)
