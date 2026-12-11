@@ -227,9 +227,9 @@ def test_title_only_appears_when_there_is_room():
     assert "Invoices bookkeeping" in s.row_text(ROW, 120, True)
 
 
-def test_sort_is_blocked_then_parked_then_working():
-    order = ["waiting", "shell", "idle", "working"]
-    assert [s.STATUS_ORDER[name] for name in order] == [0, 1, 2, 3]
+def test_sort_is_blocked_then_done_then_parked_then_working():
+    order = ["waiting", "done", "shell", "idle", "working"]
+    assert [s.STATUS_ORDER[name] for name in order] == [0, 1, 2, 3, 4]
 
 
 def test_working_sorts_last():
@@ -314,11 +314,13 @@ def test_header_drops_the_account_label_with_the_account_column():
 
 # --- what the CLI calls busy ----------------------------------------------
 
-def _one_session(monkeypatch, finished):
+def _one_session(monkeypatch, finished, status="busy", marked=()):
     """collect() over a single live session, with everything it reads stubbed."""
     monkeypatch.setattr(s, "pane_by_pid", lambda: {})
+    monkeypatch.setattr(s.claude_unseen, "unseen",
+                        lambda: {sid: NOW for sid in marked})
     monkeypatch.setattr(s, "sessions", lambda: [
-        {"pid": 1, "sessionId": "abc", "status": "busy", "cwd": "/tmp/p",
+        {"pid": 1, "sessionId": "abc", "status": status, "cwd": "/tmp/p",
          "kind": "interactive", "_account": "bain", "startedAt": NOW}])
     monkeypatch.setattr(s, "transcript", lambda *a: Path("/nonexistent"))
     monkeypatch.setattr(s, "last_activity", lambda *a: NOW)
@@ -337,6 +339,46 @@ def test_a_cli_busy_session_mid_turn_is_shown_as_working(monkeypatch):
 def test_a_cli_busy_session_whose_turn_is_over_is_still_shell(monkeypatch):
     # A live background shell holding the CLI at busy is the case this exists for.
     assert _one_session(monkeypatch, finished=True) == "shell"
+
+
+# --- done: a finished turn nobody has answered ------------------------------
+
+def test_a_marked_idle_session_is_done(monkeypatch):
+    assert _one_session(monkeypatch, True, status="idle", marked=["abc"]) == "done"
+
+
+def test_an_unmarked_idle_session_stays_idle(monkeypatch):
+    assert _one_session(monkeypatch, True, status="idle") == "idle"
+
+
+def test_a_marked_shell_session_is_done(monkeypatch):
+    # The turn ended; a shell still running behind it does not change whose move it is.
+    assert _one_session(monkeypatch, True, marked=["abc"]) == "done"
+
+
+def test_a_mark_never_overrides_working_or_waiting():
+    assert s.relabel("busy", False, True) == "working"
+    assert s.relabel("waiting", True, True) == "waiting"
+
+
+def test_done_has_a_glyph_of_its_own():
+    others = {g for name, g in s.GLYPH.items() if name != "done"}
+    assert s.GLYPH["done"] not in others | {s.PULSE_OFF}
+
+
+def test_done_pulses_on_the_panel(monkeypatch):
+    written = []
+    monkeypatch.setattr(s, "collect", lambda: [_row("done"), _row("idle")])
+    monkeypatch.setattr(s, "quotas", lambda: [])
+    monkeypatch.setattr(s, "write_card_state",
+                        lambda cards, bars=(): written.extend(cards))
+    s.emit_conky()
+    assert [rect[3] for rect in written] == [1, 0]
+
+
+def test_the_done_count_is_left_out_when_it_is_zero():
+    assert "done" not in _header([_row("idle")])[0][1]
+    assert "1 done" in _header([_row("done")])[0][1]
 
 
 # --- the conky panel mode -------------------------------------------------
@@ -367,11 +409,11 @@ def test_a_card_is_three_lines():
 def test_nothing_in_a_card_blinks():
     # ${blink} was tried on the glyph and shifted the rest of the line
     # sideways in its off phase. The pulse lives on the card's bar instead.
-    for status in ("waiting", "shell", "idle", "working"):
+    for status in s.STATUSES:
         assert "${blink" not in "".join(s.conky_card(_row(status), False))
 
 
-def test_only_waiting_is_flagged_to_pulse(monkeypatch):
+def test_idle_is_not_flagged_to_pulse(monkeypatch):
     written = []
     monkeypatch.setattr(s, "collect",
                         lambda: [_row("waiting"), _row("idle")])

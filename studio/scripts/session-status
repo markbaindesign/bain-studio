@@ -12,6 +12,7 @@ folder is therefore queried, and the account is shown when there is more than on
 
 Status starts from the CLI but is not trusted as-is:
     waiting  sitting on a permission prompt, needs an answer
+    done     finished a turn Mark has not replied to yet (see below)
     shell    turn is over, but a background shell keeps the CLI at "busy"
     idle     finished its turn and parked, waiting for a prompt
     working  genuinely mid-turn, needs nothing
@@ -37,6 +38,12 @@ real transcript, reading stop_reason alone called 13 of 145 turn-starts
 The transcript also carries, in the same read: context size (the last
 assistant usage - input + cache_read + cache_creation + output, which matches
 the figure Claude Code shows in its own footer) and the session's AI title.
+
+`done` comes from the marks studio/scripts/session-unseen leaves: its Stop
+hook marks a session when a turn ends and its UserPromptSubmit hook clears the
+mark on the next prompt (studio/claude_unseen.py). A parked or shell session
+with a mark is `done`; without one it keeps its own status. It sorts directly
+under `waiting`, because it is the next move that is Mark's.
 
 Last-activity time comes from the mtime of the session transcript under
 ~/.claude/projects/. Transcripts are re-parsed only when that mtime moves.
@@ -76,10 +83,14 @@ from pathlib import Path
 # disagree about what counts as burning too fast.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import claude_pace  # noqa: E402
+import claude_unseen  # noqa: E402
 
 POLL_SECONDS = 4
-STATUS_ORDER = {"waiting": 0, "shell": 1, "idle": 2, "working": 3}
-GLYPH = {"waiting": "●", "working": "◐", "idle": "○", "shell": "◑"}
+STATUSES = ("waiting", "done", "shell", "idle", "working")
+STATUS_ORDER = {name: rank for rank, name in enumerate(STATUSES)}
+GLYPH = {"waiting": "●", "done": "◉", "working": "◐", "idle": "○", "shell": "◑"}
+# Counted in the tally only when there are any: zero of them is dead space.
+TALLY_IF_ANY = ("done", "shell")
 
 # Only the statuses that want a human pulse, so movement on screen means
 # "someone is needed" and nothing else. Redrawing is decoupled from polling:
@@ -88,7 +99,7 @@ GLYPH = {"waiting": "●", "working": "◐", "idle": "○", "shell": "◑"}
 # with PULSE_OFF - waiting flips every tick, shell every third.
 TICK_SECONDS = 0.5
 PULSE_OFF = "◦"
-PULSE = {"waiting": 1, "shell": 3}
+PULSE = {"waiting": 1, "done": 2, "shell": 3}
 
 # Working rotates rather than pulses, so work in progress is visibly alive
 # without imitating a status that wants a human. The quadrants run clockwise and
@@ -432,9 +443,26 @@ def ago(seconds):
     return f"{seconds // 86400}d"
 
 
+def relabel(status, finished, unseen):
+    """The CLI's status, corrected by the transcript and the unseen marks."""
+    # The CLI says busy while a background shell lives on. If the transcript
+    # shows the turn is over, the model is not working - say so, and put it
+    # in the attention group under waiting. It is its own status rather than
+    # idle because a live shell may yet wake the session: it is neither
+    # working nor parked.
+    if status == "busy":
+        status = "shell" if finished else "working"
+    # A turn that ended and has not been answered is the next move that is
+    # Mark's, whether or not a shell is still running behind it.
+    if unseen and status in ("idle", "shell"):
+        status = "done"
+    return status
+
+
 def collect():
     panes = pane_by_pid()
     now = time.time()
+    marked = claude_unseen.unseen()
     rows = []
     for s in sessions():
         # A crashed session can outlive its entry; trust /proc over the CLI.
@@ -444,17 +472,9 @@ def collect():
                           s.get("sessionId", ""))
         seen = last_activity(path, s.get("startedAt", 0))
         state = transcript_state(path)
-        status = s.get("status", "?")
-        # The CLI says busy while a background shell lives on. If the transcript
-        # shows the turn is over, the model is not working - say so, and put it
-        # in the attention group under waiting. It is its own status rather than
-        # idle because a live shell may yet wake the session: it is neither
-        # working nor parked.
-        if status == "busy" and state and state["finished"]:
-            status = "shell"
-        elif status == "busy":
-            # The CLI's word for it; "working" is what it means to a reader.
-            status = "working"
+        status = relabel(s.get("status", "?"),
+                         bool(state and state["finished"]),
+                         s.get("sessionId", "") in marked)
         snap = snapshot(s.get("sessionId", ""))
         rows.append(
             {
@@ -607,14 +627,14 @@ def draw(stdscr, rows, cursor, refreshed, quota=(), frame=0):
     height, width = stdscr.getmaxyx()
 
     counts = {name: sum(1 for r in rows if r["status"] == name)
-              for name in ("waiting", "shell", "idle", "working")}
+              for name in STATUSES}
     waiting = counts["waiting"]
 
     accounts = sorted({r["account"] for r in rows})
     # A zero shell count is dead space, like the account column.
     tally = " · ".join(f"{counts[n]} {n}"
-                       for n in ("waiting", "shell", "idle", "working")
-                       if n != "shell" or counts["shell"])
+                       for n in STATUSES
+                       if n not in TALLY_IF_ANY or counts[n])
     head = f"{len(rows)} sessions   {tally}"
     stamp = f"{ago(time.time() - refreshed)} ago"
     if len(accounts) > 1:
@@ -626,6 +646,7 @@ def draw(stdscr, rows, cursor, refreshed, quota=(), frame=0):
             head += per_account
     stdscr.addnstr(0, 0, head.ljust(max(0, width - len(stamp) - 1)) + stamp, width - 1,
                    curses.A_BOLD | (curses.color_pair(1) if waiting
+                                    else curses.color_pair(7) if counts["done"]
                                     else curses.color_pair(4) if counts["shell"]
                                     else 0))
 
@@ -655,9 +676,10 @@ def draw(stdscr, rows, cursor, refreshed, quota=(), frame=0):
         # only appears once a second Claude config directory is in play.
         text = row_text(row, width, len(accounts) > 1, frame)
         # Working is green because it needs nothing; idle is orange because a
-        # session parked with no prompt is the one that may want picking up.
+        # session parked with no prompt is the one that may want picking up;
+        # done is magenta, a turn ended that Mark has not answered.
         attr = curses.color_pair(
-            {"waiting": 1, "shell": 4, "idle": 6, "working": 5}.get(
+            {"waiting": 1, "done": 7, "shell": 4, "idle": 6, "working": 5}.get(
                 row["status"], 3))
         if selected:
             attr |= curses.A_REVERSE
@@ -677,7 +699,8 @@ def main(stdscr):
     green = GREEN_256 if curses.COLORS > GREEN_256 else curses.COLOR_GREEN
     orange = ORANGE_256 if curses.COLORS > ORANGE_256 else curses.COLOR_YELLOW
     for pair, colour in ((1, curses.COLOR_RED), (2, curses.COLOR_YELLOW), (3, -1),
-                         (4, curses.COLOR_CYAN), (5, green), (6, orange)):
+                         (4, curses.COLOR_CYAN), (5, green), (6, orange),
+                       (7, curses.COLOR_MAGENTA)):
         try:
             curses.init_pair(pair, colour, -1)
         except curses.error:
@@ -727,7 +750,8 @@ def main(stdscr):
 # 256-colour indexes - red wants a human, cyan is a live shell, orange is
 # parked and may want picking up, green needs nothing - but the panel is a
 # themed surface rather than a terminal, so the values are the palette's own.
-CONKY_STATUS_COLOUR = {"waiting": "f7768e", "shell": "7dcfff",
+# `done` is Tokyo Night's magenta: a hue no other status or the quota uses.
+CONKY_STATUS_COLOUR = {"waiting": "f7768e", "done": "bb9af7", "shell": "7dcfff",
                        "idle": "ff9e64", "working": "9ece6a"}
 # The quota line's own thresholds, kept off the status palette for the same
 # reason the curses version keeps pair 2 to itself: recolouring the rows should
@@ -802,6 +826,10 @@ CONKY_TITLE_CHARS = int((CONKY_CONTENT_WIDTH - CARD_BODY_X) / CONKY_CHAR_WIDTH)
 CONKY_PROJECT_CHARS = 22
 
 
+# The statuses whose card bar pulses: the two that are Mark's move.
+CONKY_PULSE = ("waiting", "done")
+
+
 def conky_escape(text):
     """`$` is conky's variable sigil and `$$` is how it prints a literal one.
 
@@ -824,8 +852,8 @@ def conky_card(row, show_account, glyph_font=GLYPH_FONT):
     the column holds: at three lines it takes 13, which covers the busiest day
     seen so far, and at four it takes 10.
 
-    Nothing in the text moves. `waiting` pulses, because it is the one status
-    asking for something and a panel in the corner of the eye all day has to
+    Nothing in the text moves. `waiting` and `done` pulse, because they are
+    the statuses asking for something and a panel in the corner of the eye all day has to
     spend movement carefully - but the pulse is on the card's status bar,
     which the Lua hook draws. conky's ${blink} was tried on the glyph and
     shifted the rest of the line sideways on every tick: in its off phase it
@@ -861,9 +889,9 @@ def conky_header(rows, found, glyph_font=GLYPH_FONT):
     lines because the bars are not text and do not come in line-sized pieces.
     """
     counts = {name: sum(1 for r in rows if r["status"] == name)
-              for name in ("waiting", "shell", "idle", "working")}
-    colour = (CONKY_STATUS_COLOUR["waiting"] if counts["waiting"]
-              else CONKY_STATUS_COLOUR["shell"] if counts["shell"] else None)
+              for name in STATUSES}
+    colour = next((CONKY_STATUS_COLOUR[n] for n in ("waiting", "done", "shell")
+                   if counts[n]), None)
     plural = "" if len(rows) == 1 else "s"
     count = "%d session%s" % (len(rows), plural)
     if colour:
@@ -871,8 +899,8 @@ def conky_header(rows, found, glyph_font=GLYPH_FONT):
     lines = ["${color2}CLAUDE${color3}${alignr}%s" % count]
 
     tally = " \u00b7 ".join(f"{counts[n]} {n}"
-                            for n in ("waiting", "shell", "idle", "working")
-                            if n != "shell" or counts["shell"])
+                            for n in STATUSES
+                            if n not in TALLY_IF_ANY or counts[n])
     lines.append("${color3}%s${color}" % tally)
 
     # `height` is the y where the next thing goes, tracked in pixels as the
@@ -1014,7 +1042,7 @@ def emit_conky(glyph_font=GLYPH_FONT):
         top, height = card_rect(index, header_height)
         cards.append((top, height,
                       CONKY_STATUS_COLOUR.get(row["status"], "9a948a"),
-                      1 if row["status"] == "waiting" else 0))
+                      1 if row["status"] in CONKY_PULSE else 0))
         card = conky_card(row, show_account, glyph_font)
         # The gap and the card's top padding, as one shift before its first
         # line; card_rect() adds the same amounts.
