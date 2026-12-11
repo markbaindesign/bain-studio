@@ -580,6 +580,27 @@ def completion_blockers(task: dict, open_subtasks: list, action_tag: str) -> lis
     return out
 
 
+def delete_comment(story_gid: str, dry_run=False) -> None:
+    """Delete one of bainbot's own comments. Raises ValueError when the story is
+    not a comment or was written by somebody else: Asana lets only the author
+    delete a comment, and a human's comment is never ours to remove."""
+    story = _get(f"/stories/{story_gid}",
+                 {"opt_fields": "resource_subtype,created_by.gid,created_by.name,text,target.gid"})["data"]
+    if story.get("resource_subtype") != "comment_added":
+        raise ValueError(f"story {story_gid} is not a comment ({story.get('resource_subtype')})")
+    author = story.get("created_by") or {}
+    if not BAINBOT_GID or author.get("gid") != BAINBOT_GID:
+        raise ValueError(f"comment {story_gid} was written by {author.get('name') or 'someone else'}, "
+                         "not bainbot; remove it in Asana")
+    first = ((story.get("text") or "").strip().splitlines() or [""])[0][:80]
+    task_gid = (story.get("target") or {}).get("gid", "?")
+    if dry_run:
+        log.info(f"  [DRY-RUN] Would delete comment {story_gid} on task {task_gid}: {first!r}")
+        return
+    _delete(f"/stories/{story_gid}")
+    log.info(f"  Deleted comment {story_gid} on task {task_gid}: {first!r}")
+
+
 def complete_task(task_gid: str, reason: str, dry_run=False) -> None:
     """Tick a task off with a silent comment giving the reason. Raises ValueError
     when it may not be (see completion_blockers) or the reason is missing."""
@@ -3330,7 +3351,8 @@ def format_task(task: dict, stories: list, gid_to_lid: dict) -> str:
         lines.append("none")
     for s in comments:
         author = (s.get("created_by") or {}).get("name", "Unknown")
-        lines.append(f"- {(s.get('created_at') or '')[:10]} {author}: {s['text'].strip()}")
+        ref = f"[{s['gid']}] " if s.get("gid") else ""
+        lines.append(f"- {ref}{(s.get('created_at') or '')[:10]} {author}: {s['text'].strip()}")
     return "\n".join(lines)
 
 
@@ -3446,6 +3468,9 @@ def main():
                         help="With --comment: post the note afresh, then delete this earlier "
                              "bainbot comment. For a correction that must notify, since an "
                              "edited comment never raises a mention")
+    parser.add_argument("--delete-comment", metavar="GID", default="",
+                        help="Delete one bainbot comment by its story GID (shown in brackets "
+                             "by --get-task). Refused for a comment bainbot did not write")
     parser.add_argument("--where-story-gid", metavar="GID", default="",
                         help="With --comment and --story-gid: the note's separate Where: "
                              "comment, edited in place alongside the summary")
@@ -3487,6 +3512,17 @@ def main():
                 continue
             add_to_project(gid, projects[0], dry_run=args.dry_run)
         sys.exit(1 if failed else 0)
+
+    if args.delete_comment:
+        try:
+            delete_comment(args.delete_comment, dry_run=args.dry_run)
+        except ValueError as e:
+            log.error(f"Not deleting: {e}")
+            sys.exit(1)
+        except requests.HTTPError as e:
+            log.error(f"Could not delete comment {args.delete_comment}: {e}")
+            sys.exit(1)
+        sys.exit(0)
 
     if args.complete_task or args.reopen_task:
         ref = args.complete_task or args.reopen_task

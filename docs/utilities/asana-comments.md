@@ -234,6 +234,19 @@ through the API it stays a plain link.
 An edited comment never raises a mention, so a correction that has to notify is posted afresh with
 `--replace-story {old story GID}`, which deletes the earlier comment once the new one is up.
 
+## Deleting a comment
+
+A bainbot comment that is wrong and has nothing to replace it is removed by its story GID:
+
+```bash
+python3 studio/sync.py --get-task BSTD-856              # each comment's GID is in brackets
+python3 studio/sync.py --delete-comment {STORY_GID}     # add --dry-run to see what would go
+```
+
+It refuses a story that is not a comment, and any comment bainbot did not write: a human's
+comment is never ours to remove. Deletion cannot be undone. If the deleted comment was the
+task's tracked Progress note, the next rewrite of that mirror line posts a fresh comment.
+
 ## Corrections edit in place
 
 `leave_progress_comment` edits bainbot's existing comment (`PUT /stories/{gid}`) rather than
