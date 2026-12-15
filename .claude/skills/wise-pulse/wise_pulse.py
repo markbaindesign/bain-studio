@@ -16,7 +16,9 @@ from typing import Dict, List, Tuple, Optional
 # worktree that cron uses as well as from the dev checkout (ADR 014).
 STUDIO_DIR = Path(__file__).resolve().parents[3] / "studio"
 sys.path.insert(0, str(STUDIO_DIR))
-from notifier import notify
+from notifier import is_muted, notify
+
+PRIORITY = "normal"
 
 # Account configuration — hardcoded based on verified setup
 ACCOUNTS = [
@@ -154,7 +156,7 @@ def notify_slack(changes: List[Dict]) -> bool:
         return notify(
             f"Wise balance changes detected ({len(changes)}) — review and book in GnuCash.",
             subject="Wise balance changes",
-            priority="normal",
+            priority=PRIORITY,
             sender="financial-review",
             details="\n".join(lines),
         )
@@ -233,6 +235,13 @@ def pulse(verbose: bool = False, dry_run: bool = False) -> int:
         return 0
 
     if changed:
+        if is_muted(PRIORITY):
+            # Dropped by the Slack volume floor on purpose, not a failure. Advance, or
+            # every later run re-reports the same movement against an old baseline.
+            print(f"({PRIORITY} priority is below the Slack floor: not sent)", file=sys.stderr)
+            save_checkpoint(current)
+            log_run(f"CHANGED: {changed}/{total} balances, Slack muted, checkpoint updated")
+            return 0
         # Notify
         if notify_slack(changes):
             print("✓ Notified", file=sys.stderr)

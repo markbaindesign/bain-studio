@@ -43,33 +43,69 @@ def load_config(config_dir):
     return yaml.safe_load(path.read_text()) or {}
 
 
-def open_receivables(rows):
-    """Open AR items, oldest first. Payments clear invoices FIFO within each AR leaf,
-    so a part-paid invoice keeps its remainder open. Uses split quantity (the leaf's own
-    currency), not value, which is in the transaction's currency.
+# Not 20xx, which is a year far more often than an invoice.
+_INVOICE_NO = re.compile(r'(?<!\d)(?!20\d\d(?!\d))\d{3,5}(?!\d)')
 
-    A payment with nothing open to clear (it sorted ahead of a same-day invoice, or was
-    received before invoicing) is held as credit and applied to the next invoice, so the
-    open items always sum to the leaf's balance."""
+
+def _client_of(clients, desc):
+    return next((c['match'] for c in clients if _matches(c['match'], desc)), None)
+
+
+def _candidates(payment, invoices):
+    """Open invoices this payment can be shown to settle, most certain evidence first:
+    the invoice number it quotes, then its client, then an identical amount. Empty when
+    nothing ties it to an invoice."""
+    open_now = [i for i in invoices if i['open'] > 0.005]
+    quoted = [i for i in open_now if i['numbers'] & payment['numbers']]
+    if quoted:
+        return quoted
+    exact = [i for i in open_now if abs(i['open'] - payment['left']) < 0.005]
+    if payment['client']:
+        # Never spill onto another client's invoice, even one of the same amount.
+        own = [i for i in open_now if i['client'] == payment['client']]
+        return [i for i in exact if i['client'] == payment['client']][:1] or own
+    return exact[:1]
+
+
+def _settle(payment, invoices):
+    for inv in invoices:
+        applied = min(inv['open'], payment['left'])
+        inv['open'] -= applied
+        payment['left'] -= applied
+
+
+def open_receivables(rows, clients=()):
+    """Open AR items, oldest first. Within each AR leaf a payment clears the invoice it
+    can be matched to (see _candidates); `clients` is income.yaml's receivables.clients.
+    Uses split quantity (the leaf's own currency), not value, which is in the
+    transaction's currency.
+
+    A payment with nothing to match yet (received before invoicing, or one transfer
+    covering several invoices from an unnamed payer) is held, retried as later invoices
+    arrive, and finally applied oldest first, so the open items always sum to the leaf's
+    balance."""
     by_leaf = defaultdict(list)
-    for r in sorted((r for r in rows if 'Accounts Receivable' in r['path']), key=lambda r: r['date']):
+    # Invoices ahead of same-day payments, which the book may list in either order.
+    for r in sorted((r for r in rows if 'Accounts Receivable' in r['path']),
+                    key=lambda r: (r['date'], r['qty'] <= 0)):
         by_leaf[r['path']].append(r)
 
     open_items = []
     for leaf_rows in by_leaf.values():
-        invoices = []
-        credit = 0.0
+        invoices, held = [], []
         for r in leaf_rows:
+            item = {'client': _client_of(clients, r['desc']),
+                    'numbers': set(_INVOICE_NO.findall(r['desc']))}
             if r['qty'] > 0:
-                invoices.append({'date': r['date'], 'desc': r['desc'], 'cur': r['cur'], 'open': r['qty']})
+                invoices.append({**item, 'date': r['date'], 'desc': r['desc'],
+                                 'cur': r['cur'], 'open': r['qty']})
             else:
-                credit += -r['qty']
-            for inv in invoices:
-                if credit <= 0.005:
-                    break
-                applied = min(inv['open'], credit)
-                inv['open'] -= applied
-                credit -= applied
+                held.append({**item, 'left': -r['qty']})
+            for payment in held:
+                _settle(payment, _candidates(payment, invoices))
+            held = [p for p in held if p['left'] > 0.005]
+        for payment in held:
+            _settle(payment, invoices)
         open_items += [i for i in invoices if i['open'] > 0.005]
     return sorted(open_items, key=lambda i: i['date'])
 
@@ -136,7 +172,7 @@ def _receivable_entries(rows, cfg, today, fx):
     default_lag = settings.get('default_lag_days', 7)
     clients = settings.get('clients') or []
     entries = []
-    for inv in open_receivables(rows):
+    for inv in open_receivables(rows, clients):
         client = next((c for c in clients if _matches(c['match'], inv['desc'])), None)
         lag = client.get('lag_days', default_lag) if client else default_lag
         expected = date.fromisoformat(inv['date']) + timedelta(days=lag)

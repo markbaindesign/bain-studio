@@ -33,7 +33,7 @@ Cron (ops worktree, after sync, Hermes and the GnuCash collector):
 
 | Area | Checks |
 |---|---|
-| Finance | GnuCash accounts in real use not updated for 14+ days; BBVA shortfall and negative liquid cash (from `accounts.json`); every closed month recently below break-even; next quarterly filing within 45 days unless logged as filed in `aletheia-codex.md`; money tasks (invoice, budget, tax, renewal...) that are **overdue**. A task merely due soon is not a finding: it is on schedule, and Asana already shows it |
+| Finance | Bank feeds that hold money and have no entry for 14+ days (judged per feed, so a quiet currency beside a current one is not a backlog, and an empty feed is never behind); BBVA shortfall and negative liquid cash (from `accounts.json`); every closed month recently below break-even; next quarterly filing within 45 days unless logged as filed in `aletheia-codex.md`; money tasks (invoice, budget, tax, renewal...) that are **overdue**. A task merely due soon is not a finding: it is on schedule, and Asana already shows it |
 | Operations | Every crontab job with a `>>` log: failing (error in the last lines of its log) or quiet (log not written within its schedule; `high` once silent for 3 of its own cycles, `QUIET_CYCLES_HIGH`); `accounts.json` stale; uncommitted changes older than a week in registered repos; feature/release/hotfix branches unmerged for 2+ weeks |
 | Projects | Overdue tasks; looper tasks Blocked on Mark; tasks in Review for 7+ days; open tasks untouched for 60+ days (`UNTOUCHED_AFTER_DAYS`, rolled up past 5 per project); active projects with no task activity for 30 days. A project with more than 5 overdue tasks gets one summary finding instead of flooding Today |
 | Clients | Chase / sign-off / client-action / follow-up tasks with no movement for 14+ days |
@@ -79,7 +79,7 @@ check that detects live breakage.
 Thresholds are constants at the top of the script (`OVERDUE_ROLLUP`, `UNTOUCHED_AFTER_DAYS`,
 `UNTOUCHED_HIGH_DAYS`, `UNTOUCHED_ROLLUP`, `PROJECT_STALE_HIGH_DAYS`, `QUIET_CYCLES_HIGH`,
 `VOICE_NOTE_STALE_DAYS`,
-`BOOKS_STALE_DAYS`, `BUSY_ACCOUNT_ENTRIES`, `DORMANT_AFTER_DAYS`). Adding a check means giving it
+`BOOKS_STALE_DAYS`, `DORMANT_AFTER_DAYS`). Adding a check means giving it
 an age-based severity rule of its own, since nothing else will raise it later. Jobs that log somewhere other than
 their cron `>>` file go in `QUIET_JOB_LOGS`. Output folder: `DAILY_BRIEF_DIR`, else
 `$OBSIDIAN_VAULT/Daily Brief`.

@@ -38,7 +38,7 @@ Every tab has a sidebar listing its screens. A screen is addressed as `#<tab>/<s
 | Screen | Source | Shows |
 |---|---|---|
 | Overview | `/api/data` | Balances, upcoming bills, open Harvest invoices (in their own currency, with the EUR value and an EUR total), projects, P&L charts |
-| Cashflow | `/api/cashflow` | A stepped line chart of every bank account's daily balance on one EUR axis (zero line emphasised, hover for all accounts on a date), then the running balance per bank account to the end of the forecast window, with predicted top-ups into BBVA. A toggle switches between the **base case** (invoices sent, unbilled hours, fixed income) and **with upside** (adds predicted income and milestones). Shortfall rows are highlighted, and the summary gives each short account's first dip and its lowest point. Also totals forecast income by tier. |
+| Cashflow | `/api/cashflow` | A stepped line chart of every bank account's daily balance on one EUR axis (zero line emphasised, hover for all accounts on a date), then the running balance per bank account to the end of the forecast window, with BBVA and Wise EUR deficits covered from Wise USD. A toggle switches between the **base case** (invoices sent, unbilled hours, fixed income) and **with upside** (adds predicted income and milestones). Shortfall rows are highlighted, and the summary gives each short account's first dip and its lowest point. Also totals forecast income by tier. |
 | Configs | `/api/configs` | Every `FINANCE_CONFIG_DIR/*.yaml` file rendered as tables, in the file's own key order. Read-only: edit the YAML to change anything. |
 
 Every Financial screen has a subheader showing the USD and GBP to EUR rates used for conversion,

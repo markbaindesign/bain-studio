@@ -57,7 +57,6 @@ LOG_PREFIX = "[daily_brief]"
 
 SEVERITIES = ["normal", "high", "critical"]
 BOOKS_STALE_DAYS = 14
-BUSY_ACCOUNT_ENTRIES = 10
 DORMANT_AFTER_DAYS = 180  # untouched this long: a dormant account, not a books backlog
 OVERDUE_ROLLUP = 5  # more overdue tasks than this in one project: one summary finding instead
 UNTOUCHED_AFTER_DAYS = 60  # an open task nobody has touched this long has been dropped
@@ -283,7 +282,7 @@ def _finance_dir():
 
 
 def check_books(today):
-    """Latest transaction date per current-assets account in the GnuCash book."""
+    """Latest transaction date per bank feed (current assets) in the GnuCash book."""
     path = os.getenv("GNUCASH_FILE")
     if not path or not Path(path).exists():
         return [finding("finance:gnucash-missing", "Finance", "high",
@@ -323,18 +322,20 @@ def check_books(today):
         return [finding("finance:gnucash-unreadable", "Finance", "high",
                         "Could not read the GnuCash book", str(e)[:200], acute=True)]
 
-    # Only accounts in real use: holding money, or busy in the 90 days before their last entry.
-    # Closed or dormant accounts (zero balance, a handful of entries) would otherwise read as stale.
-    stale = []
+    # Judged per feed, not per currency balance: one Wise export covers USD, GBP and EUR,
+    # so a quiet EUR balance beside a current USD one is not a backlog. A feed holding no
+    # money has nothing to be behind on (an Upwork account with no active contract).
+    feeds = {}
     for aid, days in dates.items():
-        last = max(days)
-        window_start = (dt.date.fromisoformat(last) - dt.timedelta(days=90)).isoformat()
-        busy = sum(1 for d in days if d > window_start) >= BUSY_ACCOUNT_ENTRIES
-        if abs(balance.get(aid, 0.0)) < 0.005 and not busy:
-            continue
-        age = _days_since(last, today)
-        if age is not None and BOOKS_STALE_DAYS < age < DORMANT_AFTER_DAYS:
-            stale.append((age, accounts[aid]["path"].split("Current Assets:", 1)[-1], last))
+        name = accounts[aid]["path"].split("Current Assets:", 1)[-1]
+        feed = feeds.setdefault(name.rsplit(":", 1)[0], {"last": "", "funded": False})
+        feed["last"] = max(feed["last"], max(days))
+        feed["funded"] = feed["funded"] or abs(balance.get(aid, 0.0)) >= 0.005
+    stale = []
+    for name, feed in feeds.items():
+        age = _days_since(feed["last"], today)
+        if feed["funded"] and age is not None and BOOKS_STALE_DAYS < age < DORMANT_AFTER_DAYS:
+            stale.append((age, name, feed["last"]))
     if not stale:
         return []
     stale.sort(reverse=True)

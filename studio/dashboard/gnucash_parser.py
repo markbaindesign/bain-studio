@@ -44,7 +44,8 @@ def _load_overheads():
     owner_draw = data["owner_draw_monthly"]
     breakeven_allin = round(fixed_costs_approx + owner_draw + data["breakeven_buffer"], 2)
 
-    return (owner_draw, breakeven_allin, fixed_costs_approx)
+    return (owner_draw, breakeven_allin, fixed_costs_approx,
+            data.get("owner_draw_account", "BBVA EUR"))
 
 
 NS = {
@@ -116,7 +117,7 @@ def _get_path(acc_id, accounts, depth=0):
 def parse(filepath, usd_rate=0.92, gbp_rate=1.17, harvest_projects=None):
     """`harvest_projects` (HarvestClient.fetch_all()['projects']) adds unbilled hours to
     forecast income; without it `income_sources_missing` lists 'harvest'."""
-    owner_draw, breakeven_allin, fixed_costs = _load_overheads()
+    owner_draw, breakeven_allin, fixed_costs, draw_account = _load_overheads()
 
     opener = gzip.open if _is_gzip(filepath) else open
     with opener(filepath, 'rb') as f:
@@ -247,7 +248,7 @@ def parse(filepath, usd_rate=0.92, gbp_rate=1.17, harvest_projects=None):
 
     # --- Upcoming expenses + forecast income (receivables, recurring, milestones) ---
     today = date.today()
-    upcoming = _compute_upcoming(rows, today, owner_draw)
+    upcoming = _compute_upcoming(rows, today, owner_draw, draw_account)
     expected_income = _load_expected_income(today)
     forecast = income_forecast.forecast_income(
         rows, today, {'USD': usd_rate, 'GBP': gbp_rate},
@@ -514,11 +515,11 @@ def _gestor_upcoming(exp_rows, today):
         q += 1
 
 
-def _compute_upcoming(rows, today, owner_draw):
+def _compute_upcoming(rows, today, owner_draw, draw_account='BBVA EUR'):
     upcoming = []
 
     # Owner's draw — booked end-of-month per aletheia-codex.md §"Owner's Draw", but
-    # actually paid out of BBVA around the 7th of the following month, not on the
+    # actually paid around the 7th of the following month, not on the
     # booking date (confirmed by Mark 2026-07-27). Forecast the pay date so cash-flow
     # projections don't flag a shortfall a week early. range(-1, 3) covers a draw
     # still due from last month if today falls before this month's 7th.
@@ -538,7 +539,7 @@ def _compute_upcoming(rows, today, owner_draw):
                 'amount':   round(owner_draw),
                 'currency': 'EUR',
                 'type':     'draw',
-                'account':  'BBVA EUR',
+                'account':  draw_account,
                 'days':     (d - today).days,
             })
 
