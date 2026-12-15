@@ -63,8 +63,8 @@ steps either side of the import, so the last good set survives until the new one
 
 Files are identified by content, never by name: Wise calls both profiles' exports
 `transaction-history (n).csv`. A Wise file is placed by the account holder named in it. A
-BBVA file carries no account number, so it counts only when it shares rows with the one on
-file. Anything else is left alone, as is an export in Downloads covering some other period.
+BBVA file carries no account number, but there is only one BBVA account, so its layout is
+enough. Anything else is left alone, as is an export in Downloads covering some other period.
 
 Configured in the rules file, because the folder and the names are private:
 

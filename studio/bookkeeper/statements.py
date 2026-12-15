@@ -12,9 +12,8 @@ Files are identified by content, never by name. Wise calls every export
 `transaction-history (n).csv` whichever profile it came from, and a Wise export
 has turned up saved as `..._transaction_report.csv`, Upwork's name.
 
-Anything not positively identified is left where it is and reported. Downloads
-also receives other people's bank exports, and a BBVA file carries no account
-number, so it only counts as ours when it shares rows with one already on file.
+Anything not positively identified is left where it is. A BBVA file carries no
+account number, but there is only one BBVA account, so its layout is enough.
 
 Folder and account-holder names are private, so they live in the rules file:
 
@@ -33,7 +32,7 @@ import shutil
 import subprocess
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from typing import Dict, FrozenSet, List, Optional
+from typing import Dict, List, Optional
 
 from .sources import csv_source, wise
 
@@ -61,8 +60,6 @@ class Statement:
     end: date
     digest: str
     modified: float
-    # Raw rows, for telling one BBVA account from another.
-    rows: FrozenSet = field(default_factory=frozenset, repr=False)
 
     @property
     def name(self) -> str:
@@ -156,10 +153,8 @@ def identify(path: str, holders: Dict[str, str]) -> Optional[Statement]:
         return None
     with open(path, "rb") as fh:
         digest = hashlib.sha256(fh.read()).hexdigest()
-    raw = frozenset((str(r.get("Fecha")), str(r.get("Importe")), str(r.get("Disponible")))
-                    for r in rows) if feed == "bbva" else frozenset()
     return Statement(path, feed, min(days), max(days), digest,
-                     os.path.getmtime(path), raw)
+                     os.path.getmtime(path))
 
 
 def scan(folder: str, holders: Dict[str, str]) -> List[Statement]:
@@ -210,15 +205,6 @@ def plan(cfg: Config) -> List[FeedPlan]:
         item = FeedPlan(feed, current=ours[-1] if ours else None)
         plans.append(item)
         candidates = [s for s in downloaded if s.feed == feed]
-        if feed == "bbva" and candidates:
-            known = frozenset().union(*(s.rows for s in ours)) if ours else frozenset()
-            strangers = [s for s in candidates if not s.rows & known]
-            candidates = [s for s in candidates if s.rows & known]
-            if strangers:
-                item.warning = (
-                    "%s shares no rows with the BBVA file on record, so it may be "
-                    "another account. Left in Downloads."
-                    % ", ".join(s.name for s in strangers))
         if not candidates:
             continue
         newest = candidates[-1]
@@ -277,8 +263,7 @@ def plan_tidy(cfg: Config) -> List[TidyPlan]:
                 item.left.append("%s: gap between its last day (%s) and the "
                                  "current file's first (%s)" % (s.name, s.end, keep.start))
         for s in (d for d in downloaded if d.feed == feed):
-            same = s.digest == keep.digest
-            if same or (keep.covers(s) and (feed != "bbva" or s.rows & keep.rows)):
+            if s.digest == keep.digest or keep.covers(s):
                 item.remove.append(s)
             else:
                 item.left.append("%s: in Downloads, not covered by the current "

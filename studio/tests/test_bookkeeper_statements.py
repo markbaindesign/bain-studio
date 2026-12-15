@@ -125,13 +125,11 @@ def test_gap_is_reported_and_the_old_file_survives_tidying(cfg, trashed):
     assert trashed == []
 
 
-def test_bbva_export_for_another_account_is_left(cfg):
+def test_bbva_export_is_filed_even_after_a_gap(cfg):
     bbva_file(cfg.folder + "/a.xlsx", [("01/02/2026", -5.0, 100.0), ("03/02/2026", -5.0, 95.0)])
-    bbva_file(cfg.downloads + "/theirs.xlsx", [("09/02/2026", -7.0, 30.0)])
+    bbva_file(cfg.downloads + "/b.xlsx", [("09/02/2026", -7.0, 30.0)])
     item = feed(st.plan(cfg), "bbva")
-    assert item.incoming is None and "another account" in item.warning
-    bbva_file(cfg.downloads + "/ours.xlsx", [("03/02/2026", -5.0, 95.0), ("08/02/2026", 9.0, 104.0)])
-    assert feed(st.plan(cfg), "bbva").incoming.name == "ours.xlsx"
+    assert item.incoming.name == "b.xlsx" and item.warning.startswith("GAP")
 
 
 @pytest.mark.parametrize("counts,allow_held,tidied", [
