@@ -82,7 +82,56 @@ Format:
 **Blockers:** {any blockers, or "None"}
 ```
 
-### 7. Output the end-session report
+### 7. Add this session to the project log
+
+The project log feeds Mark's monthly report and his check of time against Harvest. The script
+measures the session and writes the entry; you supply the description and one estimate.
+
+Write the description to a file in the scratchpad (or `mktemp`), in this shape:
+
+```markdown
+**For the report**
+
+- {What was done or achieved, in plain words a client would follow. No task IDs or file names.}
+
+**Status:** {what is finished, what is waiting and on whom}
+
+| Work, done by hand | Likely |
+|---|---|
+| {piece of work} | {hours} h |
+| **Total** | **{hours} h** |
+
+**Not counted:** {work in this session that was not for this project. Leave the line out if none.}
+```
+
+Then:
+
+```bash
+/media/data/dev/bain-studio/studio/scripts/project-log add \
+  --title "{type} session: {what it was about}" \
+  --estimate {LOW} {LIKELY} {HIGH} --body {FILE}
+```
+
+- **Type** tells parallel sessions apart: admin, DevOps, release, build, content.
+- **The estimate** is the hours a competent freelancer who knows the project would need to do the
+  same work by hand, without Claude. LIKELY equals the table's total. Leave out false starts and
+  anything redone because Claude got it wrong. Never put it in Harvest: it is not time worked.
+- If the session moved on to work for another project, cut that off with `--until HH:MM` (or
+  `--from HH:MM`), and say so under "Not counted".
+- Running it again the same day replaces the entry, so the description must cover the whole session.
+
+If the script finds no log location or no messages from Mark, skip this step and say so in the report.
+
+Then list sessions that ended without an entry:
+
+```bash
+/media/data/dev/bain-studio/studio/scripts/project-log missing --prefix {PREFIX}
+```
+
+Report any it finds. Do not write their entries: this session does not know what they did. One that
+is still open will log itself when it ends.
+
+### 8. Output the end-session report
 
 ```
 ## End Session — {PROJECT_NAME} — {YYYY-MM-DD HH:MM}
@@ -95,6 +144,9 @@ Format:
 
 ### Sync
 {synced OK / failed / skipped}
+
+### Project log
+{attention and time without Claude, or why it was skipped; sessions with no entry}
 
 ### Handoff
 {paste the handoff note content}
