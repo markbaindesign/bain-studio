@@ -12,7 +12,7 @@ import os
 import sys
 from datetime import date, timedelta
 
-from . import ack
+from . import ack, statements
 from .book import Book, default_book_path
 from .categorise import Rules, check_rules
 from .pipeline import review_sheet, run, summarise
@@ -105,12 +105,16 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="bookkeeper")
     parser.add_argument("command",
                         choices=["pull", "import", "accounts", "add-rule",
-                                 "check-rules", "journal"],
+                                 "check-rules", "journal", "statements",
+                                 "tidy-statements"],
                         help="pull = fetch from an API; import = read a file; "
                              "add-rule = record a confirmed classification; "
                              "check-rules = verify every rule resolves to a "
                              "real account; "
-                             "journal = post an entry that has no bank line")
+                             "journal = post an entry that has no bank line; "
+                             "statements = move new bank exports from Downloads "
+                             "to the working folder; "
+                             "tidy-statements = trash the exports they replaced")
     parser.add_argument("--source", default="wise",
                         help="wise, wise-csv, harvest, bbva, upwork, stripe")
     parser.add_argument("--file", help="path to a CSV export")
@@ -152,13 +156,27 @@ def main(argv=None):
                         help="days either side to treat a same-amount entry as a "
                              "possible duplicate (0 disables)")
     parser.add_argument("--commit", action="store_true",
-                        help="actually write to the book (default is a dry run)")
+                        help="actually write to the book, or move the files "
+                             "(default is a dry run)")
+    parser.add_argument("--allow-held", action="store_true",
+                        help="tidy-statements: tidy even though some lines are "
+                             "still held for a decision")
     args = parser.parse_args(argv)
 
     _load_env()
+    if args.command == "statements":
+        return statements.run_collect(Rules.load(args.rules), args.commit)
+
     book_path = args.book or default_book_path()
     book = Book(book_path)
     rules = Rules.load(args.rules)
+
+    if args.command == "tidy-statements":
+        acknowledged = ack.load(ack.default_ack_path(rules.path))
+        return statements.run_tidy(
+            rules,
+            lambda txns: run(txns, book, rules, args.date_tolerance, acknowledged),
+            args.commit, args.allow_held)
 
     if args.command in ("pull", "import"):
         broken, _ = check_rules(rules, book)
