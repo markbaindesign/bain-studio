@@ -4,6 +4,8 @@
 #
 # UserPromptSubmit / SessionStart: if the session's project inbox holds msg-*.md files,
 # add a summary of them to Claude's context.
+# A headless run (claude -p: looper, evals, webhook) is told nothing: on 2026-12-03 one archived
+# five messages nobody had acted on.
 # Any event: once the inbox is empty, clear the 📬 marker postman put on this tmux window.
 #
 # Versioned at bain-studio/.claude/hooks/inbox-alert.py; symlinked into ~/.claude/hooks and
@@ -64,14 +66,17 @@ def main():
     name = event.get('hook_event_name', '')
     if name not in ('UserPromptSubmit', 'SessionStart'):
         return
+    if os.getenv('CLAUDE_CODE_ENTRYPOINT', '').startswith('sdk'):
+        return
     lines = [f"📬 {len(msgs)} unread postman message(s) for this project:"]
     for p in msgs:
         m = meta(p)
         lines.append(f"- [{m.get('priority', 'normal')}] {m.get('subject', p.stem)} "
                      f"(from {m.get('from', '?')}, {m.get('sent_at', '?')}) {p}")
-    lines.append("Tell Mark about these at the top of your reply. Run /check-inbox to read and "
-                 "archive them, before the current request if any is high/urgent priority, "
-                 "otherwise once the current request is done.")
+    lines.append("Tell Mark about these at the top of your reply. Run /check-inbox to act on "
+                 "them, before the current request if any is high/urgent priority, otherwise "
+                 "once the current request is done. Never move a message by hand: it needs an "
+                 "outcome, recorded with postman.py archive.")
     print(json.dumps({'hookSpecificOutput': {'hookEventName': name,
                                              'additionalContext': '\n'.join(lines)}}))
 

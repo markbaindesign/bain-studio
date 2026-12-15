@@ -51,7 +51,8 @@ python3 studio/notifier.py "Deploy complete" \
 
 - `urgent` — sends `<!channel>` ping
 - `high` — dispatched immediately by `postman.py` at send time (doesn't wait for sweep)
-- `normal` / `low` — dispatched on next postman sweep
+- `normal` / `low` — dropped by default: the floor is `high` (`SLACK_MIN_PRIORITY`). Postman's morning
+  digest is sent as `high` and lists messages nobody has dealt with, whatever their priority
 
 ## Sender emoji mapping
 

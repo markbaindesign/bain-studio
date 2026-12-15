@@ -149,7 +149,7 @@ Invoke in Claude Code with `/skill-name [args]`.
 | `sync.py --setup` | `python3 studio/sync.py --setup --project MCF` | First-time custom field setup for a project |
 | `sync.py --create` | `python3 studio/sync.py --create --name "Name" --prefix MCF --path /path` | Scaffold new Asana project from template |
 | `notifier.py` | `python3 studio/notifier.py "msg" --priority high --sender hermes` | Send a Slack notification |
-| `postman.py` | `python3 studio/postman.py` | Send inter-agent messages; `sweep` posts them to Slack |
+| `postman.py` | `python3 studio/postman.py` | Messages between projects; `request` creates a BSTD task, `archive` needs an outcome, `sweep` posts the morning digest |
 | `dashboard/server.py` | `python3 studio/dashboard/server.py` | Launch studio dashboard at localhost:5555 |
 | `collectors/gnucash_collector.py` | `python3 studio/collectors/gnucash_collector.py` | Parse GnuCash → /media/data/Dropbox/Work/Admin/Financial/Accounting/accounts.json |
 | `collectors/harvest_kf_collector.py` | `python3 studio/collectors/harvest_kf_collector.py` | Fetch KF Harvest hours → time_snapshot.json |
