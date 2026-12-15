@@ -492,7 +492,21 @@ def _archived_without_outcome(inboxes) -> list:
     return found
 
 
+# Slack rejects a section block over 3,000 characters. A digest that failed for length would
+# grow and fail again every morning, so it is cut to fit.
+DIGEST_MAX_CHARS = 2800
+
+
+def _fit(body: str) -> str:
+    """Drop whole lines from the end until the body fits, and say how many items went."""
+    lines, dropped = body.split('\n'), 0
+    while len('\n'.join(lines)) > DIGEST_MAX_CHARS:
+        dropped += lines.pop().startswith('•')
+    return '\n'.join(lines) + (f'\n…and {dropped} more' if dropped else '')
+
+
 def _slack_escape(text: str) -> str:
+    text = text if len(text) <= 150 else text[:149] + '…'
     return text.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
 
 
@@ -517,7 +531,7 @@ def _digest(requests: list, unread: list, restored: list) -> tuple:
             blocks.append(f'*{label}*\n' + '\n'.join(
                 f"• {owner} inbox: {_slack_escape(m.get('subject', '?'))} (from {m.get('from', '?')}, "
                 f"sent {sent:%Y-%m-%d})" for owner, m, sent in items))
-    return 'Studio inbox: ' + ', '.join(heads), '\n\n'.join(blocks)
+    return 'Studio inbox: ' + ', '.join(heads), _fit('\n\n'.join(blocks))
 
 
 def sweep(dry_run: bool = False) -> int:

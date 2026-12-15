@@ -157,6 +157,19 @@ def test_message_archived_by_hand_is_put_back(tmp_path, monkeypatch):
     assert calls == ["Studio inbox: 1 message put back in the inbox"]
 
 
+def test_long_digest_is_cut_to_fit_a_slack_block(tmp_path, monkeypatch):
+    inbox, _ = _setup(tmp_path, monkeypatch)
+    bodies = []
+    sys.modules["notifier"].notify = lambda body, **k: bodies.append(body) or True
+    for i in range(80):
+        postman._log("REQUEST", id=f"BSTD-{i}", gid="1", from_="WPTR", type="bug", subject="x" * 400)
+    assert postman.sweep() == 1
+    shown = bodies[0].count("•")
+    assert len(bodies[0]) < 3000
+    assert bodies[0].endswith(f"…and {80 - shown} more")
+    assert postman.sweep() == 0
+
+
 # --- archive --------------------------------------------------------------
 
 def test_archive_records_the_task_and_moves_the_message(tmp_path, monkeypatch):
