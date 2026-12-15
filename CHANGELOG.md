@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.26.0] - 2026-12-15
+
+### Added
+- `bookkeeper statements`: moves the newest bank export for each account from Downloads into the working folder and prints the `import` command for it. Files are identified by their content, and a gap between a new export and the last one is reported.
+- `bookkeeper tidy-statements`: once a new export is booked, sends the ones it replaces to the system trash. An account with anything unbooked is skipped; `--allow-held` lets through lines still held for a decision.
+
+### Changed
+- `/bookkeeper` files new statements before the import and tidies the old ones after it.
+
+### Fixed
+- `bookkeeper pull --source harvest` no longer books an invoice for work already paid through Upwork, which counted the income twice. Clients and their Upwork contracts are listed under `upwork_contracts:` in the rules file; an invoice that cannot be matched with certainty is held for review.
+
 ## [2.25.0] - 2026-12-15
 
 ### Added
