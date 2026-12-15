@@ -1,5 +1,5 @@
 """Per-account cash flow projection: running balance per bank account from upcoming
-bills and forecast income, with predicted top-up transfers into BBVA.
+bills and forecast income, with BBVA and Wise EUR deficits covered from Wise USD.
 
 Shared by the daily Slack forecast (studio/scripts/account_forecast_report.py) and the
 dashboard's Cashflow screen, so both always show the same numbers.
@@ -23,11 +23,17 @@ ACCOUNT_LABEL_MAP = {
     "Wise Main (GBP)": "Wise (Personal):Wise Main (GBP)",
 }
 
-# If the BBVA EUR balance would go negative, assume a top-up transfer lands from this
-# account the same day, sized to exactly cover the deficit. Predicted, not scheduled —
-# Mark moves this manually; the forecast just shows what it would take and when.
+# Accounts that draw on TRANSFER_SOURCE when they would go negative, sized to exactly
+# cover the deficit on the day. BBVA is topped up by hand, so its transfer is a
+# prediction of what Mark needs to move. Wise converts from USD by itself when a EUR
+# charge exceeds the EUR balance, so an empty EUR balance is not a shortfall
+# (docs/Finances/wise-currency-conversion.md).
+# (target label, label on the source's row, label on the target's row)
 TRANSFER_SOURCE = "Wise Business (USD)"
-TRANSFER_TARGET = "BBVA EUR"
+COVERED_FROM_SOURCE = (
+    ("BBVA EUR", "Predicted transfer to BBVA", "Predicted transfer from Wise"),
+    ("Wise Business (EUR)", "Auto-conversion to Wise EUR", "Auto-conversion from Wise USD"),
+)
 EPS = 0.01
 
 
@@ -46,6 +52,13 @@ def build_forecast(data, window_end, income_tiers=None):
         or t.get("tier") is None or t["tier"] in income_tiers
     ]
 
+    # The snapshot omits accounts with a zero balance. Wise EUR normally sits at zero, and
+    # without this its bills would drop out of the forecast as "unassigned".
+    for txn in upcoming:
+        match = ACCOUNT_LABEL_MAP.get(txn.get("account"))
+        if match and not any(match in n for n in balances):
+            balances[match if match == "BBVA" else f"Wise:{match}"] = 0.0
+
     by_account = defaultdict(list)
     unassigned = []
     for txn in upcoming:
@@ -59,10 +72,12 @@ def build_forecast(data, window_end, income_tiers=None):
             continue
         by_account[bank_name].append(txn)
 
-    # --- Predicted transfers: auto-cover any BBVA shortfall from Wise Business (USD) ---
-    target_name = _bank_name(balances, TRANSFER_TARGET)
+    # --- Cover BBVA and Wise EUR deficits from Wise Business (USD) ---
     source_name = _bank_name(balances, TRANSFER_SOURCE)
-    if target_name and source_name:
+    for target, source_row, target_row in COVERED_FROM_SOURCE:
+        target_name = _bank_name(balances, target)
+        if not (target_name and source_name):
+            continue
         running = balances[target_name]
         for t in sorted(by_account.get(target_name, []), key=lambda t: t["date"]):
             delta = t["amount"] if t.get("type") == "income" else -t["amount"]
@@ -70,12 +85,12 @@ def build_forecast(data, window_end, income_tiers=None):
             if prospective < -EPS:
                 deficit = round(-prospective, 2)
                 by_account[source_name].append({
-                    "label": "Predicted transfer to BBVA",
+                    "label": source_row,
                     "date": t["date"], "amount": deficit,
                     "type": "transfer", "_priority": 0,
                 })
                 by_account[target_name].append({
-                    "label": "Predicted transfer from Wise",
+                    "label": target_row,
                     "date": t["date"], "amount": deficit,
                     "type": "income", "tier": "transfer", "_priority": 0,
                 })

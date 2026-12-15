@@ -81,3 +81,27 @@ def test_find_account_info_covers_every_configured_balance(wp):
             acc_type, name, currency = wp.find_account_info(str(balance["id"]))
             assert acc_type != "Unknown"
             assert currency == balance["currency"]
+
+
+def _pulse(wp, monkeypatch, sent_ok):
+    monkeypatch.setattr(wp, "fetch_balances", lambda: {"93635981": ({}, 50.0, "USD")})
+    monkeypatch.setattr(wp, "log_run", lambda m: None)
+    monkeypatch.setattr(wp, "setup_logging", lambda: None)
+    calls = []
+    monkeypatch.setattr(wp, "notify", lambda *a, **k: calls.append(a) or sent_ok)
+    return wp.pulse(), calls
+
+
+def test_muted_message_advances_the_checkpoint(wp, checkpoint_in, monkeypatch):
+    monkeypatch.setenv("SLACK_MIN_PRIORITY", "high")
+    checkpoint_in.write_text('{"93635981": 100.0}')
+    assert _pulse(wp, monkeypatch, False) == (0, [])
+    assert wp.load_checkpoint() == {"93635981": 50.0}
+
+
+def test_failed_send_keeps_the_checkpoint(wp, checkpoint_in, monkeypatch):
+    monkeypatch.setenv("SLACK_MIN_PRIORITY", "low")
+    checkpoint_in.write_text('{"93635981": 100.0}')
+    code, calls = _pulse(wp, monkeypatch, False)
+    assert (code, len(calls)) == (1, 1)
+    assert wp.load_checkpoint() == {"93635981": 100.0}

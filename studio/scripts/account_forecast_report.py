@@ -80,7 +80,8 @@ def main():
             f"{name} short €{abs(bal):,.2f} from {d} ({label}), {_upside(name)}"
             for name, d, label, bal in shortfalls
         )
-        message = f"⚠ Upcoming payments (next {WINDOW_DAYS}d): {summary}"
+        # Shortfalls are searched over the whole forecast horizon, not just WINDOW_DAYS.
+        message = f"⚠ Shortfall ahead: {summary}"
         priority = "high"
     else:
         message = f"Upcoming payments (next {WINDOW_DAYS}d) — all accounts projected to stay positive."
