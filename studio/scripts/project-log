@@ -1,0 +1,10 @@
+#!/usr/bin/env python3
+"""Log Claude sessions per project: see studio/project_log.py."""
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import project_log  # noqa: E402
+
+sys.exit(project_log.main())

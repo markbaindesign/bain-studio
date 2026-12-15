@@ -24,7 +24,8 @@ Use `/studio-shutdown` instead for end-of-day (syncs all projects, runs a full r
 3. Updates `Progress:` notes in the mirror for tasks that were touched
 4. Syncs the mirror to Asana for this project only
 5. Appends a handoff note to `.claude/pm-log.md` in the current project
-6. Outputs an end-session report
+6. Adds the session to the [project log](../utilities/project-log.md) and lists sessions with no entry
+7. Outputs an end-session report
 
 ## Output
 
@@ -39,6 +40,9 @@ Use `/studio-shutdown` instead for end-of-day (syncs all projects, runs a full r
 
 ### Sync
 {synced OK / failed}
+
+### Project log
+{attention, time without Claude, sessions with no entry}
 
 ### Handoff
 Done:
