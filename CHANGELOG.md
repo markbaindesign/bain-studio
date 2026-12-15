@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.25.0] - 2026-12-15
+
 ### Added
 - `project-log`: one entry per Claude session in a per-project log, with session length and Mark's attention measured from the transcripts of every account, so parallel sessions never count a minute twice. `project-log missing` lists sessions with no entry.
 
