@@ -29,6 +29,8 @@ gnucash-playbook.md`) — section 3 for conversion fees, section 4 for Upwork su
 ## Invoke
 
 ```bash
+python3 -m studio.bookkeeper statements [--commit]                   # file new downloads
+python3 -m studio.bookkeeper tidy-statements [--commit]              # trash the ones replaced
 python3 -m studio.bookkeeper accounts [--type EXPENSE]               # what exists (all types)
 python3 -m studio.bookkeeper check-rules                             # rules -> real accounts
 python3 -m studio.bookkeeper pull   --source wise --from 2026-08-05  # dry run
@@ -46,30 +48,42 @@ never list either as a feed to chase or as outstanding work.
 
 ## Steps
 
-1. **Check the book is closed.** A `.LCK` beside `accounts.gnucash` means GnuCash has
+1. **File the new statements.** Mark downloads exports to `~/Downloads` and leaves them
+   there. Run `statements`, then `statements --commit`: it identifies each file by its
+   content, moves the newest per account into the working folder and prints the `import`
+   line to use, with the right `--profile`. Tell Mark which accounts have no new
+   download, and stop for a fresh export if it reports a GAP. Never move or delete
+   statement files by hand, and never delete the old ones before the import.
+2. **Check the book is closed.** A `.LCK` beside `accounts.gnucash` means GnuCash has
    it open; the tool refuses and is right to. Ask Mark to close it.
-2. **Dry run.** Report the five counts: ready, needs review, possible duplicates,
-   already in book, unbalanced.
-3. **Work the possible-duplicates list first.** These are same-amount entries a few
+3. **Dry run** each feed with the `import` line step 1 printed. Report the five
+   counts: ready, needs review, possible duplicates, already in book, unbalanced.
+4. **Work the possible-duplicates list first.** These are same-amount entries a few
    days either side of one already booked — nearly always the same transaction
    hand-entered on a different date. Check each against the book before assuming it
    is new. Getting this wrong double-counts income. Once confirmed as already
    booked, re-run with `--acknowledge-duplicates` so they are not listed again.
-4. **Work the review queue.** For each unmatched merchant, propose an account **with
+5. **Work the review queue.** For each unmatched merchant, propose an account **with
    your reasoning**, and ask Mark to confirm in **one batch** — never one question per
    line. State what you inferred from: currency, date, amount, what else was happening
    that week, whether it looks like a supplier or a shop.
-5. **Record every confirmed decision** with `add-rule` (`--replace` to change one). Never hand-edit the YAML.
+6. **Record every confirmed decision** with `add-rule` (`--replace` to change one). Never hand-edit the YAML.
    Add `--currency` / `--direction` / `--from` / `--to` when the answer is only true
    in a given scope.
-6. **Consider a fallback instead of a rule.** If you are about to add three or more
+7. **Consider a fallback instead of a rule.** If you are about to add three or more
    rules that share a reason ("all of these are her trip"), that is one `fallbacks:`
    entry, not three rules. Say so and propose it — the whole point of that block is to
    stop the file becoming an enumeration of shops.
-7. **Re-run the dry run** until review holds only things that genuinely need Mark.
-8. **Commit** with `--commit`. Report what was written, the backup path, and the
+8. **Re-run the dry run** until review holds only things that genuinely need Mark.
+9. **Commit** with `--commit`. Report what was written, the backup path, and the
    verified closing balances.
-9. **Report what is still outstanding** — held-back lines, feeds not yet pulled.
+10. **Report what is still outstanding** — held-back lines, feeds not yet pulled.
+11. **Tidy the old statements**, once every feed is committed. Run `tidy-statements`,
+    then again with `--commit`. It keeps the newest file per account and sends the ones
+    it replaces to the system trash, along with leftover copies in Downloads. An account
+    with anything unbooked is skipped. If all that is left is lines Mark has chosen to
+    leave held, add `--allow-held`. Mark approved this step on 2026-12-15: no need to ask
+    each time. Report how many files went and anything it left.
 
 ## Rules
 
@@ -134,5 +148,6 @@ Always run it against a copy of the book first.
 - BBVA and Upwork column maps are VERIFIED against real exports.
 - The Wise **personal** profile is treated as business (same rules as Wise Business), and
   the history is booked under the Personal accounts. Omit `--profile` on a `wise-csv`
-  import unless you know the export's profile; the tool warns on a mismatch.
+  import unless you know the export's profile; the tool warns on a mismatch. The line
+  `statements` prints has it, read from the account holder in the file: use that.
 - Suspense (USD) carries a stale $340.74 from Dec 2025 / Jan 2026, predating this tool.
