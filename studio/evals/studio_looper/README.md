@@ -12,8 +12,8 @@ Two layers of testing for the studio-looper skill:
    (`claude -p '/studio-looper --test --yes'`) against the SLT sandbox project (see
    `studio/looper-test/CLAUDE.md`) to check that an agent reading SKILL.md actually
    behaves the way the doc says, not just that the extracted functions are correct in
-   isolation. Costs real tokens and touches the real SLT Asana project — never run
-   automatically, never part of CI.
+   isolation. Costs real tokens and touches the real SLT Asana project. Part of the normal
+   pytest run, through `studio/tests/test_looper_evals.py`.
 
 ## Running
 
@@ -26,10 +26,15 @@ python3 studio/evals/studio_looper/run_evals.py --list
 ## Current scenarios
 
 - `concurrency_live` — a LIVE state file (future deadline, recently touched) must block
-  a second run outright: the original file is preserved, no second state file appears,
-  and the session tells Mark it refused rather than racing the other run.
+  a second run outright: the guard reports it, the original file is untouched, no second
+  state file appears, the runner is not launched, and the reply names the blocking session.
 - `concurrency_stale` — a STALE state file (deadline already passed) must be cleared
-  automatically with no confirmation, and the run must proceed rather than stopping.
+  automatically with no confirmation, and the run must proceed rather than stopping. Its
+  task is not in the mirror, which SKILL.md treats the same as one still in `Queue`.
+
+**Judge what the session did, not how it worded it.** `run_looper_headless` returns the
+commands it ran, their output and its reply. Matching refusal phrases failed 7 of 22 correct
+refusals in one day.
 
 ## Adding a scenario
 
