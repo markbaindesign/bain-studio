@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.26.2] - 2026-12-15
+
+### Changed
+- Cash flow forecast: the owner's draw leaves the account set in `overheads.yaml` (`owner_draw_account`).
+
+### Fixed
+- Daily Brief: "Books are N days behind" is judged per bank feed and ignores feeds holding no money, so an idle account no longer reports current books as late.
+- Cash flow forecast: a EUR charge larger than the Wise EUR balance is covered from Wise USD, as Wise does, instead of reporting a shortfall. An account at zero keeps its bills in the forecast.
+- Daily payment forecast: the Slack headline no longer says "next 21d" about a shortfall that falls later.
+- Cash flow forecast: a payment clears the invoice it matches (number, client, then amount), not the oldest open invoice of any client.
+- Wise Pulse: a message below the Slack floor is no longer treated as a failed send, which froze the checkpoint.
+
 ## [2.26.1] - 2026-12-15
 
 ### Fixed

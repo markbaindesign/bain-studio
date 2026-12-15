@@ -15,7 +15,8 @@ Sends formatted alerts to Slack. Used directly by agents and internally by `post
 Only `high` and `urgent` reach Slack. `low` and `normal` are dropped (the call returns
 `False`), because the same news is already in Asana or the logs and Slack had become noise.
 Set `SLACK_MIN_PRIORITY` in `studio/.env` (`low`, `normal`, `high`, `urgent`) to move the
-floor.
+floor. `is_muted(priority)` says whether a message would be dropped: use it where a failed send
+is retried, since `False` alone cannot tell a dropped message from a failed one.
 
 ## Python API
 

@@ -58,7 +58,7 @@ Checkpoint data is stored in `~/.wise/balances-checkpoint.json`.
 2. **Compare** — Read previous checkpoint from `~/.wise/balances-checkpoint.json`
 3. **Detect changes** — For each balance, if current amount ≠ previous amount, flag it
 4. **Notify** — Use `/notify` skill to Slack the changes (account, currency, previous, new, delta)
-5. **Update checkpoint** — Write new checkpoint only after successful notification
+5. **Update checkpoint** — Write new checkpoint only after successful notification, or when the message is below the Slack floor and so is not sent
 6. **Log** — Record to `~/.wise/pulse.log`
 
 ---

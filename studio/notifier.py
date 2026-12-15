@@ -48,6 +48,13 @@ SENDER_EMOJI = {
 }
 
 
+def is_muted(priority: str) -> bool:
+    """True if notify() would drop this priority on purpose. Its False return cannot
+    tell a dropped message from a failed one; callers that retry on failure check here."""
+    floor = os.getenv('SLACK_MIN_PRIORITY', 'high')
+    return PRIORITY_RANK.get(priority, 1) < PRIORITY_RANK.get(floor, 2)
+
+
 def notify(
     message: str,
     *,
@@ -65,8 +72,7 @@ def notify(
     # Volume control (2026-11-25, Mark: Slack was noise). Below the floor a
     # message is dropped, not queued: the same news is in Asana or the logs.
     # SLACK_MIN_PRIORITY in studio/.env lowers it (low|normal|high|urgent).
-    floor = os.getenv('SLACK_MIN_PRIORITY', 'high')
-    if PRIORITY_RANK.get(priority, 1) < PRIORITY_RANK.get(floor, 2):
+    if is_muted(priority):
         return False
 
     webhook_url = WEBHOOK_URL
