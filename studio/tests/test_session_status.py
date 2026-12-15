@@ -470,7 +470,7 @@ def _header(rows=None, found=None):
 
 def test_a_card_is_three_lines():
     # The card height is what decides how many sessions the column holds.
-    assert len(s.conky_card(_row(), False)) == s.CONKY_CARD_LINES == 3
+    assert len(s.conky_card(_row(), False)) == 3
 
 
 def test_nothing_in_a_card_blinks():
@@ -534,8 +534,17 @@ def test_card_rectangles_match_the_offsets_the_text_is_given():
     # so a card cannot drift away from the text it sits behind.
     first_top, height = s.card_rect(0, 200)
     second_top, _ = s.card_rect(1, 200)
-    assert height == (3 * s.CONKY_LINE_HEIGHT) + (2 * s.CONKY_CARD_PAD)
+    assert height == s.CONKY_CARD_TEXT_HEIGHT + (2 * s.CONKY_CARD_PAD)
     assert second_top - first_top == height + s.CONKY_CARD_GAP
+
+
+def test_the_card_height_counts_the_glyph_line_as_taller():
+    # conky draws 17px for a plain line and 18px for one with the glyph font
+    # in it (measured). Counting all three lines the same moves the text 1px
+    # or 2px a card away from its background, which shows by the tenth card.
+    card = s.conky_card(_row(), False)
+    drawn = sum(18 if "${font " in line else 17 for line in card)
+    assert s.CONKY_CARD_TEXT_HEIGHT == drawn
 
 
 def test_the_column_holds_a_busy_day():
@@ -635,13 +644,18 @@ def test_the_space_voffset_makes_is_the_space_counted():
     # Bars are painted, not written, so their height exists twice: once as a
     # ${voffset} in the text and once in the pixel total the cards are placed
     # from. If those disagree, every card below the header is wrong.
-    lines, height, bars = _header(found=[_quota()])
-    shift = sum(int(re.search(r"\$\{voffset (-?\d+)\}", line).group(1))
-                for line in lines if line.startswith("${voffset"))
-    text_lines = sum(1 for line in lines if not line.startswith("${voffset"))
-    voffset_lines = len(lines) - text_lines
-    assert (s.CONKY_TEXT_TOP + (text_lines + voffset_lines) * s.CONKY_LINE_HEIGHT
-            + shift) == height
+    # 17px and 18px are what conky draws, written out rather than read from the
+    # script so that a wrong constant there fails here.
+    reset = dict(_quota(), reset_ts=NOW - 60, weekly_reset_ts=NOW - 60)
+    for found in ([], [_quota()], [_quota(), dict(_quota(), account="kf")],
+                  [reset]):
+        lines, height, _ = _header(found=found)
+        drawn = s.CONKY_TEXT_TOP
+        for line in lines:
+            drawn += 18 if "${font " in line else 17
+            shift = re.search(r"\$\{voffset (-?\d+)\}", line)
+            drawn += int(shift.group(1)) if shift else 0
+        assert drawn == height
 
 
 def test_the_first_card_starts_where_the_header_ends():
