@@ -254,6 +254,42 @@ pre-tax subtotal, `Cr IVA Repercutido`); with no tax, two. The subtotal is deriv
 is held for review rather than booked as a retention. Only EUR has `IVA Repercutido` and
 `IRPF Retenido` leaves, so a taxed non-EUR invoice is held back until they exist.
 
+### Upwork-billed work: the Upwork import records the income
+
+Decided 2026-12-03 (BSTD-900). For work billed through Upwork, **the Upwork import is the
+source of income**: each weekly `Hourly` row books to `Client Income`, and the paired
+`Service Fee` row to `Expenses:Upwork Fees`. The Harvest invoice for the same hours is
+paperwork. It exists so the gestora has a sales invoice behind each Upwork payment, and
+it is never booked. Booking it as well counts the income twice. Invoice 896 did exactly
+that and was reversed by hand.
+
+`pull --source harvest` enforces this per invoice, not per client. The same clients also
+pay invoices straight to the bank, and those are real income. An invoice is a mirror,
+and is skipped and listed as `skipped ... mirrors Upwork ...`, when:
+
+- its client is listed under `upwork_contracts:` in the rules file, with the Upwork
+  contract titles billed for it, and
+- it is in the currency of the Upwork earnings (USD), and
+- its amount equals a run of consecutive `Hourly` earnings from those contracts already
+  in the book, ending within 60 days before or 14 days after the issue date. The amount
+  may be gross or net of Upwork's 10% fee. Net invoices were raised for Q1 2026, and they
+  are allowed a cent of drift per weekly row. When two runs match, the one ending
+  nearest the issue date is reported.
+
+Two cases are held for review rather than guessed. One is a listed client's USD invoice
+that matches no run, usually because the Upwork report for that period is not imported
+yet. Import it and re-run. The other is an unlisted client's invoice that matches some
+contract's run, which is a new Upwork client to add to `upwork_contracts:`.
+
+```yaml
+upwork_contracts:
+  "Example Client Ltd":
+    - "Ongoing WordPress maintenance"     # substring of the Upwork contract title
+```
+
+Add a client when its Upwork contract starts. Import the Upwork report before pulling
+Harvest invoices for the same quarter, or every mirror invoice of that quarter is held.
+
 ### Possible duplicates
 
 A same-amount match a few days off is held back for a human. Two things keep this from
@@ -281,7 +317,7 @@ in the book; when in doubt, omit `--profile` and let it infer per row.
 | Source | Column map | Notes |
 |---|---|---|
 | Wise API | n/a | Balances only. Statements are **unavailable** on a personal token in the EU (BSTD-775, ruled out). Use `wise-csv` |
-| Harvest API | n/a | Invoices, via the dashboard's `harvest_client.py` |
+| Harvest API | n/a | Invoices, via the dashboard's `harvest_client.py`. Skips invoices that mirror Upwork income (see above) |
 | Wise CSV | VERIFIED | Checked against real business and personal exports |
 | BBVA | VERIFIED | .xlsx, sheet "Informe BBVA", headers row 5, dates dd/mm/yyyy from `Fecha` |
 | Upwork | VERIFIED | Drops scheduled rows — future-dated, no running balance |

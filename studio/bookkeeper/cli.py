@@ -275,6 +275,16 @@ def main(argv=None):
                   % (before - len(txns), args.start or "start", args.end or "end"))
     print("  %d transactions read from %s" % (len(txns), args.source))
 
+    if args.source == "harvest":
+        # Invoices for Upwork work mirror income the Upwork import already
+        # booked; booking them too counts it twice (BSTD-900).
+        txns, mirrors = harvest.screen_upwork_mirrors(
+            txns, book.platform_earnings("Funds Upwork"),
+            rules.spec.get("upwork_contracts") or {})
+        for txn, why in mirrors:
+            print("  skipped %s (%s %.2f): mirrors %s"
+                  % (txn.description, txn.currency, float(txn.primary.amount), why))
+
     ack_path = ack.default_ack_path(rules.path)
     acknowledged = ack.load(ack_path)
     result = run(txns, book, rules, args.date_tolerance, acknowledged)

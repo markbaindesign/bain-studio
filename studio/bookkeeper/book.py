@@ -159,6 +159,43 @@ class Book:
                 total += Fraction(split.find("split:quantity", NS).text)
         return total
 
+    def platform_earnings(self, account_contains: str = "Funds Upwork"):
+        """Every earning booked to income from a platform balance.
+
+        Returns (date, description, gross, currency), oldest first: one row per
+        transaction with a leg in an account whose path contains
+        `account_contains` and a leg in an INCOME account. `gross` is the
+        income leg, so it includes any platform fee booked in the same
+        transaction. For Upwork the description is the contract title.
+        """
+        root = ET.fromstring(self._read_bytes(self.path))
+        out = []
+        for txn in root.iter("{%s}transaction" % NS["gnc"]):
+            posted = txn.find("trn:date-posted/ts:date", NS)
+            if posted is None:
+                continue
+            on_platform = False
+            income = Fraction(0)
+            currency = ""
+            for split in txn.iter("{%s}split" % NS["trn"]):
+                acc = self.accounts.get(split.find("split:account", NS).text)
+                if acc is None:
+                    continue
+                if account_contains in acc.path:
+                    on_platform = True
+                elif acc.type == "INCOME":
+                    income -= Fraction(split.find("split:quantity", NS).text)
+                    currency = acc.currency
+            if on_platform and income:
+                desc = txn.find("trn:description", NS)
+                out.append((
+                    datetime.strptime(posted.text[:10], "%Y-%m-%d").date(),
+                    (desc.text or "") if desc is not None else "",
+                    income, currency,
+                ))
+        out.sort(key=lambda row: (row[0], row[1]))
+        return out
+
     def contains(self, txn) -> bool:
         """True if a transaction with this signature is already in the book."""
         return any(sig in self.signatures for sig in txn.signatures())
