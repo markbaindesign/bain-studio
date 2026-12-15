@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - `/bookkeeper` files new statements before the import and tidies the old ones after it.
 
+### Fixed
+- `bookkeeper pull --source harvest` no longer books an invoice for work already paid through Upwork, which counted the income twice. Clients and their Upwork contracts are listed under `upwork_contracts:` in the rules file; an invoice that cannot be matched with certainty is held for review.
+
 ## [2.25.0] - 2026-12-15
 
 ### Added
