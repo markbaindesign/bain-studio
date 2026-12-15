@@ -119,17 +119,21 @@ For each line printed:
   thing operationally: no live session is actually advancing this queue anymore — crashed, killed,
   or the interactive session behind it was ended by Mark without the loop reaching a promise. This
   is now the **default, automatic path** — no need to ask Mark before clearing it. Before clearing,
-  do one safety check: read `current_task`'s Looper Status in the target mirror.
+  do one safety check, in this order: do the runner-lock check below, run Step 1b's sync so the
+  mirror is current, then read `current_task`'s Looper Status in the target mirror. (Without the
+  sync, a task added since the last one looks missing.)
   - If it's already past `Queue` (e.g. `In Progress`), something may still be mid-flight in a way
     the mirror hasn't caught up with — stop and tell Mark rather than clearing.
-  - If it's still `Queue` (never advanced), the old session did nothing useful — clear it and
-    continue automatically, no confirmation needed:
+  - If it's still `Queue` (never advanced), **or `current_task` is empty or not in the synced
+    mirror at all** (deleted, moved out of the queue project, or never real), there is nothing
+    mid-flight to protect. Clear the file and continue automatically, no confirmation needed. A
+    missing task is not a reason to stop, or to leave the file in place:
     ```bash
     rm -f {path}
-    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO    [{TARGET_PREFIX}] Removed stale state file ({path}, deadline {deadline_s}, session_id {session}, reason {reason_tag}) — {current_task} still Queue, restarting queue fresh" >> ~/logs/task-looper.log
+    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO    [{TARGET_PREFIX}] Removed stale state file ({path}, deadline {deadline_s}, session_id {session}, reason {reason_tag}) — {current_task} {still Queue | not in mirror}, restarting queue fresh" >> ~/logs/task-looper.log
     ```
-  Then continue straight to Step 1b — do not stop the run over a stale file, and do not wait for
-  further input.
+  Then continue straight to Step 1c (the sync is already done) — do not stop the run over a stale
+  file, and do not wait for further input.
 - **`CLEAR:...`** — no other session targets this queue. Go on to the runner-lock check below.
 - **No output at all** — an older build of `looper_logic.py` with no `CLEAR` line. Same meaning.
 
