@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.26.1] - 2026-12-15
+
+### Fixed
+- `/studio-looper`: a stale state file whose task is no longer in the mirror is cleared and the run continues. The skill did not cover that case, so a session could stop there. It now syncs the mirror before checking the task.
+- The looper evals judge what the session did instead of matching the wording of its reply, which failed about a third of correct refusals.
+
 ## [2.26.0] - 2026-12-15
 
 ### Added

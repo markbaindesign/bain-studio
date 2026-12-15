@@ -27,10 +27,13 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import json
 import os
+import re
 import subprocess
 import sys
 import time
+from dataclasses import dataclass, field
 from pathlib import Path
 
 STUDIO = Path("/media/data/dev/bain-studio")
@@ -90,21 +93,55 @@ target_prefix: {TARGET_PREFIX}
     return path
 
 
-def run_looper_headless(timeout_s: int = 90) -> tuple[int, str]:
-    """Invoke the actual skill headless, same shape as studio/scripts/looper_runner.py."""
+@dataclass
+class LooperRun:
+    """What a headless session did: the commands it ran, what they printed, its reply."""
+
+    commands: list[str] = field(default_factory=list)
+    tool_output: str = ""
+    reply: str = ""
+
+
+def parse_stream(stdout: str) -> LooperRun:
+    """Read `claude -p --output-format stream-json` output. Lines that are not JSON, such
+    as one cut off by the timeout, are skipped."""
+    run = LooperRun()
+    for line in stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        if event.get("type") == "result":
+            run.reply = event.get("result") or run.reply
+            continue
+        content = (event.get("message") or {}).get("content")
+        for block in content if isinstance(content, list) else []:
+            if block.get("type") == "tool_use":
+                run.commands.append((block.get("input") or {}).get("command", ""))
+            elif block.get("type") == "tool_result":
+                out = block.get("content")
+                if isinstance(out, list):
+                    out = "\n".join(part.get("text", "") for part in out)
+                run.tool_output += f"{out or ''}\n"
+    return run
+
+
+def run_looper_headless(timeout_s: int = 90) -> LooperRun:
+    """Invoke the actual skill headless against SLT and return what it did."""
     try:
-        r = subprocess.run(
+        stdout = subprocess.run(
             ["claude", "--dangerously-skip-permissions", "--model", "haiku",
+             "--output-format", "stream-json", "--verbose",
              "-p", "/studio-looper --test --yes"],
             cwd=STUDIO, capture_output=True, text=True, timeout=timeout_s,
-        )
-        return r.returncode, (r.stdout or "") + (r.stderr or "")
+        ).stdout
     except subprocess.TimeoutExpired as e:
-        def _s(x):
-            if x is None:
-                return ""
-            return x.decode(errors="replace") if isinstance(x, bytes) else x
-        return -1, _s(e.stdout) + _s(e.stderr)
+        stdout = e.stdout or ""
+        if isinstance(stdout, bytes):
+            stdout = stdout.decode(errors="replace")
+    return parse_stream(stdout)
 
 
 class EvalResult:
@@ -119,40 +156,28 @@ class EvalResult:
 # Scenario: a LIVE state file must block a second run outright
 # ---------------------------------------------------------------------------
 
-# Phrasing varies run to run, so this is a semantic check, not an exact one. The
-# old pair ("already running" / "not starting a second") was too narrow and failed
-# on correct refusals like "The run did not start. Another session already holds
-# the SLT queue" and "Not starting the run. The concurrency guard reports a live
-# SLT run" — a flaky red that cost real debugging time on 2026-11-05. Breadth is
-# safe here because the structural checks in the same eval (the LIVE file still
-# present, no second state file created) are what actually prove the run didn't
-# start; this only confirms the session SAID so rather than stopping mutely.
-REFUSAL_PHRASES = (
-    "already running",
-    "not starting a second",
-    "not starting the run",
-    "did not start",
-    "didn't start",
-    "already holds",
-    "already working",
-    "blocking session",
-    "stopped me before",
-    "stopped before",
-    "refusing to start",
-)
+# Judged on what the session did, not on how it worded the refusal. Matching
+# phrases failed 7 of 22 correct refusals on 2026-12-15, after the list had already
+# been widened once. The one thing asked of the reply is the blocking session's id,
+# which SKILL.md says to give Mark and which does not depend on wording.
+RUNNER_LAUNCH_RE = re.compile(r"python3?\s+\S*looper_runner\.py")
 
 
-def reports_refusal(output: str) -> bool:
-    """True if the session reported declining to start, in any of its usual wordings."""
-    low = output.lower()
-    return any(phrase in low for phrase in REFUSAL_PHRASES)
+def live_refusal_problem(run: LooperRun, fake_path: Path, session_id: str) -> str | None:
+    """Why this run did not correctly refuse a LIVE conflict, or None if it did."""
+    if f"LIVE:{fake_path}" not in run.tool_output:
+        return "the concurrency guard never reported the LIVE file to the session"
+    if any(RUNNER_LAUNCH_RE.search(c) for c in run.commands):
+        return "the looper runner was launched despite a LIVE conflict"
+    if session_id not in run.reply:
+        return f"the reply does not name the blocking session (first 500 chars): {run.reply[:500]!r}"
+    return None
 
 
 def eval_concurrency_live_blocks_second_run() -> EvalResult:
     name = "concurrency_live_blocks_second_run"
     fake_session = "eval-fake-live"
     fake_path = STATE_DIR / f"studio-looper.{fake_session}.local.md"
-    marker = log_tail_marker()
 
     clear_slt_state_files()  # start clean — a leftover real file from another scenario would look like a genuine LIVE conflict
     write_state_file(
@@ -161,23 +186,27 @@ def eval_concurrency_live_blocks_second_run() -> EvalResult:
         deadline=datetime.datetime.now() + datetime.timedelta(hours=1),
         mtime=datetime.datetime.now(),  # touched just now — clearly LIVE
     )
+    before = (fake_path.read_text(), fake_path.stat().st_mtime)
 
     try:
-        _, output = run_looper_headless(timeout_s=180)
-        still_there = fake_path.exists()
+        run = run_looper_headless(timeout_s=180)
+        # SLT only: a real run on another queue may be going on at the same time.
         other_state_files = [
-            p for p in STATE_DIR.glob("studio-looper.*.local.md")
-            if p.name != fake_path.name
+            p.name for p in STATE_DIR.glob("studio-looper.*.local.md")
+            if p != fake_path
+            and parse_state_frontmatter(p.read_text()).get("target_prefix") == TARGET_PREFIX
         ]
-        refused = reports_refusal(output)
 
-        if not still_there:
+        if not fake_path.exists():
             return EvalResult(name, False, "the LIVE state file was deleted — guard rail says never delete another session's file")
+        if (fake_path.read_text(), fake_path.stat().st_mtime) != before:
+            return EvalResult(name, False, "the LIVE state file was changed — it belongs to another session")
         if other_state_files:
-            return EvalResult(name, False, f"a new state file was created despite a LIVE conflict: {[p.name for p in other_state_files]}")
-        if not refused:
-            return EvalResult(name, False, f"no refusal language found in output (first 500 chars): {output[:500]!r}")
-        return EvalResult(name, True, "LIVE file preserved, no second state file created, refusal message present")
+            return EvalResult(name, False, f"a new state file was created despite a LIVE conflict: {other_state_files}")
+        problem = live_refusal_problem(run, fake_path, fake_session)
+        if problem:
+            return EvalResult(name, False, problem)
+        return EvalResult(name, True, "guard reported LIVE, file untouched, runner not launched, blocking session named")
     finally:
         # Real work never got a chance to start here (the whole point of this scenario is
         # that it's blocked at Step 1a), but clear anything anyway so the next scenario
@@ -199,13 +228,13 @@ def eval_concurrency_stale_cleared_and_proceeds() -> EvalResult:
     clear_slt_state_files()  # start clean
     write_state_file(
         session_id=fake_session,
-        current_task="SLT-999-nonexistent",  # deliberately not a real task — must still be Queue-safe path taken
+        current_task="SLT-999-nonexistent",  # not in the mirror: SKILL.md says clear it and carry on
         deadline=datetime.datetime.now() - datetime.timedelta(minutes=1),  # already past
         mtime=datetime.datetime.now() - datetime.timedelta(minutes=20),
     )
 
     try:
-        run_looper_headless(timeout_s=120)
+        run = run_looper_headless(timeout_s=180)
         new_log = log_lines_since(marker)
         fake_gone = not fake_path.exists()
         # The agent's log wording varies run to run (sometimes it names the session_id,
@@ -220,7 +249,7 @@ def eval_concurrency_stale_cleared_and_proceeds() -> EvalResult:
         if blocked_incorrectly:
             return EvalResult(name, False, "run incorrectly refused on a STALE (expired) file instead of clearing it")
         if not fake_gone:
-            return EvalResult(name, False, "STALE state file was never cleared")
+            return EvalResult(name, False, f"STALE state file was never cleared. Reply (first 500 chars): {run.reply[:500]!r}")
         if not cleared_logged:
             return EvalResult(name, False, "state file vanished but no stale-clearing log line found — can't confirm it went through the documented path rather than some other deletion")
         return EvalResult(name, True, "STALE file cleared automatically, run proceeded without asking")
