@@ -1,7 +1,7 @@
 ---
 tags: [utility, terminal, tmux, claude]
 command: studio/scripts/session-status
-invoke: tmux window `sessions`, or the pinned conky panel on the third monitor (`--conky`)
+invoke: tmux window `sessions`, or the pinned conky panel on the first monitor (`--conky`)
 description: Dense always-on list of every Claude Code session on the machine, sorted by which one needs Mark first, under a column legend, showing each one's tmux target, model, context size and what it is working on, over a quota header for every account - and ends a session under the cursor
 ---
 
@@ -174,14 +174,14 @@ The app does not switch windows for you. The `where` column is the tmux target, 
 `studio:3.0` is reached with `tmux select-window -t studio:3`, or by its number from the
 tmux prefix.
 
-## The pinned panel on the third monitor
+## The pinned panel on the first monitor
 
 `session-status --conky` prints the same sessions once as conky markup and exits - as a column
 of cards rather than a table, which is what fits. It is what feeds
-`~/.config/conky/studio-claude.conf`, a panel filling the right quarter of the third monitor,
-the screen a second Terminator window used to sit on.
+`~/.config/conky/studio-claude.conf`, a 480px panel on the first (left, primary) monitor, directly
+left of the GNOME dock.
 
-**The reason is focus, not space.** Running the app in a terminal on that screen made it a
+**The reason is focus, not space.** Running the app in its own terminal window made it a
 second Terminator window, and getting back to the one holding the tmux sessions meant cycling
 *within* the app: `switch-windows` is disabled and `switch-applications` is `<Super>Tab`, which
 groups both windows under Terminator. Clicking the Terminator launcher icon had the same
@@ -193,24 +193,32 @@ and `STICKY` set (verified with `xprop` on the running panel), which keeps it ou
 `Super+Tab` and out of the launcher icon's reach - that icon now has only the working terminal
 to raise.
 
-### The reserved quarter
+### The reserved band
 
 A dock also publishes `_NET_WM_STRUT_PARTIAL`, which asks the window manager to keep that band
-free, and mutter takes it out of the work area that maximize uses. **That is deliberate**: the
-right quarter of the third monitor belongs to the panels. The window's left edge is what sets
-the band - the strut runs from there to the edge of the screen - so the panel is placed at
-x=5280 on a monitor starting at 3840, reserving exactly 480px.
+free, and mutter takes it out of the work area that maximize uses. **That is deliberate**: a
+maximised window on this monitor stops at the panel's left edge.
 
-Measured, with a probe window on each monitor:
+The panel sits at x=1394 to 1874 and y=27 to 1080. The GNOME dock takes the last 46px of the
+monitor and the top bar the first 27px. The dock's width follows its icon size (22px), so a
+change there means changing `gap_x` in `studio-claude.conf`. A change to the panel's height
+means changing `CONKY_PANEL_HEIGHT` in the script too, which decides how many cards fit.
 
-| | Monitor 3, struts off | Monitor 3, struts on | Monitors 1 and 2 |
-|---|---|---|---|
-| Maximize | 1920px | **1440px** | 1920px, unaffected |
-| Fullscreen | 1920x1080 | **1920x1080** | 1920x1080 |
+Mutter's work area for each monitor, read with `xprop -root _GTK_WORKAREAS_D0`:
+
+| | Monitor 1 | Monitors 2 and 3 |
+|---|---|---|
+| Work area | **1394x1053** | 1920x1080 |
+
+Read that property rather than `_NET_WORKAREA`, which holds one rectangle for all the monitors
+and leaves the first one out when the panel is on it.
+
+If the monitors are re-detected the window can land on another one. `studio-claude-dash restart`
+puts it back.
 
 **Struts do not block fullscreen.** They constrain maximize. The two were confused once here,
-and the dash was briefly rebuilt as a `normal` window to fix a problem it did not have; the
-numbers above are what settled it. A fullscreen window still covers the whole monitor,
+and the dash was briefly rebuilt as a `normal` window to fix a problem it did not have; a
+probe window, which went to 1920x1080 over the panel, is what settled it. A fullscreen window still covers the whole monitor,
 panel included.
 
 The dash fills its band - full height, no gutter, square corners - because a reserved column
@@ -302,6 +310,13 @@ total the cards are placed from - because a painted bar takes no space in the te
 have space made for it. If those two disagree, every card below the header is wrong, so a
 test adds up the voffsets in the header and asserts they come to the header's stated height.
 The same holds for the gap between cards.
+
+**A line is 17px, or 18px if it switches to the glyph font.** Conky uses the taller of the two
+ascents, so a card's status line and a quota line with an arrow in it are 1px taller than the
+rest. Counting every line as 18px moved the text up 2px a card against its background. The
+numbers belong to Roboto Mono 10 with DejaVu Sans Mono 11: change either font and they have to
+be measured again, with a throwaway conky window and `xwininfo`, and updated in
+`CONKY_LINE_HEIGHT` and `CONKY_GLYPH_LINE_HEIGHT`.
 
 A read of that file can be one refresh behind the text, and only in the moment a session
 appears or disappears: conky builds its text before it draws.
@@ -529,7 +544,7 @@ studio/scripts/session-status`. See [studio-tmux](studio-tmux.md).
 
 Run it directly with `studio/scripts/session-status`. Pure stdlib, no dependencies.
 
-For the pinned panel instead of a tmux window, see [the panel section](#the-pinned-panel-on-the-third-monitor): `studio-claude-dash start`.
+For the pinned panel instead of a tmux window, see [the panel section](#the-pinned-panel-on-the-first-monitor): `studio-claude-dash start`.
 
 ## Limits
 

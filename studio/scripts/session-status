@@ -62,7 +62,7 @@ Keys: j/k or arrows to move, r to refresh, x to end the session under the
 cursor (y to confirm, K to force), q to quit.
 
 `--conky` prints the same screen once as conky markup and exits, for the pinned
-panel on the third monitor (~/.config/conky/studio-claude.conf). A panel is not
+panel on the first monitor (~/.config/conky/studio-claude.conf). A panel is not
 a window: it cannot take focus, so the dash no longer competes with the
 terminal next to it for a click or a Super+Tab. The cost is that nothing
 animates between refreshes - conky's ${blink} carries the waiting pulse and
@@ -920,7 +920,8 @@ QUOTA_RED_HEX = "f7768e"
 # the reset arrow are wrapped in one family that does have them, switched
 # inline with ${font} and switched back. Override with --glyph-font; the size
 # has to be restated because ${font} with no size does not inherit the panel's.
-GLYPH_FONT = "DejaVu Sans Mono:size=10"
+# The size also sets how tall the line is: see CONKY_GLYPH_LINE_HEIGHT.
+GLYPH_FONT = "DejaVu Sans Mono:size=11"
 
 # ---- panel geometry ------------------------------------------------------
 #
@@ -929,22 +930,30 @@ GLYPH_FONT = "DejaVu Sans Mono:size=10"
 # gives it, through CARD_STATE. Keeping the arithmetic in one place is what
 # stops the cards drifting away from the text they are meant to sit behind.
 #
-# The values match studio-claude.conf: a 480px band on the third monitor, a
-# 20px inner margin, Roboto Mono 10 at an 18px line.
+# The values match studio-claude.conf: a 480px band on the first monitor, a
+# 20px inner margin, Roboto Mono 10.
+#
+# A line is 17px, and 18px when it switches to the glyph font, because conky
+# takes the taller of the two ascents. Measured with a probe window. Counting
+# every line as 18 moved the text up 2px a card against its background. The
+# 18 belongs to DejaVu Sans Mono at size 11: at size 10 the line stays at 17,
+# so measure again if --glyph-font changes.
 CONKY_TEXT_LEFT = 20
 CONKY_TEXT_TOP = 20
-CONKY_LINE_HEIGHT = 18
+CONKY_LINE_HEIGHT = 17
+CONKY_GLYPH_LINE_HEIGHT = 18
 CONKY_CHAR_WIDTH = 8.6
 CONKY_CONTENT_WIDTH = 440
 CONKY_CARD_X = 8
 CONKY_CARD_WIDTH = 464
-CONKY_CARD_LINES = 3
+# The status line carries the glyph, the other two are plain.
+CONKY_CARD_TEXT_HEIGHT = CONKY_GLYPH_LINE_HEIGHT + 2 * CONKY_LINE_HEIGHT
 # Padding and gap are what decide how many cards the column holds, and 13 is
 # the number worth hitting: 12 sessions have been seen running at once, and a
 # card that forces the 12th into an overflow line defeats the point of the app.
 CONKY_CARD_PAD = 5          # above the first line and below the last
 CONKY_CARD_GAP = 6          # between one card and the next
-CONKY_PANEL_HEIGHT = 1080
+CONKY_PANEL_HEIGHT = 1053   # the monitor less the 27px GNOME top bar
 
 # Where the card rectangles are handed to the Lua hook. A cache path, not
 # studio state: it is rewritten every refresh and means nothing once the panel
@@ -997,6 +1006,11 @@ def conky_escape(text):
 def in_glyph_font(text, font):
     """Draw this much in a font that has the character, then switch back."""
     return "${font %s}%s${font}" % (font, text)
+
+
+def header_line_height(line):
+    """The pixels a header line takes: more if it switches to the glyph font."""
+    return CONKY_GLYPH_LINE_HEIGHT if "${font " in line else CONKY_LINE_HEIGHT
 
 
 def conky_card(row, show_account, glyph_font=GLYPH_FONT):
@@ -1067,7 +1081,7 @@ def conky_header(rows, found, glyph_font=GLYPH_FONT):
     for account in found:
         text, windows = conky_quota_line(account, glyph_font)
         lines.append(text)
-        height += CONKY_LINE_HEIGHT
+        height += header_line_height(text)
         if not windows:
             continue
         top = height + BAR_GAP
@@ -1134,7 +1148,7 @@ def account_bar(top, pct, pace):
 
 def card_capacity(header_height):
     """How many cards fit below a header of this many pixels."""
-    card_height = (CONKY_CARD_LINES * CONKY_LINE_HEIGHT) + (2 * CONKY_CARD_PAD)
+    card_height = CONKY_CARD_TEXT_HEIGHT + (2 * CONKY_CARD_PAD)
     room = CONKY_PANEL_HEIGHT - header_height - CONKY_TEXT_TOP
     return max(0, int((room + CONKY_CARD_GAP) / (card_height + CONKY_CARD_GAP)))
 
@@ -1146,7 +1160,7 @@ def card_rect(index, header_height):
     offset from the one above by its own height plus the gap. The same offsets
     are fed to conky as ${voffset}, so the two cannot disagree.
     """
-    card_height = (CONKY_CARD_LINES * CONKY_LINE_HEIGHT) + (2 * CONKY_CARD_PAD)
+    card_height = CONKY_CARD_TEXT_HEIGHT + (2 * CONKY_CARD_PAD)
     top = header_height + index * (card_height + CONKY_CARD_GAP)
     return top, card_height
 
