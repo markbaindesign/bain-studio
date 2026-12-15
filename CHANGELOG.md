@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - `/end-session` writes the session's project log entry, with a description for the monthly report and an estimate of the time the work would take without Claude.
 
+### Fixed
+- `session-status --conky`: the text no longer drifts up its cards. Line heights are the ones conky draws, and the panel height matches the dash's new place on the first monitor.
+
 ## [2.24.0] - 2026-12-11
 
 ### Added
