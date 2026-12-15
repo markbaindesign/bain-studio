@@ -43,8 +43,8 @@ def load_config(config_dir):
     return yaml.safe_load(path.read_text()) or {}
 
 
-# Not 20xx, which is a year far more often than an invoice.
-_INVOICE_NO = re.compile(r'(?<!\d)(?!20\d\d(?!\d))\d{3,5}(?!\d)')
+# Not 20xx (a year far more often than an invoice), nor an amount such as 900.00.
+_INVOICE_NO = re.compile(r'(?<![\d.,])(?!20\d\d(?!\d))\d{3,5}(?![\d]|[.,]\d)')
 
 
 def _client_of(clients, desc):

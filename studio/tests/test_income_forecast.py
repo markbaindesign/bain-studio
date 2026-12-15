@@ -216,3 +216,7 @@ def test_unmatched_payment_is_applied_oldest_first_and_sums_to_the_balance():
             ar("2026-09-02", 200, "Invoice 701 - Pat Lindqvist"),
             ar("2026-09-20", -150, "Transfer received")]
     assert _open(rows) == [("Invoice 701 - Pat Lindqvist", 150)]
+
+
+def test_amount_in_a_description_is_not_an_invoice_number():
+    assert inc._INVOICE_NO.findall("Sent 900.00 of 1,907.00 for invoice 701.") == ["701"]
