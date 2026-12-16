@@ -1,5 +1,5 @@
 {
- "version": "1.0.2",
+ "version": "1.1.0",
  "handbook_read": "2026-11-30",
  "about": "The studio's fixed reading of the WordPress.org Theme Handbook, one item per requirement. Reviews use this file, never the live pages. IDs are never renumbered or reused; a retired item keeps its ID with \"retired\": true. Bump version on any change.",
  "sources": {
@@ -35,7 +35,7 @@
   "team": {
    "title": "Themes team, beyond the handbook",
    "url": "",
-   "note": "Rules the review team enforces that no handbook page states. T-1 and R1.5's AI declaration: lead reviewer, Trac, 2026-11-28, comment read from the Trac notification mail 2026-11-30. T-2: the team's tickets, read 2026-11 (template: 'Block validation')."
+   "note": "Rules the review team enforces that no handbook page states. T-1 and R1.5's AI declaration: lead reviewer, Trac, 2026-11-28, comment read from the Trac notification mail 2026-11-30. T-2: the team's tickets, read 2026-11 (template: 'Block validation'). REC-38 to REC-42: key reviewers' recommendations on themes the studio had approved, Trac, 2026-12."
   },
   "meeting-2025-05-13": {
    "title": "Themes team meeting notes, 13 May 2025",
@@ -641,7 +641,9 @@
    "section": "9 Files",
    "text": "Remove code not intended for the free version of the theme.",
    "applies": "all",
-   "quote": "Remove code not intended for the free version of the theme."
+   "quote": "Remove code not intended for the free version of the theme.",
+   "sweep": "plugin-templates",
+   "how": "List every template, style block and option that does nothing without another plugin or the paid version: a template for a post type or taxonomy the theme doesn't register, a call to a function the theme doesn't define, styles for markup the theme never prints. Find out what each one serves. If it serves the paid or full version, or a plugin that isn't hosted on WordPress.org (R6.1), it is code not intended for the free version and fails; a function_exists() or class_exists() check around it doesn't settle it. If it serves a free plugin hosted there (the author's companion plugin, WooCommerce), it passes: answer the hit with the plugin's WordPress.org address. The sweep finds the templates only, so look for the rest by reading the guards and the stylesheet."
   },
   {
    "id": "R9.3",
@@ -1013,7 +1015,7 @@
    "quote": "Tested up to:",
    "sweep": "style-headers",
    "key": "Tested up to",
-   "how": "Only the number."
+   "how": "Only the number. Whether it is the current version is REC-42."
   },
   {
    "id": "R9.H7",
@@ -1201,7 +1203,8 @@
    "section": "10 Classic themes",
    "text": "Use the edit_theme_options capability for permission to edit options, not a role or another capability.",
    "applies": "classic",
-   "quote": "Use edit_theme_options capability for determining user permission to edit options"
+   "quote": "Use edit_theme_options capability for determining user permission to edit options",
+   "how": "For the theme's own options. A core option the theme changes needs core's own capability, usually manage_options, and checking that one is not a failure here (REC-40)."
   },
   {
    "id": "R10.5",
@@ -1423,7 +1426,7 @@
    "text": "Additionally, themes must reference the correct user role capabilities when performing any action inside of the WordPress admin.",
    "applies": "all",
    "quote": "Additionally, themes must reference the correct user role capabilities when performing any action inside of the WordPress admin.",
-   "how": "With canUser or current_user_can(). The draft page adds: capabilities, not roles (from the draft page)."
+   "how": "With canUser or current_user_can(). The draft page adds: capabilities, not roles (from the draft page). Fail when there is no check, a role is checked, or the capability has nothing to do with the action. A core option saved behind edit_theme_options instead of core's own capability is REC-40."
   },
   {
    "id": "R12.9",
@@ -2068,7 +2071,8 @@
    "section": "Theme tags",
    "text": "wide-blocks: Must support both .alignwide and .alignfull classes",
    "applies": "tag:wide-blocks",
-   "quote": "Must support both .alignwide and .alignf"
+   "quote": "Must support both .alignwide and .alignf",
+   "how": "Measure it inside post content: at 1440px, open a unit test post that has both (1784, 1783) and check that .alignwide and .alignfull are each wider than a paragraph. Wide or full blocks in a template, outside post content, prove nothing."
   },
   {
    "id": "A11Y-1",
@@ -2678,6 +2682,56 @@
    "applies": "all",
    "quote": "Almost all of the attendees were agreed not to have Trademark in the theme name.",
    "how": "Suggest it to the author; it never blocks. The team discussed it on 13 May 2025 but reached no decision, and no later decision was published. A trademark use that breaks R7.4 itself still blocks."
+  },
+  {
+   "id": "REC-38",
+   "kind": "recommendation",
+   "origin": "team",
+   "source": "team",
+   "section": "Team",
+   "text": "The dark scheme stays readable with a custom background colour.",
+   "applies": "classic",
+   "how": "Applies when the theme has both add_theme_support( 'custom-background' ) and a dark scheme (data-scheme, prefers-color-scheme or a dark class in its CSS); n/a otherwise. Set a light background colour in the Customizer, switch to the dark scheme and read the text. Core prints the colour on body.custom-background, which beats a body rule that uses the scheme's CSS variable. A key reviewer raised it as a recommendation, so it never blocks."
+  },
+  {
+   "id": "REC-39",
+   "kind": "recommendation",
+   "origin": "team",
+   "source": "team",
+   "section": "Team",
+   "text": "The message shown when there is nothing to list fits the page it is on: search, archive and 404.",
+   "applies": "all",
+   "how": "Open a search with no results, an empty archive and a missing address, and read each message. A no-results search says that nothing matched; a 404 says that the page wasn't found. One shared 'Nothing has been published here yet' is wrong on a search. Cite the file and line of each message. A key reviewer raised it as a recommendation, so it never blocks."
+  },
+  {
+   "id": "REC-40",
+   "kind": "recommendation",
+   "origin": "team",
+   "source": "team",
+   "section": "Team",
+   "text": "A core option is changed only behind the capability core requires for it.",
+   "applies": "all",
+   "how": "List every update_option(), add_option() and delete_option() on an option that belongs to core, and the capability checked before it; n/a when there are none. Core asks for manage_options on its settings screens, Reading included, and in the Customizer for show_on_front, page_on_front and page_for_posts, so edit_theme_options is not enough. The theme's own options and theme mods keep edit_theme_options (R10.4). A key reviewer raised it as a recommendation, so it never blocks. No capability check at all still fails R12.8, and a change without the user's consent still fails R12.13."
+  },
+  {
+   "id": "REC-41",
+   "kind": "recommendation",
+   "origin": "team",
+   "source": "team",
+   "section": "Team",
+   "text": "A filter on shared output changes only the places it was written for.",
+   "applies": "all",
+   "how": "For every filter on output that core, blocks or plugins share (get_search_form, search_form_args, the_content, the_title, render_block, wp_headers), list each place it reaches in the hook inventory: header, footer, sidebar, 404, feeds, blocks, plugin output. Headers sent with header() on every request count too. n/a when there are none. Example: a search form label 'Sidebar' that also reaches forms outside the sidebar. A key reviewer raised that one as a recommendation, so it never blocks. A filter or header that isn't about design or presentation still fails R5.15, wherever it reaches."
+  },
+  {
+   "id": "REC-42",
+   "kind": "recommendation",
+   "origin": "team",
+   "source": "team",
+   "section": "Team",
+   "text": "'Tested up to' is the current WordPress version.",
+   "applies": "all",
+   "how": "Compare 'Tested up to' in style.css, and in the readme when it has one, with the latest major version released on the day of the review, and cite both numbers. Raise an older one as a recommendation, as key reviewers do; it never blocks. A missing or badly written header still fails R9.H6."
   }
  ]
 }

@@ -93,7 +93,8 @@ Reads the submitted zip (default `<project>/review-zips/<slug>.<version>.zip`, o
 
 It also writes the sweeps that `checklist.json` items name, one file each:
 `untranslated-text`, `email-domains`, `resource-inventory`, `disallowed-files`,
-`style-headers`, `line-endings`, `minified-sources` and `remote-resources`. Each finding
+`style-headers`, `line-endings`, `minified-sources`, `remote-resources` and
+`plugin-templates`. Each finding
 starts with its location (`path` or `path:line`); `disallowed-files`, `style-headers`
 and `images` also carry `by_key`, one list per checklist entry. `theme-sweep.py check`
 writes `theme-check` the same way, from Theme Check's REQUIRED lines.
