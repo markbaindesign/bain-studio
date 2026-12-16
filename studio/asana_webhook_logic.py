@@ -706,6 +706,8 @@ def sandbox_settings(roots: list, read_only: list, home: Path, sync_py: Path,
         if d:
             deny_read += _secret_globs(str(d).rstrip("/"))
     deny_read += [str(home / s) for s in HOME_SECRETS]
+    # Every Claude account on the machine, not only the one this run is on.
+    deny_read += [str(p) for p in sorted(home.glob(".claude*/.credentials.json"))]
     deny_read += [str(p) for p in extra_secrets if p]
     return {"sandbox": {
         "enabled": True,

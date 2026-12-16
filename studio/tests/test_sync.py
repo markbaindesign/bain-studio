@@ -574,8 +574,11 @@ def test_push_simple_fields_no_changes(sample_task):
         "due": "2026-05-25",
         "start": "none",
         "assignee_status": "today",
+        "assignee": "Bot (999888777)",
     }
-    result = _push_simple_fields(sample_task, prev, dry_run=False, prefix="TEST")
+    with patch("sync._put") as put:
+        result = _push_simple_fields(sample_task, prev, dry_run=False, prefix="TEST")
+    put.assert_not_called()
     assert result is False
 
 
@@ -633,13 +636,15 @@ def test_push_simple_fields_due_cleared(sample_task):
 # ---------------------------------------------------------------------------
 
 def test_push_set_field_no_changes():
-    result = _push_set_field(
-        "task_gid", "T-001",
-        "design (tag_gid_1)", [{"gid": "tag_gid_1", "name": "design"}],
-        "/tasks/{task_gid}/addTag", "/tasks/{task_gid}/removeTag", "tag",
-        False, "TEST", "tags",
-    )
+    with patch("sync._post") as post:
+        result = _push_set_field(
+            "task_gid", "T-001",
+            "design (1001001001)", [{"gid": "1001001001", "name": "design"}],
+            "/tasks/{task_gid}/addTag", "/tasks/{task_gid}/removeTag", "tag",
+            False, "TEST", "tags",
+        )
     assert result is False
+    post.assert_not_called()
 
 
 def test_push_set_field_adds_new():

@@ -19,7 +19,7 @@
 
 STUDIO="$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)"
 LOOPER_LOGIC="$STUDIO/studio/scripts/looper_logic.py"
-STATE_DIR="/tmp/studio-looper"
+STATE_DIR="${1:-/tmp/studio-looper}"   # the tests pass their own
 STATE_FILE_RE="studio-looper\.[A-Za-z0-9_.-]+\.local\.md"
 TASK_LOG="$HOME/logs/task-looper.log"
 
@@ -54,7 +54,7 @@ except Exception:
   target_prefix=$(printf '%s' "$content" | grep -m1 '^target_prefix:' | sed 's/target_prefix: *//' | tr -d '\r')
   [ -z "$target_prefix" ] && target_prefix="SL"
 
-  live=$(python3 "$LOOPER_LOGIC" concurrency "$target_prefix" 2>/dev/null | grep '^LIVE:' | head -1)
+  live=$(python3 "$LOOPER_LOGIC" concurrency "$target_prefix" "$STATE_DIR" 2>/dev/null | grep '^LIVE:' | head -1)
   if [ -n "$live" ]; then
     # Fields are colon-joined but the deadline itself contains colons (ISO timestamp),
     # so a naive `cut -d:` misparses. session/current_task never contain colons, so

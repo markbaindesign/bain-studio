@@ -128,8 +128,11 @@ a failed switch-back left the folder on the looper branch, and the session ran w
 | Commits | kept for review; in a repo with the commit guard installed, checked against the client-data denylist (runs commit with hooks off); a hit notifies at high priority |
 | No result | the runner blocks the task with its own note naming the run log |
 
-A confined session cannot write a report into Dropbox, or run tests and builds (BSTD-896). Both
-come back as a `Blocked:` or a `Gaps:` line rather than a failure.
+A session can run `python3`, `pytest` and the project's `BOT_TEST_COMMAND`, in the same OS sandbox as
+a listener run: no network, no credentials, writes only inside its worktree. `sandbox_probe.py
+--looper` tests that for real. Where the sandbox cannot start, the session cannot run code and is told
+so. It cannot write a report into Dropbox, or run a build, PHP or WordPress. Those come back as a
+`Blocked:` or a `Gaps:` line rather than a failure.
 
 A repo that already has a `looper/{run}` branch from an older run cannot also hold
 `looper/{run}/{TASK}` (git refs are paths). Run ids are minute stamps, so this only bites a

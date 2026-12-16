@@ -800,3 +800,56 @@ def test_an_awkward_summary_does_not_cost_the_question(reviewed):
     r = reviewed
     ask(r, summary="Changes studio/x.py and https://example.com")
     assert "it deletes tests" in r.calls["notes"][0][1] and r.lr.read_pending()["1001"]["asked"]
+
+
+# ---------------------------------------------------------------------------
+# Looper sessions run their own tests, inside the sandbox
+# ---------------------------------------------------------------------------
+
+def session_argv(env, monkeypatch, missing=()):
+    lr, root, git, argv_file, calls, tmp = env
+    monkeypatch.setattr(lr.listener, "sandbox_missing", lambda which: list(missing))
+    (root / "CLAUDE.md").write_text("BOT_TEST_COMMAND: make check\n")
+    monkeypatch.setenv("FAKE_LID", "BD-7")
+    monkeypatch.setenv("FAKE_OUTCOME", "COMPLETE")
+    assert lr.work_task(task("BD-7"), "RUN") == "COMPLETE"
+    return argv_file.read_text()
+
+
+def test_a_session_may_run_tests_only_inside_the_sandbox(env, monkeypatch):
+    import json
+    lr = env[0]
+    argv = session_argv(env, monkeypatch)
+    lines = argv.splitlines()
+    box = json.loads(lines[lines.index("--settings") + 1])["sandbox"]
+    assert box["enabled"] and box["failIfUnavailable"] and not box["allowUnsandboxedCommands"]
+    assert box["network"] == {"allowedDomains": []}
+    sync_py = lr.STUDIO / "studio" / "sync.py"
+    assert str(sync_py.parent / ".env") in box["filesystem"]["denyRead"]
+    assert f"python3 {sync_py} --get-task *" in box["excludedCommands"]
+    assert "Bash(python3 *)" in lines and "Bash(make check)" in lines
+    assert "You can run python3 and pytest and make check" in argv and "{exec_note}" not in argv
+
+
+def test_without_the_sandbox_a_session_cannot_run_code(env, monkeypatch):
+    argv = session_argv(env, monkeypatch, missing=["socat"])
+    assert "--settings" not in argv.splitlines() and "Bash(python3 *)" not in argv.splitlines()
+    assert "You cannot run code this time" in argv
+
+
+def test_a_session_inherits_no_credentials(env, monkeypatch):
+    lr, root, git, argv_file, calls, tmp = env
+    seen = tmp / "seen"
+    fake = tmp / "claude"
+    fake.write_text(f'#!/bin/sh\nenv > {seen}\necho "<promise>BD-7_COMPLETE</promise>"\n')
+    for k in ("ASANA_PAT", "HARVEST_TOKEN", "ANTHROPIC_API_KEY"):
+        monkeypatch.setenv(k, "canary")
+    lr.work_task(task("BD-7"), "RUN")
+    assert "canary" not in seen.read_text() and "LOOPER_RUN_ID=RUN" in seen.read_text()
+
+
+def test_the_fix_session_is_told_what_it_can_run(reviewed):
+    r = reviewed
+    r.decisions += [(r.ar.FIX, "x", ("y",)), (r.ar.MERGE, "ok")]
+    r.lr.work_task(task("BD-7"), "RUN")
+    assert "sent it back" in r.argv.read_text() and "{exec_note}" not in r.argv.read_text()

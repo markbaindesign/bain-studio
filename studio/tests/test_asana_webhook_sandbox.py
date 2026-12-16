@@ -100,3 +100,11 @@ def test_launch_sandbox_hides_the_listeners_studio_env(tmp_path, monkeypatch):
     args, _rules, _note = w.launch_sandbox(proj, tmp_path / "wt", "", "", "/usr/bin", "TEST", "T-1")
     deny = json.loads(args[1])["sandbox"]["filesystem"]["denyRead"]
     assert str(w.STUDIO_ENV) in deny and str(w.SYNC_PY.parent / ".env") in deny
+
+
+def test_every_claude_accounts_credentials_are_hidden(tmp_path):
+    for d in (".claude", ".claude-other"):
+        (tmp_path / d).mkdir()
+        (tmp_path / d / ".credentials.json").write_text("{}")
+    deny = sandbox_settings([Path("/p")], [], tmp_path, SYNC)["sandbox"]["filesystem"]["denyRead"]
+    assert str(tmp_path / ".claude-other/.credentials.json") in deny
