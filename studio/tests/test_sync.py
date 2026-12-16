@@ -276,6 +276,133 @@ def test_assign_ids_new_task_listed_before_adopted_id_does_not_collide(proj):
 
 
 # ---------------------------------------------------------------------------
+# assign_ids - copies that arrive carrying an ID already in use (BSTD-912)
+# ---------------------------------------------------------------------------
+
+def _dated(gid, local_id, created_at):
+    return {**_task(gid, local_id), "created_at": created_at}
+
+
+def _asana(tasks, field=None):
+    """Look-ups of tasks the project no longer lists: {gid: created_at, or an HTTP status}."""
+    def get(path, params=None):
+        got = tasks[path.rsplit("/", 1)[1]]
+        if isinstance(got, int):
+            e = RuntimeError(str(got))
+            e.response = type("R", (), {"status_code": got})
+            raise e
+        return {"data": {"name": "old", "created_at": got,
+                         "custom_fields": [{"gid": "field_gid", "text_value": field}]}}
+    return patch.object(sync, "_get", side_effect=get)
+
+
+def test_assign_ids_original_keeps_its_id_when_the_copy_is_the_one_not_fetched(proj):
+    state = {"next_seq": 9, "tasks": {"100": "TEST-008", "300": "TEST-008"}}
+    tasks = [_dated("100", "TEST-008", "2026-09-01T09:00:00.000Z")]
+    with _asana({"300": "2026-10-01T09:00:00.000Z"}), patch.object(sync, "_put") as put:
+        assign_ids(proj, tasks, state, "field_gid")
+    assert tasks[0]["_local_id"] == "TEST-008"
+    assert state["tasks"] == {"100": "TEST-008", "300": "TEST-009"}
+    put.assert_called_once_with("/tasks/300", {"data": {"custom_fields": {"field_gid": "TEST-009"}}})
+
+
+def test_assign_ids_fixes_a_collision_between_tasks_no_longer_fetched(proj):
+    state = {"next_seq": 9, "tasks": {"1": "TEST-008", "2": "TEST-008"}}
+    with _asana({"1": "2026-09-01T09:00:00.000Z", "2": "2026-08-01T09:00:00.000Z"}), \
+            patch.object(sync, "_put"):
+        assign_ids(proj, [], state, "field_gid")
+    assert state["tasks"] == {"1": "TEST-009", "2": "TEST-008"}
+
+
+def test_assign_ids_forgets_a_deleted_claimant(proj):
+    state = {"next_seq": 9, "tasks": {"100": "TEST-008", "90": "TEST-008"}}
+    tasks = [_dated("100", "TEST-008", "2026-09-01T09:00:00.000Z")]
+    with _asana({"90": 404}), patch.object(sync, "_put") as put:
+        assign_ids(proj, tasks, state, "field_gid")
+    put.assert_not_called()
+    assert state["tasks"] == {"100": "TEST-008"}
+
+
+def test_assign_ids_renumbers_nothing_when_a_claimant_cannot_be_read(proj):
+    state = {"next_seq": 9, "tasks": {"100": "TEST-008", "90": "TEST-008"}}
+    tasks = [_dated("100", "TEST-008", "2026-09-01T09:00:00.000Z")]
+    with _asana({"90": 500}), patch.object(sync, "_put") as put:
+        assign_ids(proj, tasks, state, "field_gid")
+    put.assert_not_called()
+    assert state["tasks"] == {"100": "TEST-008", "90": "TEST-008"}
+
+
+def test_assign_ids_takes_the_id_an_unfetched_task_carries_now(proj):
+    state = {"next_seq": 9, "tasks": {"100": "TEST-008", "90": "TEST-008"}}
+    tasks = [_dated("100", "TEST-008", "2026-09-01T09:00:00.000Z")]
+    with _asana({"90": "2026-08-01T09:00:00.000Z"}, field="OTHER-4"), patch.object(sync, "_put") as put:
+        assign_ids(proj, tasks, state, "field_gid")
+    put.assert_not_called()
+    assert state["tasks"] == {"100": "TEST-008", "90": "OTHER-4"}
+
+
+def test_assign_ids_retries_a_copy_asana_would_not_renumber(proj):
+    state = {"next_seq": 9, "tasks": {"1": "TEST-008", "2": "TEST-008"}}
+    with _asana({"1": "2026-09-01T09:00:00.000Z", "2": "2026-08-01T09:00:00.000Z"}), \
+            patch.object(sync, "_put", side_effect=RuntimeError("no")):
+        assign_ids(proj, [], state, "field_gid")
+    assert state["tasks"]["1"] == "TEST-008"
+
+
+def test_assign_ids_duplicated_task_gets_fresh_id_and_original_keeps_its_own(proj):
+    # Mark duplicates TEST-004: Asana copies the Local ID field onto the new task.
+    state = {"next_seq": 5, "tasks": {"100": "TEST-004"}}
+    tasks = [_dated("200", "TEST-004", "2026-11-20T10:00:00.000Z"),
+             _dated("100", "TEST-004", "2026-10-01T10:00:00.000Z")]
+    with patch.object(sync, "_put") as put:
+        assign_ids(proj, tasks, state, "field_gid")
+    assert tasks[1]["_local_id"] == "TEST-004"
+    assert tasks[0]["_local_id"] == "TEST-005"
+    assert state["tasks"] == {"100": "TEST-004", "200": "TEST-005"}
+    put.assert_called_once_with("/tasks/200", {"data": {"custom_fields": {"field_gid": "TEST-005"}}})
+    assert json.loads(proj.ids_file.read_text())["tasks"]["200"] == "TEST-005"
+
+
+def test_assign_ids_recurring_copy_of_a_task_no_longer_fetched_gets_fresh_id(proj):
+    # Completing a recurring task spawns the next one with the same field values; once the
+    # original is past the 30-day fetch window it is known only from asana-ids.json.
+    state = {"next_seq": 9, "tasks": {"100": "TEST-008"}}
+    tasks = [_dated("300", "TEST-008", "2026-11-25T09:00:00.000Z")]
+    with _asana({"100": "2026-09-01T09:00:00.000Z"}):
+        assign_ids(proj, tasks, state, "field_gid", dry_run=True)
+    assert tasks[0]["_local_id"] == "TEST-009"
+    assert state["tasks"]["100"] == "TEST-008"
+
+
+def test_assign_ids_fixes_an_existing_collision_already_in_asana_ids(proj):
+    # AW-036: three tasks were already recorded on one ID before this fix.
+    state = {"next_seq": 19, "tasks": {"1": "TEST-018", "2": "TEST-018", "3": "TEST-018"}}
+    tasks = [_dated("3", "TEST-018", "2026-11-03T12:05:00.000Z"),
+             _dated("1", "TEST-018", "2026-09-01T09:00:00.000Z"),
+             _dated("2", "TEST-018", "2026-11-03T12:07:00.000Z")]
+    assign_ids(proj, tasks, state, "field_gid", dry_run=True)
+    assert state["tasks"]["1"] == "TEST-018"
+    assert sorted([state["tasks"]["2"], state["tasks"]["3"]]) == ["TEST-019", "TEST-020"]
+
+
+def test_assign_ids_oldest_by_gid_keeps_the_id_without_created_at(proj):
+    state = {"next_seq": 1, "tasks": {}}
+    tasks = [_task("20", "TEST-002"), _task("10", "TEST-002")]
+    assign_ids(proj, tasks, state, "field_gid", dry_run=True)
+    assert tasks[1]["_local_id"] == "TEST-002"
+    assert tasks[0]["_local_id"] == "TEST-003"
+
+
+def test_assign_ids_unique_ids_are_not_rewritten(proj):
+    state = {"next_seq": 3, "tasks": {"1": "TEST-001", "2": "TEST-002"}}
+    tasks = [_task("1", "TEST-001"), _task("2", "TEST-002")]
+    with patch.object(sync, "_put") as put:
+        assign_ids(proj, tasks, state, "field_gid")
+    put.assert_not_called()
+    assert state["next_seq"] == 3
+
+
+# ---------------------------------------------------------------------------
 # assign_ids - multi-homed tasks keep the ID of the project they still belong to
 # ---------------------------------------------------------------------------
 
