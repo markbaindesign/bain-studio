@@ -1,7 +1,7 @@
 ---
 tags: [adr, agents, asana, looper, security]
 god: hermes
-description: Every task given to a bot is sorted before work starts, finished code is rated for risk, low-risk work merges after review on internal and chosen client projects, and web research goes to a separate agent that sees no code or client files.
+description: Plan, mostly not built yet. Every task given to a bot will be sorted before work starts, finished code rated for risk, low-risk work merged after review on internal and chosen client projects, and web research sent to a separate agent that sees no code or client files.
 ---
 
 # ADR 027 — Sort, rate and route the bots' work
@@ -42,7 +42,7 @@ In the sandbox listener sessions already use. Everything below is safer to build
   updates and new dependencies; deleted tests; a large change; and anything the rules cannot place.
 - **Internal repos add** the bots' own limits, spending, sending, and bulk changes in Asana.
 - High-risk work is reviewed too, then Mark gets one line on why and a yes or no.
-- It is built in an interactive session, not by the looper: it decides what reaches Mark, and he does
+- It will be built in an interactive session, not by the looper: it decides what reaches Mark, and he does
   not read code, so his yes cannot be its only check.
 - Before it goes live it rates past Bain Studio merges with the expected answers written down first.
   BSTD-912, which renumbered 40 Asana tasks, must come out high.
@@ -73,7 +73,7 @@ In the sandbox listener sessions already use. Everything below is safer to build
 - A script saves its document. Everything it wrote is untrusted for any other bot that reads it.
 - It gets its own Asana guest user, like PmBot. Assigning to it directly skips the sorting; DevBot's
   research tasks are reassigned to it, so the assignee shows who has the task.
-- It is built in an interactive session, because the looper has no web access to test it with.
+- It will be built in an interactive session, because the looper has no web access to test it with.
 
 ### Seeing the queue
 
@@ -82,7 +82,7 @@ is built only if that falls short, and without the tasks that cannot run.
 
 ## Consequences
 
-- Until stage 2 is live, client work goes to Mark as before.
+- Client work goes to Mark as before until its project is switched on under section 4.
 - A low-risk client change can sit in `develop` untested until the release. The "test at release" list
   and his release testing are what catch it.
 - Rules that rate too much as high bring the bottleneck back. The log keeps each rating and its reason,
