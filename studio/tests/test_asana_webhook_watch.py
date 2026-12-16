@@ -231,6 +231,10 @@ def test_listener_and_looper_never_work_one_task_together(hook, monkeypatch):
     monkeypatch.setattr(aw, "looper_attempt", lambda gid: attempt)
     monkeypatch.setattr(aw, "looper_running", lambda target="SL": True)
     monkeypatch.setattr(aw.Worker, "_launch", lambda self, prefix, gid: launched.append(gid))
+    monkeypatch.setattr(aw.sync, "fetch_stories", lambda gid: [comment])
+    monkeypatch.setattr(aw, "TRIGGER_USERS", {MARK})
+    comment = {"resource_subtype": "comment_added", "created_by": {"gid": MARK},
+               "created_at": "2026-12-01T14:05:00.000Z"}
     w = aw.Worker()
     commented = aw._epoch("2026-12-01T14:05:00Z")
     w.pending = {"T1": {"prefix": "BD", "last": commented, "inbox": True}}
@@ -242,6 +246,27 @@ def test_listener_and_looper_never_work_one_task_together(hook, monkeypatch):
     w.pending = {"T1": {"prefix": "BD", "last": commented - 600, "inbox": True}}
     w.tick()
     assert launched == ["T1"] and w.pending == {}     # said before it: already read
+    # An old comment the watch sweep queued during the run: the run had read it.
+    attempt["done"] = False
+    comment["created_at"] = "2026-12-01T13:00:00.000Z"
+    w.pending = {"T1": {"prefix": "BD", "last": commented, "inbox": True}}
+    w.tick()
+    attempt["done"] = True
+    w.tick()
+    assert launched == ["T1"] and w.pending == {}
+
+
+def test_when_asana_cannot_say_the_held_task_is_answered(hook, monkeypatch):
+    monkeypatch.setattr(hook.sync, "fetch_stories", lambda gid: [])
+    assert hook.said_since("T1", "2026-12-01T14:00:00Z")
+
+
+def test_the_sandbox_lock_is_read_for_a_sandbox_task(hook, monkeypatch, tmp_path):
+    aw = hook
+    monkeypatch.setattr(aw, "LOOPER_LOCK", tmp_path / "none")
+    monkeypatch.setattr(aw, "SANDBOX_LOCK", tmp_path / "slt")
+    (tmp_path / "slt").write_text(str(aw.os.getpid()))
+    assert aw.looper_running("SLT") and not aw.looper_running("SL")
 
 
 def test_a_dead_looper_does_not_hold_a_task(hook, monkeypatch):

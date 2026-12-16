@@ -504,6 +504,15 @@ def looper_attempt(gid: str) -> dict:
         return {}
 
 
+def said_since(gid: str, at: str) -> bool:
+    """Has Mark or PmBot commented on or assigned the task since `at`? True when
+    Asana cannot say: a run too many is better than an answer too few."""
+    stories = sync.fetch_stories(gid)      # [] when Asana fails
+    return not stories or any(s.get("resource_subtype") in ("comment_added", "assigned")
+               and (s.get("created_by") or {}).get("gid") in TRIGGER_USERS
+               and (s.get("created_at") or "")[:19] > at[:19] for s in stories)
+
+
 class Worker:
     def __init__(self):
         self.pending: dict = {}   # task gid -> {"prefix": str, "last": ts}
@@ -575,12 +584,14 @@ class Worker:
 
     def _leave_to_looper(self) -> None:
         """Never two sessions on one task. A task the looper is working waits until
-        it is done; one the looper took after it was queued here is dropped, since
-        that run read everything said before it started."""
+        it is done. Then it is dropped if that run read everything there was: it
+        began after the task was queued here, or nothing was said since it began."""
         for gid, p in list(self.pending.items()):
             a = looper_attempt(gid)
+            waited = p.get("held")
             p["held"] = bool(a) and not a.get("done") and looper_running(a.get("target", "SL"))
-            if a.get("done") and _epoch(a.get("at", "")) > p["last"]:
+            if a.get("done") and (_epoch(a.get("at", "")) > p["last"]
+                                  or waited and not said_since(gid, a.get("at", ""))):
                 del self.pending[gid]
                 log(f"DROPPED {p['prefix']} {gid}: the looper has worked it since")
         self._save_pending()

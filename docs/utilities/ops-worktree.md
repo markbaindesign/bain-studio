@@ -131,7 +131,8 @@ studio/scripts/ops-deploy.sh 1.2.0       # deploy a specific tag - this is also 
 
 The script fetches tags, checks out the target tag detached, re-runs `ops-worktree-link.sh`
 (a new release may add runtime paths, and a checkout can leave a tracked file where a symlink
-belongs), and prints the exact command to roll back to where you just came from.
+belongs), and prints the exact command to roll back to where you just came from. It also restarts the webhook listener, which
+otherwise keeps running the old code; a bot run in progress at that moment is stopped.
 
 It refuses to run if the ops worktree has uncommitted changes to tracked files - that means
 something wrote into a tree nobody should be editing by hand, and discarding it silently would

@@ -112,6 +112,12 @@ echo "checked out $TARGET"
 "$LINK_SCRIPT" >/dev/null
 "$LINK_SCRIPT" --check | tail -1
 
+# The listener is a running process: until it restarts it keeps the old code, and
+# no longer agrees with the looper about who has which task (BSTD-963).
+if systemctl --user is-active --quiet asana-webhook.service 2>/dev/null; then
+  systemctl --user restart asana-webhook.service && echo "restarted asana-webhook.service"
+fi
+
 echo
 echo "deployed: $(git -C "$OPS" describe --tags --exact-match HEAD 2>/dev/null || git -C "$OPS" rev-parse --short HEAD)"
 echo "VERSION : $(cat "$OPS/VERSION" 2>/dev/null || echo '?')"

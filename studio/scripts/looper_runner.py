@@ -249,17 +249,21 @@ def record_attempt(gid: str, done: bool | None) -> None:
     with ATTEMPTS.with_suffix(".lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         data = read_attempts()
+        entry = data.setdefault(gid, {"starts": 0})
         if done is None:
-            data.pop(gid, None)
-        else:
-            entry = data.setdefault(gid, {"starts": 0})
-            if done:
-                entry["end"] = stamp
+            # As if this start had not happened: the last finished run still counts.
+            if entry.get("last"):
+                data[gid] = dict(entry["last"], starts=0, done=True)
             else:
-                entry["starts"] = 1 if entry.get("done") else entry["starts"] + 1
-                entry["at"] = stamp
-                entry["target"] = TARGET
-            entry["done"] = done
+                data.pop(gid)
+        elif done:
+            entry.update(end=stamp, done=True)
+            entry.pop("last", None)
+        else:
+            if entry.get("done"):
+                entry["last"] = {k: entry[k] for k in ("at", "end", "target") if k in entry}
+                entry["starts"] = 0
+            entry.update(starts=entry["starts"] + 1, at=stamp, target=TARGET, done=False)
         tmp = ATTEMPTS.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, indent=1))
         tmp.replace(ATTEMPTS)
@@ -280,8 +284,9 @@ def asana_get(path: str, params: dict) -> dict:
         try:
             return sync._get(path, params)
         except Exception as e:
-            if wait is None:
-                raise
+            status = getattr(getattr(e, "response", None), "status_code", None)
+            if wait is None or (status and status < 500 and status != 429):
+                raise       # a refusal stays a refusal
             log(f"Asana read failed ({type(e).__name__}); trying again in {wait}s")
             time.sleep(wait)
 
@@ -308,7 +313,7 @@ def bot_queue() -> tuple[list, list]:
         raise RuntimeError("no registered projects found: the queue would look empty when it is not")
     prefix_of_gid = {p.gid: prefix for prefix, p in projects.items()}
     wanted = {"SLT"} if TARGET == "SLT" else set(projects) - listener.QUEUES
-    tried = {g: e for g, e in read_attempts().items() if e.get("done")}
+    tried = {g: e if e.get("done") else e.get("last") or {} for g, e in read_attempts().items()}
     waiting = listener.queued_tasks()
     woken = listener._locked_json(listener.HISTORY)
     now = utc_now()
@@ -351,7 +356,8 @@ def bot_queue() -> tuple[list, list]:
             continue
         ready.append(BotTask(local_id=lid, title=t.get("name") or lid, asana_id=t["gid"],
                              prefix=prefix, priority=field_value(t, "Priority") or "none",
-                             due=t.get("due_on") or "", created=t.get("created_at") or ""))
+                             due=t.get("due_on") or "", created=t.get("created_at") or "",
+                             read_at=now.strftime("%Y-%m-%dT%H:%M:%SZ")))
     return order_queue(ready), skipped
 
 
@@ -395,7 +401,7 @@ You are in a git worktree of your own at {worktree}, on branch {branch}: a copy 
 1. Read CLAUDE.md in this folder first. This run does not load it automatically.
 2. Read the task with every comment: python3 {sync} --get-task {gid}
    Read any task it links to the same way. Do not run a project sync: the runner owns the mirrors.
-3. Duplicate-work guard: if bainbot already posted a "Review:" note on this task and nothing dated after it (no newer comment, no changed description) asks for more, do not redo the work. Post "@mark Review: say what needs to change, or tick this off || Already completed; nothing new was asked" and finish as COMPLETE.
+3. Duplicate-work guard: if bainbot already posted a "Review:" note on this task and nothing from Mark or PmBot is left unanswered by it, do not redo the work. A comment dated shortly before that note may have arrived while the earlier run was already working: if the note does not deal with it, it is this run's work. Otherwise Post "@mark Review: say what needs to change, or tick this off || Already completed; nothing new was asked" and finish as COMPLETE.
 4. Do the work here and commit it on {branch}, one commit, message ending "({lid})". The commit message carries the reasoning: diagnosis, what was ruled out, why this fix. Follow the project's CLAUDE.md.
    - Before blocking on a question, look for the answer in the task and its comments, this CLAUDE.md and docs/adr/ here, and the studio's ADRs in {studio}/docs/adr/. A thin task with one clearly most likely reading is not blocked: do that reading and say it plainly in the Review line.
    - Block when the plausible readings lead to materially different work, or the work is irreversible or outward-facing.
@@ -499,9 +505,21 @@ def block(task, reason: str, need: str, where: str = "") -> str:
     return OUTCOME_BLOCKED
 
 
+def listener_took(task) -> bool:
+    """Has the listener queued or started this task since the queue was read? The
+    read takes minutes with many tasks, and Mark may comment during it."""
+    woken = listener._locked_json(listener.HISTORY).get(task.asana_id) or {}
+    return (task.asana_id in listener.queued_tasks()
+            or bool(task.read_at) and woken.get("last_wake", "") >= task.read_at)
+
+
 def work_task(task, run_id: str) -> str:
     """Work one task and record that the looper has finished with it."""
-    record_attempt(task.asana_id, False)
+    record_attempt(task.asana_id, False)    # from here the listener keeps off it
+    if listener_took(task):
+        record_attempt(task.asana_id, None)
+        tlog("INFO", f"{task.local_id} left to the listener, which took it meanwhile")
+        return "listener"
     drop_pending(task.asana_id)     # Mark said something new: the older work is superseded
     outcome = run_task(task, run_id)
     # Work waiting only for its review is finished as far as the coder goes.
@@ -602,15 +620,25 @@ def read_pending() -> dict:
     return json.loads(PENDING.read_text()) if PENDING.exists() else {}
 
 
-def write_pending(data: dict) -> None:
+def set_pending(gid: str, entry: dict | None) -> None:
+    """Keep or (None) forget one put-off review. Locked: both runners write here."""
     PENDING.parent.mkdir(parents=True, exist_ok=True)
-    tmp = PENDING.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=1))
-    tmp.replace(PENDING)
+    with PENDING.with_suffix(".lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        data = read_pending()
+        if entry is None:
+            if data.pop(gid, None) is None:
+                return
+        else:
+            data[gid] = entry
+        tmp = PENDING.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, indent=1))
+        tmp.replace(PENDING)
 
 
 def settle(task, root: Path, wt: Path, workdir: Path, branch: str, name: str, run_id: str,
-           dropbox: str, tries: int = 0, since: str = "") -> str:
+           dropbox: str, tries: int = 0, since: str = "",
+           fix_used: bool = False) -> str:
     """Have finished work reviewed, and act on the decision. The coder gets one
     chance to fix what comes back. Mark hears only what needs him.
 
@@ -618,12 +646,22 @@ def settle(task, root: Path, wt: Path, workdir: Path, branch: str, name: str, ru
     work, so nothing merges over it."""
     lid = task.local_id
     d = None
+    # Written first and removed only once there is an outcome, so a run stopped
+    # half-way leaves a review to take up, not work nobody hears of.
+    entry = {"task": vars(task), "root": str(root), "wt": str(wt), "workdir": str(workdir),
+             "branch": branch, "name": name, "dropbox": dropbox, "target": TARGET}
     since = since or (read_attempts().get(task.asana_id) or {}).get("at", "")
+    entry.update(since=since, tries=tries + 1, fix_used=fix_used)
+    set_pending(task.asana_id, entry)
+    if tries >= MAX_REVIEW_TRIES:       # each earlier try died before it could say why
+        out = ask_mark(task, auto_review.Decision(auto_review.LATER, "the review died each time"), branch)
+        drop_pending(task.asana_id)
+        return out
     try:
         if tries and overtaken(task.asana_id, since):
             return stand_aside(task, branch)
         text = auto_review.task_text(task.asana_id)
-        for last in (False, True):
+        while True:
             if bot_worktree._git(wt, "status", "--porcelain").stdout.strip():
                 d = auto_review.Decision(auto_review.FIX, "it left changes uncommitted",
                                          ("There are uncommitted changes. Commit what belongs to "
@@ -631,7 +669,7 @@ def settle(task, root: Path, wt: Path, workdir: Path, branch: str, name: str, ru
             else:
                 d = auto_review.evaluate(root, branch, lid, text, bot_written=True)
             tlog("INFO", f"{lid} review: {d.kind} — {d.reason}")
-            if d.kind != auto_review.FIX or last:
+            if d.kind != auto_review.FIX or fix_used:
                 break
             prompt = FIX_PROMPT.format(lid=lid, title=task.title, branch=branch, gid=task.asana_id,
                                        sync=STUDIO / "studio" / "sync.py",
@@ -642,6 +680,8 @@ def settle(task, root: Path, wt: Path, workdir: Path, branch: str, name: str, ru
                 if code != 0 and hit_usage_limit(output[-4000:]):
                     d = auto_review.Decision(auto_review.LATER, "the usage limit was reached")
                 break
+            fix_used = entry["fix_used"] = True
+            set_pending(task.asana_id, entry)
         if overtaken(task.asana_id, since):
             return stand_aside(task, branch)
         if d.kind == auto_review.MERGE and TARGET != "SLT":
@@ -653,18 +693,15 @@ def settle(task, root: Path, wt: Path, workdir: Path, branch: str, name: str, ru
         d = auto_review.Decision(auto_review.LATER, f"{type(e).__name__}: {e}")
 
     if d.kind == auto_review.LATER and tries + 1 < MAX_REVIEW_TRIES:
-        data = read_pending()
-        data[task.asana_id] = {"task": vars(task), "root": str(root), "wt": str(wt),
-                               "workdir": str(workdir), "branch": branch, "name": name,
-                               "dropbox": dropbox, "tries": tries + 1, "target": TARGET,
-                               "since": since}
-        write_pending(data)
         tlog("WARNING", f"{lid} review put off to the next window: {d.reason}")
         return "usage-limit" if "usage limit" in d.reason else OUTCOME_COMPLETE
 
     if d.kind == auto_review.MERGE:
-        return finish_merged(task, root, wt, branch, d)
-    return ask_mark(task, d, branch)
+        out = finish_merged(task, root, wt, branch, d)
+    else:
+        out = ask_mark(task, d, branch)
+    drop_pending(task.asana_id)
+    return out
 
 
 def overtaken(gid: str, since: str) -> bool:
@@ -691,6 +728,7 @@ def stand_aside(task, branch: str) -> str:
     is: by the listener, which continues from that branch, or with the listener
     down by the next window, which starts again from develop."""
     tlog("INFO", f"{task.local_id} changed in Asana since the work began — not merged, kept on {branch}")
+    drop_pending(task.asana_id)
     post_note(task.asana_id, f"The work so far is kept and not merged: the task changed meanwhile || Where: {branch}")
     return OUTCOME_COMPLETE
 
@@ -745,17 +783,15 @@ def finish_pending(run_id: str) -> bool:
             continue
         task = BotTask(**p["task"])
         tlog("INFO", f"{task.local_id} review taken up again (try {p['tries'] + 1})")
-        drop_pending(gid)
         if settle(task, Path(p["root"]), Path(p["wt"]), Path(p["workdir"]), p["branch"], p["name"],
-                  run_id, p["dropbox"], p["tries"], p.get("since", "")) == "usage-limit":
+                  run_id, p["dropbox"], p["tries"], p.get("since", ""),
+                  p.get("fix_used", False)) == "usage-limit":
             return False
     return True
 
 
 def drop_pending(gid: str) -> None:
-    data = read_pending()
-    if data.pop(gid, None) is not None:
-        write_pending(data)
+    set_pending(gid, None)
 
 
 def usage_pct() -> float | None:

@@ -535,3 +535,113 @@ def test_an_old_comment_does_not_stop_the_merge(reviewed):
     r.decisions += [(r.ar.MERGE, "ok")]
     r.lr.work_task(task("BD-7"), "RUN")
     assert r.merged
+
+
+def test_one_fix_try_even_when_the_review_is_put_off(reviewed):
+    r = reviewed
+    r.decisions += [(r.ar.FIX, "bad", ("x",)), (r.ar.LATER, "develop was busy")]
+    r.lr.work_task(task("BD-7"), "RUN")
+    assert r.lr.read_pending()["1001"]["fix_used"] is True
+    r.argv.write_text("")
+    r.decisions += [(r.ar.FIX, "still bad", ("y",))]
+    r.lr.finish_pending("RUN2")
+    assert r.argv.read_text() == "" and len(r.calls["notes"]) == 1 and r.lr.read_pending() == {}
+
+
+def test_a_runner_killed_during_the_review_leaves_it_to_be_taken_up(reviewed, monkeypatch):
+    r = reviewed
+    real = r.ar.evaluate
+
+    def killed(*a, **k):
+        raise SystemExit(143)       # what SIGTERM does to the runner
+    monkeypatch.setattr(r.ar, "evaluate", killed)
+    with pytest.raises(SystemExit):
+        r.lr.work_task(task("BD-7"), "RUN")
+    assert list(r.lr.read_pending()) == ["1001"]
+    for _ in range(2):
+        with pytest.raises(SystemExit):
+            r.lr.finish_pending("RUN2")
+    r.lr.finish_pending("RUN3")             # three died: say so instead of a fourth
+    assert len(r.calls["notes"]) == 1 and r.lr.read_pending() == {}
+
+
+def test_both_runners_can_put_a_review_off_at_once(reviewed):
+    import threading
+    lr = reviewed.lr
+    ts = [threading.Thread(target=lr.set_pending, args=(str(i), {"target": "SL"})) for i in range(20)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert len(lr.read_pending()) == 20
+
+
+# ---------------------------------------------------------------------------
+# Beside the listener: what bot_queue and work_task pass on
+# ---------------------------------------------------------------------------
+
+def said(at, who="1", text="do the footer too"):
+    return {"resource_subtype": "comment_added", "created_by": {"gid": who}, "created_at": at,
+            "text": text, "html_text": ""}
+
+
+def test_the_queue_leaves_out_what_the_listener_holds_or_runs(asana):
+    lr, board = asana
+    board["tasks"] = [asana_task("1"), asana_task("2"), asana_task("3")]
+    lr.listener._locked_json(lr.listener.PENDING, lambda d: d.update({"1": lr.time.time()}))
+    lr.listener._locked_json(lr.listener.HISTORY, lambda d: d.update(
+        {"2": {"last_wake": lr.utc_now().strftime("%Y-%m-%dT%H:%M:%SZ")}}))
+    ready, skipped = lr.bot_queue()
+    assert [t.local_id for t in ready] == ["BD-3"]
+    assert dict(skipped) == {"BD-1": "waiting its turn with the listener",
+                             "BD-2": "the listener is working it"}
+
+
+def attempts(lr, entry):
+    import json
+    lr.ATTEMPTS.parent.mkdir(parents=True, exist_ok=True)
+    lr.ATTEMPTS.write_text(json.dumps({"1": entry}))
+
+
+RUN = {"starts": 1, "at": "2026-12-02T10:00:00Z", "end": "2026-12-02T10:30:00Z", "done": True}
+
+
+@pytest.mark.parametrize("after", [None, "dies", "usage limit"])
+def test_a_comment_made_during_a_run_stays_owed_until_it_is_worked(asana, after):
+    lr, board = asana
+    board["tasks"] = [asana_task("1")]
+    board["stories"] = {"1": [said("2026-12-02T10:10:00.000Z"),
+                              said("2026-12-02T10:29:00.000Z", who="9", text="Review: look")]}
+    attempts(lr, RUN)
+    if after:
+        lr.record_attempt("1", False)
+        if after == "usage limit":
+            lr.record_attempt("1", None)
+    assert [t.local_id for t in lr.bot_queue()[0]] == ["BD-1"]
+    lr.record_attempt("1", False)
+    lr.record_attempt("1", True)
+    assert lr.bot_queue()[0] == []          # and it is worked once, not for ever
+
+
+def test_a_task_the_listener_took_after_the_queue_was_read_is_left_to_it(asana, monkeypatch):
+    lr, board = asana
+    board["tasks"] = [asana_task("1")]
+    (t,), _ = lr.bot_queue()
+    monkeypatch.setattr(lr, "run_task", lambda *a: pytest.fail("two sessions on one task"))
+    lr.listener._locked_json(lr.listener.PENDING, lambda d: d.update({"1": lr.time.time()}))
+    assert lr.work_task(t, "RUN") == "listener" and lr.read_attempts() == {}
+
+
+def test_a_refusal_from_asana_is_not_retried(env, monkeypatch):
+    lr = env[0]
+    from types import SimpleNamespace as NS
+    tries = []
+
+    def get(path, params=None):
+        tries.append(path)
+        e = RuntimeError("404")
+        e.response = NS(status_code=404)
+        raise e
+    monkeypatch.setattr(lr.sync, "_get", get)
+    monkeypatch.setattr(lr.time, "sleep", lambda s: None)
+    with pytest.raises(RuntimeError):
+        lr.asana_get("/tasks/1", {})
+    assert len(tries) == 1
