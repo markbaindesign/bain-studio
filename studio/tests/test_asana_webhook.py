@@ -350,6 +350,7 @@ def test_idle_project_waits_for_its_runs_then_stops(tmp_path, monkeypatch):
     monkeypatch.setattr(aw, "STATE", tmp_path)
     monkeypatch.setattr(aw, "WATCH", tmp_path / "watch.json")
     monkeypatch.setattr(aw, "LOG", tmp_path / "log")
+    monkeypatch.setattr(aw, "LAPSED", tmp_path / "lapsed.json")
     sent = []
     monkeypatch.setattr(aw, "_notify", lambda msg, prefix: sent.append(prefix))
     aw._locked_json(aw.WATCH, lambda d: d.update(BD={"since": 0, "last_activity": 0}))
