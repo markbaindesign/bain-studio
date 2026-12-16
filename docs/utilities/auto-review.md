@@ -37,7 +37,8 @@ to `main`. Policy: `git-flow.md` in the global rules. Decision: [ADR 009](../adr
 If Mark comments on the task, closes it or takes it off the bot while the work is under way, nothing
 merges: the branch is kept and his comment comes first.
 
-A review cut short (usage limit, `develop` busy, no clear verdict) is kept in
+A review cut short (usage limit, `develop` busy, no clear verdict), a question waiting for his answer, or
+a note that could not be posted is kept in
 `$XDG_STATE_HOME/bain-studio/looper/pending-reviews.json` and taken up in the next window. After three
 tries Mark hears about it.
 
@@ -54,8 +55,10 @@ python3 studio/scripts/auto_review.py --branch feature/x --task BSTD-963 --no-me
 `--repo PATH` for another repo, `--keep-open` to leave the task open. Exit codes: 0 merged, 2 sent
 back with findings, 3 needs Mark, 4 try again later.
 
-When Mark answers a question the looper asked, a session runs this command on the branch the note
-names, with his answer: `--approved "yes, drop those tests"`. That settles the question, including a
+**Mark's answer.** When the looper asks him to merge something, a bare "yes" or "no" on the task is
+enough: the next window tests and reviews the same branch again, and merges it. Anything longer is
+taken as new instructions. A session can do the same at once with the branch the note names and his
+answer: `--approved "yes, drop those tests"`. That settles the question, including a
 bot's change to its own limits. The tests, the client-data check and the review still run.
 
 **Practice run.** A change to the looper's own code also has to pass one full window in the sandbox

@@ -507,6 +507,18 @@ def mark_action_pending(task_gid: str, summary: str, task: dict = None, dry_run=
     return True
 
 
+def clear_action_pending(task_gid: str) -> None:
+    """Take "Waiting on Mark" off one task now that he has answered, rather than at
+    the next full sync. Never raises."""
+    tag = action_tag_gid(create=False)
+    if not tag:
+        return
+    try:
+        _post(f"/tasks/{task_gid}/removeTag", {"data": {"tag": tag}})
+    except Exception as e:
+        log.warning(f"    Could not take '{ACTION_TAG_NAME}' off {task_gid} ({e})")
+
+
 def action_marker_stale(task: dict, stories: list, user_gid: str, bot_gids: set) -> bool:
     """Has the action behind a "Waiting on Mark" tag been taken? True when the
     task is completed, or Mark has commented since the bot's last comment."""

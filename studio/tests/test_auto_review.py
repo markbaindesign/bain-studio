@@ -148,7 +148,8 @@ def test_no_verdict_merges_nothing(repo):
 @pytest.mark.parametrize("path", [
     "studio/hooks/pre-commit", ".claude/settings.json", "studio/bot_worktree.py", "CLAUDE.md",
     "studio/scripts/auto_review.py", "studio/scripts/looper_runner.py", "studio/voice/tasks.py",
-    "studio/sync.py", "studio/asana_webhook.py", ".gitattributes", "docs/.gitattributes"])
+    "studio/sync.py", "studio/asana_webhook.py", ".gitattributes", "docs/.gitattributes",
+    ".claude/commands/r\u00e9s.md", 'studio/hooks/a"b'])
 def test_a_bot_never_merges_a_change_to_its_own_limits(repo, path):
     name = repo.branch(files={path: "x\n"})
     assert decide(repo, name).kind == ar.ASK

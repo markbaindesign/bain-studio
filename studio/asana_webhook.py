@@ -94,6 +94,7 @@ from asana_webhook_logic import (  # noqa: E402
     task_is_for_bot,
     unanswered,
     verify_signature,
+    yes_or_no,
 )
 from asana_webhook_logic import looper_claimed, nightly_wakes  # noqa: E402  (nightly sweep)
 
@@ -128,6 +129,7 @@ WATCH = STATE / "watch.json"
 INBOX = STATE / "inbox.json"
 PENDING = STATE / "pending.json"   # tasks waiting for a free slot, for the looper to leave alone
 PENDING_STALE_S = 3 * 60 * 60     # older than this the listener has died or lost it
+LOOPER_REVIEWS = STATE.parent / "looper" / "pending-reviews.json"   # likewise
 LOOPER_ATTEMPTS = STATE.parent / "looper" / "attempts.json"   # written by looper_runner.py
 INBOX_INTERVAL_S = 180     # how often the inbox poll looks at DevBot's tasks
 INBOX_OVERLAP_S = 600      # search lags behind writes; each poll reaches back this far
@@ -523,6 +525,22 @@ def said_since(gid: str, at: str) -> bool:
         return True
 
 
+def answers_looper(gid: str) -> bool:
+    """Is Mark's latest word on this task a bare yes or no to a question the looper
+    asked about finished work? The looper acts on that in its next window; a run
+    here could not merge anything."""
+    try:
+        asked = (json.loads(LOOPER_REVIEWS.read_text()).get(gid) or {}).get("asked")
+        if not asked:
+            return False
+        said = [s for s in sync.fetch_stories(gid) if s.get("resource_subtype") == "comment_added"
+                and (s.get("created_by") or {}).get("gid") in TRIGGER_USERS
+                and (s.get("created_at") or "")[:19] >= asked[:19]]
+    except (OSError, ValueError):
+        return False
+    return bool(said) and bool(yes_or_no(said[-1].get("text") or ""))
+
+
 class Worker:
     def __init__(self):
         self.pending: dict = {}   # task gid -> {"prefix": str, "last": ts}
@@ -604,6 +622,11 @@ class Worker:
                                   or waited and not said_since(gid, a.get("at", ""))):
                 del self.pending[gid]
                 log(f"DROPPED {p['prefix']} {gid}: the looper has worked it since")
+            elif not p.get("checked") and time.time() - p["last"] >= DEBOUNCE_S:
+                p["checked"] = True
+                if answers_looper(gid):
+                    del self.pending[gid]
+                    log(f"DROPPED {p['prefix']} {gid}: an answer for the looper's next window")
         self._save_pending()
 
     def _save_pending(self) -> None:

@@ -83,7 +83,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(lr, "set_status", lambda t, s:
                         calls["status"].append((t.local_id, s)) or True)
     monkeypatch.setattr(lr, "ATTEMPTS", tmp_path / "state" / "attempts.json")
-    monkeypatch.setattr(lr, "post_note", lambda gid, text: calls["notes"].append((gid, text)))
+    monkeypatch.setattr(lr, "post_note", lambda gid, text: calls["notes"].append((gid, text)) or True)
     monkeypatch.setattr(lr, "notify", lambda msg, priority="normal": None)
     (tmp_path / "logs").mkdir()
     return lr, root, git, argv_file, calls, tmp_path
@@ -414,22 +414,25 @@ def reviewed(env, monkeypatch):
     monkeypatch.setattr(lr, "STUDIO", tmp)
     done = []
     monkeypatch.setattr(lr.sync, "complete_task", lambda gid, reason: done.append((gid, reason)))
-    decisions, merged = [], []
+    decisions, merged, approvals = [], [], []
+    monkeypatch.setattr(lr, "USER_GID", "1")
+    monkeypatch.setattr(lr.sync, "clear_action_pending", lambda gid: None)
     board = {"task": {"completed": False, "assignee": {"gid": "9"}}, "stories": []}
     monkeypatch.setattr(lr.sync, "BAINBOT_GID", "9")
     monkeypatch.setattr(lr.listener, "TRIGGER_USERS", {"1"})
     monkeypatch.setattr(lr.sync, "_get", lambda path, params=None: {
         "data": board["stories"] if path.endswith("/stories") else board["task"]})
 
-    def evaluate(root, branch, lid, text, bot_written):
+    def evaluate(root, branch, lid, text, bot_written, approved=""):
         assert bot_written
+        approvals.append(approved)
         kind, reason, *rest = decisions.pop(0)
         return ar.Decision(kind, reason, *rest)
     monkeypatch.setattr(ar, "evaluate", evaluate)
     monkeypatch.setattr(ar, "merge", lambda root, branch, d: merged.append(branch) or "")
     for k, v in {"FAKE_WORK": "commit", "FAKE_OUTCOME": "COMPLETE", "FAKE_LID": "BD-7"}.items():
         monkeypatch.setenv(k, v)
-    return type("R", (), dict(lr=lr, ar=ar, calls=calls, done=done, decisions=decisions, merged=merged, board=board,
+    return type("R", (), dict(lr=lr, ar=ar, calls=calls, done=done, decisions=decisions, merged=merged, board=board, approvals=approvals,
                               argv=argv_file, git=staticmethod(git)))
 
 
@@ -682,3 +685,83 @@ def test_work_whose_review_was_killed_is_never_coded_again(reviewed, monkeypatch
     r.decisions += [(r.ar.LATER, "busy")]
     r.lr.finish_pending("RUN2")
     assert r.lr.read_attempts()["1001"]["done"] is True and list(r.lr.read_pending()) == ["1001"]
+
+
+def answer(text, who="1"):
+    return {"resource_subtype": "comment_added", "created_by": {"gid": who}, "text": text,
+            "created_at": "2099-01-01T00:00:00.000Z"}
+
+
+def ask(r, reason="it deletes tests", **kw):
+    r.decisions += [r.ar.Decision(r.ar.ASK, reason, **kw)]
+    r.lr.work_task(task("BD-7"), "RUN")
+
+
+def test_marks_yes_merges_the_same_branch_without_coding_it_again(reviewed):
+    r = reviewed
+    ask(r)
+    assert "answer yes" in r.calls["notes"][0][1]
+    r.lr.finish_pending("RUN2")                     # no answer yet: nothing happens
+    assert r.approvals == [""] and list(r.lr.read_pending()) == ["1001"]
+    r.board["stories"] = [answer("yes")]
+    r.argv.write_text("")
+    r.decisions += [(r.ar.MERGE, "ok")]
+    r.lr.finish_pending("RUN3")
+    assert r.merged == ["looper/RUN/BD-7"] and r.approvals[-1] == "yes" and r.done
+    assert r.argv.read_text() == "" and r.lr.read_pending() == {}
+
+
+@pytest.mark.parametrize("said", [answer("no"), answer("yes, but make it blue"), answer("yes", who="7")])
+def test_anything_but_marks_yes_merges_nothing(reviewed, said):
+    r = reviewed
+    ask(r)
+    r.board["stories"] = [said]
+    r.lr.finish_pending("RUN2")
+    assert r.merged == [] and len(r.approvals) == 1
+    assert list(r.lr.read_pending()) == (["1001"] if said["created_by"]["gid"] == "7" else [])
+
+
+def test_pmbots_yes_is_not_marks(reviewed, monkeypatch):
+    r = reviewed
+    monkeypatch.setattr(r.lr.listener, "TRIGGER_USERS", {"1", "2"})
+    ask(r)
+    r.board["stories"] = [answer("yes", who="2")]
+    r.lr.finish_pending("RUN2")
+    assert r.merged == []
+
+
+def test_a_yes_to_a_looper_change_still_needs_the_practice_run(reviewed, monkeypatch):
+    r = reviewed
+    ran = []
+    monkeypatch.setattr(r.ar, "practice", lambda root, commit: ran.append(1) or "it broke")
+    ask(r, "it changes how the bots run")
+    r.board["stories"] = [answer("yes")]
+    r.decisions += [r.ar.Decision(r.ar.MERGE, "ok", paths=("studio/sync.py",))]
+    r.lr.finish_pending("RUN2")
+    assert ran and r.merged == [] and "did not pass" in r.calls["notes"][-1][1]
+
+
+def test_mark_is_not_asked_for_a_yes_that_could_not_merge(reviewed):
+    r = reviewed
+    ask(r, "this repository has no tests to run", mergeable=False)
+    assert "yes" not in r.calls["notes"][0][1] and r.lr.read_pending() == {}
+
+
+def test_a_note_that_could_not_be_posted_is_posted_later(reviewed, monkeypatch):
+    r = reviewed
+    works = r.lr.post_note
+    monkeypatch.setattr(r.lr, "post_note", lambda gid, text: False)
+    ask(r)
+    assert r.lr.read_pending()["1001"]["note"].startswith("@mark Review:")
+    monkeypatch.setattr(r.lr, "post_note", works)
+    r.lr.finish_pending("RUN2")
+    assert len(r.calls["notes"]) == 1 and len(r.approvals) == 1     # not reviewed or coded again
+    assert r.lr.read_pending()["1001"]["asked"]                     # and his answer is awaited
+
+
+def test_the_queue_leaves_out_work_whose_review_is_not_finished(asana, monkeypatch):
+    lr, board = asana
+    monkeypatch.setattr(lr, "PENDING", lr.ATTEMPTS.with_name("p.json"))
+    board["tasks"] = [asana_task("1")]
+    lr.set_pending("1", {"target": "SL"})
+    assert lr.bot_queue() == ([], [("BD-1", "its review is not finished")])

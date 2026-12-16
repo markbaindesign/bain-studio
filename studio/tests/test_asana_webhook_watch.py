@@ -80,7 +80,8 @@ def hook(tmp_path, monkeypatch):
     for name, rel in (("STATE", ""), ("QUEUE", "queue"), ("WATCH", "watch.json"),
                       ("LAPSED", "lapsed.json"), ("HISTORY", "history.json"),
                       ("LOG", "webhook.log"), ("PENDING", "pending.json"),
-                      ("LOOPER_ATTEMPTS", "attempts.json")):
+                      ("LOOPER_ATTEMPTS", "attempts.json"),
+                      ("LOOPER_REVIEWS", "reviews.json")):
         monkeypatch.setattr(aw, name, state / rel if rel else state)
     monkeypatch.setattr(aw.sync, "USER_GID", MARK)
     monkeypatch.setattr(aw, "project_map", lambda: {"BD": object()})
@@ -289,3 +290,20 @@ def test_a_dead_looper_does_not_hold_a_task(hook, monkeypatch):
     w.pending = {"T1": {"prefix": "BD", "last": aw._epoch("2026-12-01T14:05:00Z"), "inbox": True}}
     w.tick()
     assert launched == ["T1"]
+
+
+@pytest.mark.parametrize("text,ours", [("yes", True), ("No.", True), ("yes, but make it blue", False)])
+def test_a_bare_answer_to_the_looper_starts_no_run(hook, monkeypatch, text, ours):
+    aw = hook
+    launched = []
+    aw.STATE.mkdir(parents=True, exist_ok=True)
+    aw.LOOPER_REVIEWS.write_text(json.dumps({"T1": {"asked": "2026-12-01T14:00:00Z"}}))
+    monkeypatch.setattr(aw, "TRIGGER_USERS", {MARK})
+    monkeypatch.setattr(aw.sync, "fetch_stories", lambda gid: [
+        {"resource_subtype": "comment_added", "created_by": {"gid": MARK}, "text": text,
+         "created_at": "2026-12-01T15:00:00.000Z"}])
+    monkeypatch.setattr(aw.Worker, "_launch", lambda self, prefix, gid: launched.append(gid))
+    w = aw.Worker()
+    w.pending = {"T1": {"prefix": "BD", "last": 0, "inbox": True}}
+    w.tick()
+    assert launched == ([] if ours else ["T1"])

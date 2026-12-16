@@ -487,6 +487,22 @@ def denylist_hits(text: str, terms: list) -> list:
 SECRET_FILES = (".env", ".env.*", "wp-config.php", "deploy.config.sh", "*.pem")
 
 
+_MORE = r"(?:[\s,]+(?:please|thanks|go ahead|do it|merge(?: it| this)?|drop it|leave it|don'?t(?: merge(?: it| this)?)?))*"
+YES_RE = re.compile(r"(?:yes|yep|yeah|ok|okay|sure|approved|merge(?: it| this)?|go ahead|do it)" + _MORE + r"[\s.!]*",
+                    re.IGNORECASE)
+NO_RE = re.compile(r"(?:no|nope|drop it|leave it|don'?t merge(?: it| this)?)" + _MORE + r"[\s.!]*", re.IGNORECASE)
+
+
+def yes_or_no(text: str) -> str:
+    """"yes", "no" or "" for Mark's answer to the looper's question. Only a bare
+    answer counts: "yes, but change the colour" is new work, not a yes."""
+    t = re.sub(r"^\s*(?:@|https://)\S+\s+", "", text or "").strip()
+    # A no first: "ok, don't merge" opens with a yes.
+    if NO_RE.fullmatch(t) or (YES_RE.fullmatch(t) and re.search(r"don'?t|drop|leave", t, re.IGNORECASE)):
+        return "no"
+    return "yes" if YES_RE.fullmatch(t) else ""
+
+
 def secret_read_denies(root: Path) -> list:
     """Absolute Read deny rules for credential files inside the project root. A run
     has no network, but it can post any text as an Asana comment, which clients can

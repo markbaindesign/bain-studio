@@ -104,6 +104,7 @@ class Decision(NamedTuple):
     sha: str = ""            # the branch tip that was reviewed
     passed: int = 0          # tests that passed
     paths: tuple = ()
+    mergeable: bool = True   # would Mark's yes be enough to merge it?
 
 
 def eligible(root: Path) -> bool:
@@ -200,21 +201,25 @@ def evaluate(root: Path, branch: str, lid: str, task_text: str, bot_written: boo
     sha = _out(root, "rev-parse", "--verify", f"refs/heads/{branch}")
     base = _out(root, "merge-base", "develop", sha)
     if base == sha:
-        return Decision(ASK, "the branch holds no work that develop does not already have")
-    paths = tuple(_out(root, "diff", "--name-only", "--no-renames", base, sha).splitlines())
-    gone = [p for p in _out(root, "diff", "--name-only", "--no-renames", "--diff-filter=D", base,
-                            sha).splitlines() if TEST_PATHS.search(p)]
+        return Decision(ASK, "the branch holds no work that develop does not already have",
+                        mergeable=False)
+    # -z: git quotes an unusual name otherwise, and a quoted one matches no pattern.
+    changed = lambda *f: tuple(p for p in _out(root, "diff", "--name-only", "--no-renames", "-z", *f,
+                                               base, sha).split("\0") if p)
+    paths = changed()
+    gone = [p for p in changed("--diff-filter=D") if TEST_PATHS.search(p)]
     at = dict(sha=sha, paths=paths)
 
     hits = (bot_worktree.client_data_hits(root, base, sha) if root.name in PUBLIC_REPOS
             else bot_worktree.guard_hits(root, base, sha))
     if hits:
-        return Decision(ASK, "the branch carries client data, so it must not merge as it is", **at)
+        return Decision(ASK, "the branch carries client data, so it must not merge as it is",
+                        mergeable=False, **at)
     # Read from develop, never the branch: a change does not choose its own tests.
     md = _git(root, "show", "develop:CLAUDE.md").stdout
     command = test_suite.command_for(md)
     if not command:
-        return Decision(ASK, "this repository has no tests to run", **at)
+        return Decision(ASK, "this repository has no tests to run", mergeable=False, **at)
 
     tmp = Path(tempfile.mkdtemp(prefix="auto-review-"))
     try:

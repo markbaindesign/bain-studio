@@ -599,3 +599,13 @@ def test_continued_branch_is_the_latest_bot_named_branch():
                c("BOT", "Answer: no branch here")]
     assert continued_branch(stories, "BOT") == "looper/20261125-0200"
     assert continued_branch([c("MARK", "looper/x")], "BOT") == ""
+
+
+@pytest.mark.parametrize("text,means", [
+    ("yes", "yes"), ("Yes, merge it.", "yes"), ("https://app.asana.com/0/1/ ok please", "yes"), ("go ahead", "yes"),
+    ("no", "no"), ("No, drop it", "no"), ("don't merge it", "no"), ("ok, don't merge it", "no"),
+    ("yes but change the colour", ""), ("not yet", ""), ("no idea what this is", ""), ("", ""),
+    ("is it ok?", "")])
+def test_only_a_bare_yes_or_no_is_an_answer(text, means):
+    from asana_webhook_logic import yes_or_no
+    assert yes_or_no(text) == means

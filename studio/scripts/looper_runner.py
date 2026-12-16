@@ -209,7 +209,7 @@ import auto_review  # noqa: E402
 import asana_webhook as listener  # noqa: E402  (its project map, history and trigger users)
 import bot_worktree  # noqa: E402
 import sync  # noqa: E402
-from asana_webhook_logic import dropbox_folder, hit_usage_limit, home_prefix  # noqa: E402
+from asana_webhook_logic import dropbox_folder, hit_usage_limit, home_prefix, yes_or_no  # noqa: E402
 
 ATTEMPTS = listener.LOOPER_ATTEMPTS     # the listener reads it, to keep off a task being worked
 # Finished work whose review could not be completed yet: usage limit, or develop busy.
@@ -315,6 +315,7 @@ def bot_queue() -> tuple[list, list]:
     wanted = {"SLT"} if TARGET == "SLT" else set(projects) - listener.QUEUES
     tried = {g: e if e.get("done") else e.get("last") or {} for g, e in read_attempts().items()}
     waiting = listener.queued_tasks()
+    held = set(read_pending())      # finished work: finish_pending has it, not the coder
     woken = listener._locked_json(listener.HISTORY)
     now = utc_now()
     ready, skipped = [], []
@@ -336,18 +337,10 @@ def bot_queue() -> tuple[list, list]:
             lid = listener.local_ids(projects[prefix]).get(t["gid"]) or f"{prefix}-{t['gid']}"
         # A project with no repository stays in: run_task answers with a Blocked
         # note, so the task is never left with the bot and no word said.
-        reason = task_skip_reason(t)
+        reason = "its review is not finished" if t["gid"] in held else task_skip_reason(t)
         if not reason:
-            stories = asana_get(f"/tasks/{t['gid']}/stories",
-                                {"opt_fields": STORY_FIELDS, "limit": 100})
-            rows = stories.get("data") or []
-            while stories.get("next_page"):
-                stories = asana_get(f"/tasks/{t['gid']}/stories",
-                                    {"opt_fields": STORY_FIELDS, "limit": 100,
-                                     "offset": stories["next_page"]["offset"]})
-                rows += stories.get("data") or []
             reason = thread_skip_reason(
-                t, rows, listener.TRIGGER_USERS, sync.BAINBOT_GID, USER_GID, now,
+                t, stories_of(t["gid"]), listener.TRIGGER_USERS, sync.BAINBOT_GID, USER_GID, now,
                 (tried.get(t["gid"]) or {}).get("at", ""),
                 (woken.get(t["gid"]) or {}).get("last_wake", ""),
                 (tried.get(t["gid"]) or {}).get("end", ""), t["gid"] in waiting)
@@ -638,12 +631,13 @@ def set_pending(gid: str, entry: dict | None) -> None:
 
 def settle(task, root: Path, wt: Path, workdir: Path, branch: str, name: str, run_id: str,
            dropbox: str, tries: int = 0, since: str = "",
-           fix_used: bool = False) -> str:
+           fix_used: bool = False, approved: str = "") -> str:
     """Have finished work reviewed, and act on the decision. The coder gets one
     chance to fix what comes back. Mark hears only what needs him.
 
     `since` is when the coding started. Anything Mark said after that outranks the
-    work, so nothing merges over it."""
+    work, so nothing merges over it. `approved` is his yes to a question an earlier
+    review asked, and then `since` is when he said it."""
     lid = task.local_id
     d = None
     # Written first and removed only once there is an outcome, so a run stopped
@@ -651,15 +645,13 @@ def settle(task, root: Path, wt: Path, workdir: Path, branch: str, name: str, ru
     entry = {"task": vars(task), "root": str(root), "wt": str(wt), "workdir": str(workdir),
              "branch": branch, "name": name, "dropbox": dropbox, "target": TARGET}
     since = since or (read_attempts().get(task.asana_id) or {}).get("at", "")
-    entry.update(since=since, tries=tries + 1, fix_used=fix_used)
+    entry.update(since=since, tries=tries + 1, fix_used=fix_used, approved=approved)
     set_pending(task.asana_id, entry)
     if tries >= MAX_REVIEW_TRIES:       # each earlier try died before it could say why
-        out = ask_mark(task, auto_review.Decision(auto_review.LATER, "the review died each time"), branch)
-        drop_pending(task.asana_id)
-        return out
+        return ask_mark(task, auto_review.Decision(auto_review.LATER, "the review died each time"), entry)
     try:
-        if tries and overtaken(task.asana_id, since):
-            return stand_aside(task, branch)
+        if (tries or approved) and overtaken(task.asana_id, since):
+            return stand_aside(task, entry)
         text = auto_review.task_text(task.asana_id)
         while True:
             if bot_worktree._git(wt, "status", "--porcelain").stdout.strip():
@@ -667,7 +659,7 @@ def settle(task, root: Path, wt: Path, workdir: Path, branch: str, name: str, ru
                                          ("There are uncommitted changes. Commit what belongs to "
                                           "the task and undo the rest.",))
             else:
-                d = auto_review.evaluate(root, branch, lid, text, bot_written=True)
+                d = auto_review.evaluate(root, branch, lid, text, bot_written=True, approved=approved)
             tlog("INFO", f"{lid} review: {d.kind} — {d.reason}")
             if d.kind != auto_review.FIX or fix_used:
                 break
@@ -682,8 +674,12 @@ def settle(task, root: Path, wt: Path, workdir: Path, branch: str, name: str, ru
                 break
             fix_used = entry["fix_used"] = True
             set_pending(task.asana_id, entry)
+        if d.kind == auto_review.MERGE and approved and auto_review.needs_practice(d.paths):
+            bad = auto_review.practice(root, d.commit)
+            if bad:
+                d = auto_review.Decision(auto_review.FIX, "the practice run failed", (bad,))
         if overtaken(task.asana_id, since):
-            return stand_aside(task, branch)
+            return stand_aside(task, entry)
         if d.kind == auto_review.MERGE and TARGET != "SLT":
             bad = auto_review.merge(root, branch, d)
             if bad:
@@ -697,43 +693,54 @@ def settle(task, root: Path, wt: Path, workdir: Path, branch: str, name: str, ru
         return "usage-limit" if "usage limit" in d.reason else OUTCOME_COMPLETE
 
     if d.kind == auto_review.MERGE:
-        out = finish_merged(task, root, wt, branch, d)
-    else:
-        out = ask_mark(task, d, branch)
-    drop_pending(task.asana_id)
-    return out
+        return finish_merged(task, root, wt, branch, d, entry)
+    return ask_mark(task, d, entry)
+
+
+def stories_of(gid: str) -> list:
+    rows, params = [], {"opt_fields": STORY_FIELDS, "limit": 100}
+    while True:
+        page = asana_get(f"/tasks/{gid}/stories", params)
+        rows += page.get("data") or []
+        if not page.get("next_page"):
+            return rows
+        params = dict(params, offset=page["next_page"]["offset"])
 
 
 def overtaken(gid: str, since: str) -> bool:
     """Has the task been closed, taken off the bot or spoken on by Mark or PmBot
-    since the coding started?"""
+    since the coding started, or since his yes?"""
     t = asana_get(f"/tasks/{gid}", {"opt_fields": "completed,assignee.gid"})["data"]
     if t.get("completed") or (t.get("assignee") or {}).get("gid") != sync.BAINBOT_GID:
         return True
-    params = {"opt_fields": STORY_FIELDS, "limit": 100}
-    while True:
-        page = asana_get(f"/tasks/{gid}/stories", params)
-        for s in page.get("data") or []:
-            if (s.get("resource_subtype") in ("comment_added", "assigned")
-                    and (s.get("created_by") or {}).get("gid") in listener.TRIGGER_USERS
-                    and (s.get("created_at") or "")[:19] > since[:19]):
-                return True
-        if not page.get("next_page"):
-            return False
-        params = dict(params, offset=page["next_page"]["offset"])
+    return any(s.get("resource_subtype") in ("comment_added", "assigned")
+               and (s.get("created_by") or {}).get("gid") in listener.TRIGGER_USERS
+               and (s.get("created_at") or "")[:19] > since[:19] for s in stories_of(gid))
 
 
-def stand_aside(task, branch: str) -> str:
+def say(task, entry: dict, note: str, asked: bool = False) -> None:
+    """Post the note that ends a review, and only then let go of the work. Until it
+    is posted the entry stays, so finished work never sits unmentioned; a question
+    stays too, for Mark's answer."""
+    if post_note(task.asana_id, note):
+        set_pending(task.asana_id, dict(entry, note="", asked=utc_now().strftime("%Y-%m-%dT%H:%M:%SZ"))
+                    if asked else None)
+    else:
+        set_pending(task.asana_id, dict(entry, note=note, question=asked))
+        tlog("WARNING", f"{task.local_id} note not posted; it is tried again in the next window")
+
+
+def stand_aside(task, entry: dict) -> str:
     """Leave the work on its branch, unmerged. A comment is picked up as any other
     is: by the listener, which continues from that branch, or with the listener
     down by the next window, which starts again from develop."""
+    branch = entry["branch"]
     tlog("INFO", f"{task.local_id} changed in Asana since the work began — not merged, kept on {branch}")
-    drop_pending(task.asana_id)
-    post_note(task.asana_id, f"The work so far is kept and not merged: the task changed meanwhile || Where: {branch}")
+    say(task, entry, f"The work so far is kept and not merged: the task changed meanwhile || Where: {branch}")
     return OUTCOME_COMPLETE
 
 
-def finish_merged(task, root: Path, wt: Path, branch: str, d) -> str:
+def finish_merged(task, root: Path, wt: Path, branch: str, d, entry: dict) -> str:
     practice = TARGET == "SLT"
     bot_worktree._git(root, "worktree", "remove", str(wt))
     # -d refuses a branch that is not merged; the sandbox's never is.
@@ -744,51 +751,97 @@ def finish_merged(task, root: Path, wt: Path, branch: str, d) -> str:
     reason = (f"practice run: reviewed by a separate session, {d.passed} tests pass"
               if practice else auto_review.merged_reason(d))
     try:
+        if entry.get("approved"):
+            sync.clear_action_pending(task.asana_id)    # he has answered
         sync.complete_task(task.asana_id, reason)
+        drop_pending(task.asana_id)
     except Exception as e:
         tlog("WARNING", f"{task.local_id} merged but not ticked off: {e}")
-        post_note(task.asana_id, "@mark Review: close this task, or say what is left || "
-                                 "The work is merged; its subtasks or an earlier question are still open")
+        say(task, entry, "@mark Review: close this task, or say what is left || "
+                         "The work is merged; its subtasks or an earlier question are still open")
     return OUTCOME_COMPLETE
 
 
-def ask_mark(task, d, branch: str) -> str:
-    """One plain question on the task. The findings stay in the log."""
+def ask_mark(task, d, entry: dict) -> str:
+    """One plain question on the task. The findings stay in the log. Where a yes is
+    enough to merge the work, finish_pending acts on his answer."""
+    question = d.kind == auto_review.ASK and d.mergeable
     if d.kind == auto_review.FIX:
-        ask, why = "say whether to keep this task", f"Two tries did not pass review: {d.reason}"
+        ask, why = "say what to change, or close this task", f"The work did not pass review: {d.reason}"
     elif d.kind == auto_review.LATER:
         ask, why = "ask a session to finish the review of this work", "The automatic review kept failing"
+    elif not question:
+        ask, why = "look at this work with a session, then merge it or close it", f"It cannot merge itself: {d.reason}"
     elif d.reason.endswith("?"):
-        ask, why = d.reason, d.summary
+        ask, why = d.reason, f"Answer yes to merge it, or no. {d.summary}"
     else:
-        ask, why = "say yes or no to merging this work", f"It needs you because {d.reason}"
-    note = f"@mark Review: {ask}" + (f" || {why}" if why else "")
+        ask, why = "answer yes to merge this work, or no", f"It needs you because {d.reason}"
+    note = f"@mark Review: {ask} || {why}"
     if sync.validate_progress_note(note):   # the reviewer's wording broke a comment rule
-        note = ("@mark Review: say yes or no to merging this work || "
-                "The reviewer has a question for you; a session can show it")
+        note = ("@mark Review: " + ("answer yes to merge this work, or no" if question else
+                                    "look at this work with a session") +
+                " || The reviewer has a question; a session can show it in full")
+        tlog("INFO", f"{task.local_id} question: {d.reason}")
     if TARGET == "SLT":
         note = note.replace("@mark ", "", 1)
-    post_note(task.asana_id, f"{note} || Where: {branch} · ~/logs/task-looper.log")
-    set_status(task, "Review")
     for f in d.findings:
         tlog("INFO", f"{task.local_id} finding: {f[:1500]}")
+    say(task, entry, f"{note} || Where: {entry['branch']} · ~/logs/task-looper.log", asked=question)
+    set_status(task, "Review")
     return OUTCOME_COMPLETE
+
+
+def marks_answer(gid: str, asked: str) -> tuple:
+    """(answer, when) to a question the looper asked: "yes", "no", "other" for
+    anything else he said or did, "" while he has not."""
+    t = asana_get(f"/tasks/{gid}", {"opt_fields": "completed,assignee.gid"})["data"]
+    if t.get("completed") or (t.get("assignee") or {}).get("gid") != sync.BAINBOT_GID:
+        return "other", ""
+    said = [s for s in stories_of(gid) if s.get("resource_subtype") in ("comment_added", "assigned")
+            and (s.get("created_by") or {}).get("gid") in listener.TRIGGER_USERS
+            and (s.get("created_at") or "")[:19] >= asked[:19]]
+    if not said:
+        return "", ""
+    last = said[-1]
+    # Only Mark's own word approves anything.
+    plain = (yes_or_no(last.get("text") or "") if last.get("resource_subtype") == "comment_added"
+             and (last.get("created_by") or {}).get("gid") == USER_GID else "")
+    return plain or "other", last["created_at"]
 
 
 def finish_pending(run_id: str) -> bool:
-    """Take up the reviews an earlier window could not finish. False when the
-    usage limit is reached again."""
+    """Take up what an earlier window could not finish: a review cut short, a note
+    that was not posted, Mark's answer. False when the usage limit is reached again."""
     for gid, p in read_pending().items():
         if p.get("target") != TARGET:
             continue
         task = BotTask(**p["task"])
-        tlog("INFO", f"{task.local_id} review taken up again (try {p['tries'] + 1})")
+        if p.get("note"):
+            say(task, p, p["note"], asked=p.get("question", False))
+            continue
+        approved, tries, since = p.get("approved", ""), p["tries"], p.get("since", "")
+        if p.get("asked"):
+            answer, at = marks_answer(gid, p["asked"])
+            if answer == "":
+                continue
+            tlog("INFO", f"{task.local_id} Mark's answer: {answer}")
+            if answer == "no":
+                record_attempt(gid, False)      # answered: not a reason to start again
+                record_attempt(gid, True)
+                say(task, p, f"Not merged. The work is kept || Where: {p['branch']}")
+                continue
+            if answer == "other":
+                drop_pending(gid)   # new instructions, for the listener or the queue
+                continue
+            approved, tries, since = "yes", 0, at
+        tlog("INFO", f"{task.local_id} review taken up again (try {tries + 1})")
         if not (read_attempts().get(gid) or {}).get("done"):
             record_attempt(gid, True)   # killed in the review: the coding itself was finished
         record_attempt(gid, False)      # the listener keeps off it, as during any run
+        p = dict(p, asked="")
         outcome = settle(task, Path(p["root"]), Path(p["wt"]), Path(p["workdir"]), p["branch"],
-                         p["name"], run_id, p["dropbox"], p["tries"], p.get("since", ""),
-                         p.get("fix_used", False))
+                         p["name"], run_id, p["dropbox"], tries, since, p.get("fix_used", False),
+                         approved)
         # Back to the run that did the work: a comment made since then is still unread.
         record_attempt(gid, None)
         if outcome == "usage-limit":
