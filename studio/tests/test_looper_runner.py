@@ -252,7 +252,9 @@ def asana(env, monkeypatch):
     monkeypatch.setattr(lr.sync, "SHARED_FIELD_GID", "lid_f")
     monkeypatch.setattr(lr, "USER_GID", "1")
     monkeypatch.setattr(lr.listener, "TRIGGER_USERS", {"1"})
+    monkeypatch.setattr(lr.listener, "STATE", env[5])
     monkeypatch.setattr(lr.listener, "HISTORY", env[5] / "history.json")
+    monkeypatch.setattr(lr.listener, "PENDING", env[5] / "pending.json")
     monkeypatch.setattr(lr.listener, "project_map", lambda: {
         p: NS(gid=g, ids_file=env[5] / "none.json")
         for p, g in {"BD": "P1", "SL": "Q", "SLT": "T"}.items()})
@@ -348,6 +350,38 @@ def test_a_backlog_assigned_to_the_bot_starts_nothing(env, monkeypatch):
     assert worked == [] and sent == ["high"]
 
 
+def test_a_backlog_given_to_the_bot_mid_window_stops_it(env, monkeypatch):
+    lr = env[0]
+    reads = [[task("BD-1", "1")], [task(f"BD-{i}", str(i)) for i in range(2, lr.MAX_QUEUE + 4)]]
+    worked = window(lr, monkeypatch, [])
+    monkeypatch.setattr(lr, "bot_queue", lambda: (reads.pop(0), []))
+    monkeypatch.setattr(lr, "work_task", lambda t, r: worked.append(t.local_id) or "COMPLETE")
+    lr.run_window("test")
+    assert worked == ["BD-1"]
+
+
+def test_one_slow_answer_from_asana_does_not_end_the_window(env, monkeypatch):
+    lr = env[0]
+    answers = [TimeoutError("slow"), {"data": []}]
+
+    def get(path, params=None):
+        a = answers.pop(0)
+        if isinstance(a, Exception):
+            raise a
+        return a
+    monkeypatch.setattr(lr.sync, "_get", get)
+    monkeypatch.setattr(lr.time, "sleep", lambda s: None)
+    assert lr.assigned_tasks() == []
+
+
+def test_the_sandbox_runner_does_not_bury_the_other_queues_live_task(env, monkeypatch):
+    lr = env[0]
+    lr.record_attempt("1001", False)
+    lr.record_attempt("1001", False)
+    monkeypatch.setattr(lr, "TARGET", "SLT")
+    assert lr.dead_runs(lr.read_attempts()) == []
+
+
 def test_worktree_starts_from_a_named_branch(tmp_path):
     import subprocess
     import bot_worktree
@@ -362,3 +396,112 @@ def test_worktree_starts_from_a_named_branch(tmp_path):
     assert (wt / "b").exists()
     wt2, _ = bot_worktree.ensure_worktree(repo, tmp_path / "wt2", "bot/T-2", start="looper/missing")
     assert not (wt2 / "b").exists()
+
+
+# ---------------------------------------------------------------------------
+# Review and merge of the studio's own work (BSTD-963)
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def reviewed(env, monkeypatch):
+    """The env repo as one whose work merges itself, with a scripted reviewer."""
+    lr, root, git, argv_file, calls, tmp = env
+    git("stash", "-q")      # Mark's edit in the fixture is not the point here
+    ar = lr.auto_review
+    monkeypatch.setattr(ar, "AUTO_REPOS", {root.name})
+    monkeypatch.setattr(ar, "task_text", lambda gid: "task")
+    monkeypatch.setattr(lr, "PENDING", tmp / "state" / "pending.json")
+    monkeypatch.setattr(lr, "STUDIO", tmp)
+    done = []
+    monkeypatch.setattr(lr.sync, "complete_task", lambda gid, reason: done.append((gid, reason)))
+    decisions, merged = [], []
+
+    def evaluate(root, branch, lid, text, bot_written):
+        assert bot_written
+        kind, reason, *rest = decisions.pop(0)
+        return ar.Decision(kind, reason, *rest)
+    monkeypatch.setattr(ar, "evaluate", evaluate)
+    monkeypatch.setattr(ar, "merge", lambda root, branch, d: merged.append(branch) or "")
+    for k, v in {"FAKE_WORK": "commit", "FAKE_OUTCOME": "COMPLETE", "FAKE_LID": "BD-7"}.items():
+        monkeypatch.setenv(k, v)
+    return type("R", (), dict(lr=lr, ar=ar, calls=calls, done=done, decisions=decisions, merged=merged,
+                              argv=argv_file, git=staticmethod(git)))
+
+
+def test_passing_work_is_merged_and_ticked_off_without_mark(reviewed):
+    r = reviewed
+    r.decisions += [(r.ar.MERGE, "ok")]
+    assert r.lr.work_task(task("BD-7"), "RUN") == "COMPLETE"
+    assert r.merged and r.done[0][0] == "1001" and r.calls["notes"] == []
+    assert r.calls["status"][-1] == ("BD-7", "Done")
+
+
+def test_the_coder_is_told_to_post_nothing_only_where_work_is_reviewed(reviewed, monkeypatch):
+    r = reviewed
+    r.decisions += [(r.ar.MERGE, "ok")]
+    r.lr.work_task(task("BD-7"), "RUN")
+    assert "post NO comment" in r.argv.read_text()
+    monkeypatch.setattr(r.ar, "AUTO_REPOS", set())
+    r.lr.work_task(task("BD-7", "1002"), "RUN2")
+    assert "post NO comment" not in r.argv.read_text() and len(r.merged) == 1
+
+
+def test_sent_back_once_then_merged(reviewed):
+    r = reviewed
+    r.decisions += [(r.ar.FIX, "bad", ("f.py: breaks on empty",)), (r.ar.MERGE, "ok")]
+    r.lr.work_task(task("BD-7"), "RUN")
+    assert "f.py: breaks on empty" in r.argv.read_text()      # the second session got the findings
+    assert r.merged and r.calls["notes"] == []
+
+
+def test_sent_back_twice_becomes_one_question(reviewed):
+    r = reviewed
+    r.decisions += [(r.ar.FIX, "bad", ("x",)), (r.ar.FIX, "still bad", ("y",))]
+    r.lr.work_task(task("BD-7"), "RUN")
+    assert not r.merged and not r.done and len(r.calls["notes"]) == 1
+    assert r.calls["notes"][0][1].startswith("@mark Review:")
+
+
+@pytest.mark.parametrize("reason", ["it deletes tests", "Should this send email?",
+                                    "Is studio/x.py on feature/y right at https://example.com?"])
+def test_a_question_for_mark_always_fits_the_comment_rules(reviewed, reason):
+    r = reviewed
+    r.decisions += [(r.ar.ASK, reason)]
+    r.lr.work_task(task("BD-7"), "RUN")
+    note = r.calls["notes"][0][1]
+    assert r.lr.sync.validate_progress_note(note) == "" and not r.merged
+
+
+def test_a_review_that_cannot_finish_waits_for_the_next_window(reviewed, monkeypatch):
+    r = reviewed
+    r.decisions += [(r.ar.LATER, "the reviewer hit the usage limit")]
+    assert r.lr.work_task(task("BD-7"), "RUN") == "usage-limit"
+    assert r.lr.read_attempts()["1001"]["done"] is True       # the coding is not done twice
+    assert list(r.lr.read_pending()) == ["1001"] and r.calls["notes"] == []
+    r.decisions += [(r.ar.MERGE, "ok")]
+    assert r.lr.finish_pending("RUN2") and r.merged and r.lr.read_pending() == {}
+
+
+def test_a_review_that_keeps_failing_is_reported(reviewed):
+    r = reviewed
+    r.decisions += [(r.ar.LATER, "no verdict")] * 3
+    r.lr.work_task(task("BD-7"), "RUN")
+    r.lr.finish_pending("RUN2")
+    r.lr.finish_pending("RUN3")
+    assert len(r.calls["notes"]) == 1 and r.lr.read_pending() == {}
+
+
+def test_a_crash_in_the_review_keeps_the_work(reviewed, monkeypatch):
+    r = reviewed
+    monkeypatch.setattr(r.ar, "evaluate", lambda *a, **k: 1 / 0)
+    r.lr.work_task(task("BD-7"), "RUN")
+    assert list(r.lr.read_pending()) == ["1001"]
+
+
+def test_the_sandbox_reviews_but_never_merges(reviewed, monkeypatch):
+    r = reviewed
+    monkeypatch.setattr(r.lr, "TARGET", "SLT")
+    r.decisions += [(r.ar.MERGE, "ok")]
+    r.lr.work_task(task("BD-7"), "RUN")
+    assert r.merged == [] and r.done and "practice run" in r.done[0][1]
+    assert "looper/" not in r.git("branch")

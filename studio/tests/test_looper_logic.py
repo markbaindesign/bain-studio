@@ -179,9 +179,29 @@ def test_assigning_a_task_to_the_bot_is_enough():
 def test_a_client_never_starts_a_run():
     assert thread([], creator=CLIENT) == "not assigned by Mark or the studio"
     assert thread([assigned(CLIENT, "2026-12-15T10:00:00.000Z")]) == "not assigned by Mark or the studio"
+    # An old comment of Mark's does not vouch for a client's later assignment.
+    asked = comment(MARK, "2026-10-05T10:00:00.000Z", "Could you send the photos?")
+    theirs = assigned(CLIENT, "2026-12-15T10:00:00.000Z")
+    assert thread([asked, theirs]) == "not assigned by Mark or the studio"
+    assert thread([asked, theirs, comment(MARK, "2026-12-15T11:00:00.000Z")]) == ""
     given = assigned(MARK, "2026-12-10T10:00:00.000Z")
     review = comment(BOT, "2026-12-11T10:00:00.000Z", "Review: look")
     assert thread([given, review, comment(CLIENT, "2026-12-12T10:00:00.000Z")]) == "handed back to Mark"
+
+
+def test_a_task_waiting_with_the_listener_is_left_to_it():
+    given = assigned(MARK, "2026-12-15T10:00:00.000Z")
+    assert thread([given], listener_queued=True) == "waiting its turn with the listener"
+
+
+def test_a_comment_made_during_the_run_is_not_answered_by_its_closing_note():
+    given = assigned(MARK, "2026-12-14T10:00:00.000Z")
+    during = comment(MARK, "2026-12-15T10:10:00.000Z", "do the footer as well")
+    note = comment(BOT, "2026-12-15T10:20:00.000Z", "Review: look")
+    run = dict(attempted="2026-12-15T10:00:00Z", finished="2026-12-15T10:21:00Z")
+    assert thread([given, during, note], **run) == ""
+    assert thread([given, note], **run) == "handed back to Mark"
+    assert thread([given, during, note], listener_wake="2026-12-15T10:11:00Z", **run) == "handed back to Mark"
 
 
 @pytest.mark.parametrize("note", [
