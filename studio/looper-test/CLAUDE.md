@@ -24,4 +24,4 @@ PRESERVE_FOREIGN_IDS: false
 2. Attach the existing workspace-level **Looper Status** custom field to this project
    (Add Field → search for "Looper Status" → attach existing, don't create new).
 3. Run `python3 studio/sync.py --setup --project SLT` to wire Local ID / Last Synced fields.
-4. Add a few SLT tasks with Looper Status = Queue to exercise a test run.
+4. Assign a few SLT tasks to DevBot to exercise a test run.

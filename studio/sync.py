@@ -507,6 +507,18 @@ def mark_action_pending(task_gid: str, summary: str, task: dict = None, dry_run=
     return True
 
 
+def clear_action_pending(task_gid: str) -> None:
+    """Take "Waiting on Mark" off one task now that he has answered, rather than at
+    the next full sync. Never raises."""
+    tag = action_tag_gid(create=False)
+    if not tag:
+        return
+    try:
+        _post(f"/tasks/{task_gid}/removeTag", {"data": {"tag": tag}})
+    except Exception as e:
+        log.warning(f"    Could not take '{ACTION_TAG_NAME}' off {task_gid} ({e})")
+
+
 def action_marker_stale(task: dict, stories: list, user_gid: str, bot_gids: set) -> bool:
     """Has the action behind a "Waiting on Mark" tag been taken? True when the
     task is completed, or Mark has commented since the bot's last comment."""
@@ -2849,6 +2861,30 @@ def update_task(task_gid: str, name: str = None, notes: str = None,
     log.info(f"  Task {task_gid} updated: {', '.join(sorted(data))}")
 
 
+def set_looper_status(task_gid: str, status: str) -> bool:
+    """Set one task's Looper Status directly, without a project sync.
+
+    Returns False when the task's projects do not carry the field, which most do
+    not. Raises when Asana refuses the write or its reply shows another value, so
+    a caller never takes a lost status for a saved one. The mirrors pick the
+    change up on their next sync, because the write makes Asana's copy newer.
+    """
+    fields = _get(f"/tasks/{task_gid}", {"opt_fields": "custom_fields.gid"})["data"].get("custom_fields") or []
+    if not LOOPER_STATUS_FIELD_GID or not any(f.get("gid") == LOOPER_STATUS_FIELD_GID for f in fields):
+        return False
+    option = _get_looper_status_option_gid(status)
+    if not option:
+        raise ValueError(f"Looper Status has no option {status!r}")
+    _put(f"/tasks/{task_gid}", {"data": {"custom_fields": {LOOPER_STATUS_FIELD_GID: option}}})
+    after = _get(f"/tasks/{task_gid}",
+                 {"opt_fields": "custom_fields.gid,custom_fields.enum_value.gid"})["data"]
+    now = next((((f.get("enum_value") or {}).get("gid")) for f in after.get("custom_fields") or []
+                if f.get("gid") == LOOPER_STATUS_FIELD_GID), None)
+    if now != option:
+        raise RuntimeError(f"Asana still shows another Looper Status on {task_gid}")
+    return True
+
+
 def create_subtasks(parent_gid: str, names: list, dry_run: bool = False) -> list:
     """
     Create subtasks under an existing Asana task via bainbot, in the order given.
@@ -2875,8 +2911,8 @@ def create_subtasks(parent_gid: str, names: list, dry_run: bool = False) -> list
 def add_to_project(task_gid: str, proj: "ProjectConfig", dry_run: bool = False) -> bool:
     """Add an existing task to a second project (multi-home it), via bainbot.
 
-    This is how a task joins the Studio Looper queue: it keeps its home project
-    and local ID, and the next sync of SL gives it a Looper Status of Queue.
+    It keeps its home project and local ID. This no longer queues a task for the
+    looper, which works whatever is assigned to the bot (ADR 009).
     Returns False when the task is already in that project.
     """
     task = _get(f"/tasks/{task_gid}", {"opt_fields": "name,memberships.project.gid"})["data"]
@@ -2968,7 +3004,9 @@ def create_task_full(proj: ProjectConfig, name: str, section_name: str = "NEXT U
     Create a task in Asana, assign a local ID, place it in the correct section,
     and append it to the local mirror. Returns the local ID (e.g. NORE-042).
 
-    assignee defaults to BainBot. depends_on is the GID of a task the new one
+    The task is unassigned unless assignee names somebody. Assigning it to the
+    bot means the looper works it in its next window (ADR 009), so that is said
+    on purpose (--task-assignee bot), never by default. depends_on is the GID of a task the new one
     blocks; if linking it fails, the task exists but this raises.
 
     follow_up_of is (gid, label) of the task this one follows up. The new
@@ -2991,15 +3029,16 @@ def create_task_full(proj: ProjectConfig, name: str, section_name: str = "NEXT U
         raise ValueError(f"Section '{section_name_upper}' not found in {proj.prefix}. Available: {available}")
 
     # 2. Create in Asana
-    assignee_gid = assignee or BAINBOT_GID
+    assignee_gid = assignee
     payload = {
         "data": {
             "name": name,
             "projects": [proj.gid],
             "workspace": WORKSPACE_GID,
-            "assignee": assignee_gid,
         }
     }
+    if assignee_gid:
+        payload["data"]["assignee"] = assignee_gid
     if follow_up_of:
         # html_notes, not notes: only rich text can carry a task link. The link
         # markup matches _link_task_ids, so the label stays visible as the ID.
@@ -3021,7 +3060,7 @@ def create_task_full(proj: ProjectConfig, name: str, section_name: str = "NEXT U
 
     if dry_run:
         log.info(f"  [DRY-RUN] Would create task: {name!r} in {proj.prefix}/{section_name_upper}, "
-                 f"assigned to {assignee_gid}"
+                 f"{f'assigned to {assignee_gid}' if assignee_gid else 'unassigned'}"
                  + (f", blocking {depends_on}" if depends_on else "")
                  + (f", following up {follow_up_of[1]}" if follow_up_of else "")
                  + (f", with {'; '.join(field_labels)}" if field_labels else ""))
@@ -3074,7 +3113,9 @@ def create_task_full(proj: ProjectConfig, name: str, section_name: str = "NEXT U
     if follow_up_of:
         restamp_after_own_write(proj, follow_up_of[0], follow_up_of[1], before_fu)
 
-    if assignee_gid == BAINBOT_GID:
+    if not assignee_gid:
+        assignee_name = ""
+    elif assignee_gid == BAINBOT_GID:
         assignee_name = ASSIGNEE_NAME
     else:
         try:
@@ -3093,8 +3134,8 @@ def create_task_full(proj: ProjectConfig, name: str, section_name: str = "NEXT U
         f"- **Section:** {section_name_upper}",
         f"- **Due:** {due if due else 'none'}",
         f"- **Start:** none",
-        f"- **Assignee:** {assignee_name} ({assignee_gid})",
-        f"- **Assignee Status:** inbox",
+        f"- **Assignee:** {f'{assignee_name} ({assignee_gid})' if assignee_gid else 'none'}",
+        f"- **Assignee Status:** {'inbox' if assignee_gid else 'none'}",
         f"- **Tags:** none",
         f"- **Followers:** none",
         f"- **Dependencies:** none",
@@ -3420,8 +3461,9 @@ def main():
     parser.add_argument("--task-due", metavar="YYYY-MM-DD", default="",
                         help="Due date for the new task (optional)")
     parser.add_argument("--task-assignee", metavar="GID", default="",
-                        help="Assignee GID for --create-task (default: BainBot). "
-                             "Use 'me' for ASANA_USER_GID")
+                        help="Assignee GID for --create-task (default: nobody). 'me' is "
+                             "ASANA_USER_GID; 'bot' gives it to DevBot, which means the "
+                             "looper works it in its next window")
     parser.add_argument("--task-depends-on", metavar="GID", default="",
                         help="GID of the task this new task unblocks (optional)")
     parser.add_argument("--task-field", metavar="NAME=VALUE", action="append", default=[],
@@ -3436,8 +3478,7 @@ def main():
                              "and --project defaults to that task's project")
     parser.add_argument("--add-to-project", metavar="PREFIX", default="",
                         help="Add the task(s) given with --task-gid to another project, "
-                             "keeping their home project: --add-to-project SL queues them "
-                             "for the looper. --task-gid takes local IDs, GIDs or URLs, "
+                             "keeping their home project. --task-gid takes local IDs, GIDs or URLs, "
                              "comma-separated")
     parser.add_argument("--update-task", action="store_true",
                         help="Update an existing task's name and/or notes "
@@ -3647,6 +3688,8 @@ def main():
             if not USER_GID:
                 parser.error("--task-assignee me needs ASANA_USER_GID in studio/.env")
             assignee = USER_GID
+        elif assignee == "bot":
+            assignee = BAINBOT_GID
         try:
             lid = create_task_full(
                 proj=proj,

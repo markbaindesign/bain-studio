@@ -72,9 +72,47 @@ works a task in its own session. This supersedes the **Driver** and **Git** bull
 branch is now per task, and nothing is checked out in the project) and makes the stop hook and
 the state file's role in driving the loop obsolete.
 
+**2026-12-16 (BSTD-959): the queue is whatever is assigned to the bot.** Mark's decision. Tasks
+assigned to DevBot were never worked: the looper read only the SL project, and a task had to be
+added to it by hand. Sessions also assigned every new task to the bot by default, so 663 open tasks
+sat with it, and an assignment meant nothing. Now:
+
+- The runner reads DevBot's open tasks from Asana, in every registered project. No second project,
+  and no status to set. This supersedes the **Queue** bullet above. SL still exists, but being in it
+  has no effect.
+- A task is worked when nothing has been handed back since it was last given to the bot. It is given
+  by an assignment from Mark, PmBot or the bot itself (a session handing it over), or by a comment
+  from Mark or PmBot. An assignment or comment by anyone else, a client included, starts nothing,
+  and a comment made before such an assignment does not vouch for it.
+- The listener and the looper never work one task at once: each can see what the other holds.
+- What the looper has tried is kept in `$XDG_STATE_HOME/bain-studio/looper/attempts.json`. Looper
+  Status cannot hold it: 595 of the 663 tasks were in projects without the field.
+- Looper Status is for people to read. The runner writes it straight to the task and checks Asana's
+  reply. Through the mirror it was lost whenever the task had changed in Asana shortly before, by the
+  session's comment or the runner's own previous write: the sync took Asana's copy as newer, and the
+  task was worked again in the next window.
+- `sync.py --create-task` leaves a task unassigned unless told otherwise; `--task-assignee bot` gives
+  it to the bot on purpose.
+- More than 40 ready tasks (`LOOPER_MAX_QUEUE`) starts none and notifies Mark: that is a backlog
+  assigned in bulk, not 40 requests.
+
+**2026-12-16 (BSTD-963): the studio's own code merges without Mark.** His decision: his reviews were
+the bottleneck. A separate session reviews the looper's finished work, the suite runs on the merged
+result, and a script merges it into `develop` and ticks the task off.
+
+- The reviewer never sees the coder's reasoning and runs on another model. It can only read.
+- The script decides, not the reviewer's words: its checks default to asking Mark.
+- A bot's change to its own limits always goes to him, reviewed and tested.
+- No pull requests: he works alone, and they would be one more inbox.
+- Nothing is pushed or released. The looper and listener run from the ops checkout, so a merge
+  reaches them only at a release. `sync.py` and the hooks are used from the development checkout, so a
+  merge reaches those at once.
+
+How it works: [auto-review](../utilities/auto-review.md).
+
 ## Consequences
 
 - One queue, one set of rules, one place to harden.
 - `/task-looper` still resolves but only redirects - muscle memory gets a pointer, not a run.
-- Per-project targeted runs are expressed by queueing only that project's tasks in SL,
+- Per-project targeted runs are expressed by assigning only that project's tasks to the bot,
   not by a separate skill.

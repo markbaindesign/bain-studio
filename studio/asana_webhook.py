@@ -94,6 +94,7 @@ from asana_webhook_logic import (  # noqa: E402
     task_is_for_bot,
     unanswered,
     verify_signature,
+    yes_or_no,
 )
 from asana_webhook_logic import looper_claimed, nightly_wakes  # noqa: E402  (nightly sweep)
 
@@ -126,6 +127,10 @@ SECRETS = STATE / "secrets.json"
 HISTORY = STATE / "history.json"
 WATCH = STATE / "watch.json"
 INBOX = STATE / "inbox.json"
+PENDING = STATE / "pending.json"   # tasks waiting for a free slot, for the looper to leave alone
+PENDING_STALE_S = 3 * 60 * 60     # older than this the listener has died or lost it
+LOOPER_REVIEWS = STATE.parent / "looper" / "pending-reviews.json"   # likewise
+LOOPER_ATTEMPTS = STATE.parent / "looper" / "attempts.json"   # written by looper_runner.py
 INBOX_INTERVAL_S = 180     # how often the inbox poll looks at DevBot's tasks
 INBOX_OVERLAP_S = 600      # search lags behind writes; each poll reaches back this far
 INBOX_FIRST_S = 3600       # the first poll after switching on looks back an hour
@@ -487,9 +492,59 @@ def _tail(path: Path, n: int = 4000) -> str:
         return ""
 
 
+def queued_tasks() -> set:
+    """Tasks the listener has accepted but not started, read by the looper."""
+    now = time.time()
+    return {g for g, at in _locked_json(PENDING).items() if now - at < PENDING_STALE_S}
+
+
+def looper_attempt(gid: str) -> dict:
+    """The looper's last run on a task: {"at", "end", "done", "target"}, or {}."""
+    try:
+        return json.loads(LOOPER_ATTEMPTS.read_text()).get(gid) or {}
+    except (OSError, ValueError):
+        return {}
+
+
+def said_since(gid: str, at: str) -> bool:
+    """Has Mark or PmBot commented on or assigned the task since `at`? True when
+    Asana cannot say: a run too many is better than an answer too few."""
+    # Not sync.fetch_stories: it returns the oldest pages when a later one fails.
+    params = {"opt_fields": "resource_subtype,created_by.gid,created_at", "limit": 100}
+    try:
+        while True:
+            page = sync._get(f"/tasks/{gid}/stories", params)
+            if any(s.get("resource_subtype") in ("comment_added", "assigned")
+                   and (s.get("created_by") or {}).get("gid") in TRIGGER_USERS
+                   and (s.get("created_at") or "")[:19] > at[:19] for s in page.get("data") or []):
+                return True
+            if not page.get("next_page"):
+                return False
+            params = dict(params, offset=page["next_page"]["offset"])
+    except Exception:
+        return True
+
+
+def answers_looper(gid: str) -> bool:
+    """Is Mark's latest word on this task a bare yes or no to a question the looper
+    asked about finished work? The looper acts on that in its next window; a run
+    here could not merge anything."""
+    try:
+        asked = (json.loads(LOOPER_REVIEWS.read_text()).get(gid) or {}).get("asked")
+        if not asked:
+            return False
+        said = [s for s in sync.fetch_stories(gid) if s.get("resource_subtype") == "comment_added"
+                and (s.get("created_by") or {}).get("gid") in TRIGGER_USERS
+                and (s.get("created_at") or "")[:19] >= asked[:19]]
+    except (OSError, ValueError):
+        return False
+    return bool(said) and bool(yes_or_no(said[-1].get("text") or ""))
+
+
 class Worker:
     def __init__(self):
         self.pending: dict = {}   # task gid -> {"prefix": str, "last": ts}
+        self.saved = None         # what PENDING holds; None: not written yet
         self.running: dict = {}   # task gid -> dict(proc, started, out, log, prefix, wt, branch)
 
     def loop(self) -> None:
@@ -539,9 +594,11 @@ class Worker:
         self._reap()
         self._expire(watched())   # re-read: activity queued above counts
 
+        self._leave_to_looper()
         now = time.time()
         settled = [g for g, p in sorted(self.pending.items(), key=lambda kv: kv[1]["last"])
-                   if now - p["last"] >= DEBOUNCE_S and (p["prefix"] in watch or p.get("inbox"))]
+                   if now - p["last"] >= DEBOUNCE_S and (p["prefix"] in watch or p.get("inbox"))
+                   and not p.get("held")]
         running = {g: r["prefix"] for g, r in self.running.items()}
         for gid in launchable(settled, running, {g: self.pending[g]["prefix"] for g in settled},
                               MAX_RUNS_PER_PROJECT, MAX_RUNS_TOTAL):
@@ -551,6 +608,32 @@ class Worker:
             except Exception as ex:
                 log(f"LAUNCH {prefix} {gid} failed: {ex!r}")
                 _notify(f"Could not start the bot on a {prefix} task: {ex}", prefix)
+        self._save_pending()
+
+    def _leave_to_looper(self) -> None:
+        """Never two sessions on one task. A task the looper is working waits until
+        it is done. Then it is dropped if that run read everything there was: it
+        began after the task was queued here, or nothing was said since it began."""
+        for gid, p in list(self.pending.items()):
+            a = looper_attempt(gid)
+            waited = p.get("held")
+            p["held"] = bool(a) and not a.get("done") and looper_running(a.get("target", "SL"))
+            if a.get("done") and (_epoch(a.get("at", "")) > p["last"]
+                                  or waited and not said_since(gid, a.get("at", ""))):
+                del self.pending[gid]
+                log(f"DROPPED {p['prefix']} {gid}: the looper has worked it since")
+            elif not p.get("checked") and time.time() - p["last"] >= DEBOUNCE_S:
+                p["checked"] = True
+                if answers_looper(gid):
+                    del self.pending[gid]
+                    log(f"DROPPED {p['prefix']} {gid}: an answer for the looper's next window")
+        self._save_pending()
+
+    def _save_pending(self) -> None:
+        now = {g: p["last"] for g, p in self.pending.items()}
+        if now != self.saved:
+            _locked_json(PENDING, lambda d: (d.clear(), d.update(now)))
+            self.saved = now
 
     def _session_watch(self, item: dict) -> bool:
         """A session opened in a project nobody is watching: start the watch (which
@@ -887,6 +970,7 @@ def catchup() -> None:
 # The looper runner's lock (studio/scripts/looper_runner.py). Read, never written:
 # a runner that finds it held exits, and the 02:00 window would be lost.
 LOOPER_LOCK = Path("/tmp/studio-looper/runner.lock")
+SANDBOX_LOCK = Path("/tmp/studio-looper/runner-SLT.lock")
 # Only triggers from the last week count, so a stale thread is not revived.
 NIGHTLY_LOOKBACK_DAYS = 7
 # A ceiling on Opus runs per night, on top of the listener's own limits.
@@ -895,10 +979,19 @@ NIGHTLY_MAX_RUNS = 6
 NIGHTLY_WAIT_FOR_LOOPER_S = 2 * 60 * 60
 
 
-def looper_running() -> bool:
+def _epoch(stamp: str) -> float:
+    """Seconds since 1970 for a "2026-12-16T13:08:41Z" stamp, 0 when there is none."""
+    try:
+        return (datetime.datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ")
+                .replace(tzinfo=datetime.timezone.utc).timestamp())
+    except ValueError:
+        return 0.0
+
+
+def looper_running(target: str = "SL") -> bool:
     """Is a looper runner alive? A lock whose pid is dead is stale."""
     try:
-        pid = int(LOOPER_LOCK.read_text().strip())
+        pid = int((SANDBOX_LOCK if target == "SLT" else LOOPER_LOCK).read_text().strip())
     except (OSError, ValueError):
         return False
     try:

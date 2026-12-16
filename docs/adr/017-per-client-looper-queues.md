@@ -10,6 +10,11 @@ Related: [ADR 009](009-studio-looper-canonical.md) (studio-looper canonical), [A
 > `$STUDIO_CONTENT_DIR/internal/studio-infrastructure-identifiers.md` or in that
 > project's `Dev Ops/` note in Dropbox. See ADR 021, BSTD-875.
 
+> **2026-12-16:** the looper no longer reads a queue project: it works every task assigned to DevBot
+> (ADR 009, BSTD-959). Each run already takes the project's own Claude account from its `.envrc`
+> (BSTD-893), which was the aim of a separate `SLK` queue. Whether `SLK` (BSTD-807) is still wanted is
+> Mark's to decide.
+
 ## Context
 
 One client (KF-WEB, KF-TARA) is billed on its own Claude account, reached through a separate config

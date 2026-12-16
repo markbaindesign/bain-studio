@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Refuse a commit whose added lines carry client data. See _client_guard.py."""
+"""Refuse a commit whose added lines carry client data, or that breaks the tests.
+
+Client data: see _client_guard.py. Tests: the suite named by BOT_TEST_COMMAND in
+CLAUDE.md runs on exactly what is staged (studio/test_suite.py), in under a minute.
+BAIN_SKIP_TESTS=1 is the deliberate one-off.
+"""
 import os
 import re
 import subprocess
@@ -34,7 +39,26 @@ def added_lines(root):
             lineno += 1
 
 
+def tests_pass(root):
+    if os.environ.get("BAIN_SKIP_TESTS"):
+        print("tests: skipped (BAIN_SKIP_TESTS set)", file=sys.stderr)
+        return True
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+    import test_suite
+    result = test_suite.check_staged(root)
+    if result is None or result.ok:
+        return True
+    print(result.tail, file=sys.stderr)
+    print("\ntests: this commit breaks the suite, so it is refused. Fix it, or for a\n"
+          "deliberate one-off: BAIN_SKIP_TESTS=1 git commit ...", file=sys.stderr)
+    return False
+
+
 def main():
+    return guard() or (0 if tests_pass(repo_root()) else 1)
+
+
+def guard():
     if skipped():
         return 0
     root = repo_root()

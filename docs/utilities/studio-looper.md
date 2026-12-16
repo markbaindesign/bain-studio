@@ -2,14 +2,20 @@
 tags: [skill, tool]
 god: hermes
 invoke: /studio-looper
-description: Cross-project task queue — works BainBot tasks from any studio project in Asana drag order, handing completed work to Mark for review
+description: Works every task assigned to DevBot, in any studio project, and has completed work reviewed and merged, or hands it to Mark
 ---
 
 # studio-looper
 
-Cross-project task queue. BainBot works tasks from multiple Asana projects in the order Mark
-sets in the Studio Looper Asana project. Completed work moves to Review — Mark approves before
-marking done.
+Works the tasks assigned to DevBot, whichever project they are in. **Assigning a task to DevBot is
+the whole instruction**: it needs no second project and no status. In the studio's own
+repos completed work is reviewed, tested and merged without Mark ([auto-review](auto-review.md)).
+Everywhere else it comes back as a `Review:` note, and he approves before marking it done.
+
+| How the task reaches the bot | When it starts |
+|---|---|
+| Mark or PmBot assigns it in Asana, or comments on it | within minutes, by the [webhook listener](asana-webhook.md); the looper takes it if the listener never answers |
+| A session gives it over (`sync.py --create-task --task-assignee bot`) | the next looper window |
 
 ## Invoke
 
@@ -30,6 +36,7 @@ runs nightly:
 ```bash
 python3 studio/scripts/looper_runner.py --now [--target SLT] [--until ISO] [--stop-at-pct N]
 python3 studio/scripts/looper_runner.py --at 02:00
+python3 studio/scripts/looper_runner.py --list   # the queue, and why other bot tasks are left out
 ```
 
 Must be invoked from `/media/data/dev/bain-studio`.
@@ -49,16 +56,16 @@ task. Both windows run on the Max login (`max_plan_env`), never the API key.
 
 ## How it works
 
-1. Mark multi-homes tasks from any project (MCF, NORE, BSTD, UAP…) into the **Studio Looper**
-   Asana project. From a session:
-   `python3 studio/sync.py --add-to-project SL --task-gid BSTD-893,BSTD-894`.
-2. The runner syncs SL, resets any task stranded at In Progress, and takes the top task of the
-   queue (Priority, then mirror order).
-3. It resolves the task's home project from its prefix through the registry, makes a git
+1. The runner reads every open task assigned to DevBot from Asana and drops the ones that are not
+   its turn (next section).
+2. It takes the top one: Priority, then due date, then oldest. The queue is read again before each
+   task, so unassigning one during a window takes it out.
+3. It resolves the task's home project through the registry, makes a git
    worktree for it outside the project, and starts a **confined** `claude -p` session there
    (below). The session does the work, commits once on the task's branch, and posts **one**
    `@mark` note — `Review:` or `Blocked:` — through `sync.py --comment`.
-4. The runner moves Looper Status to **Review** or **Blocked**. The task stays assigned to
+4. The runner records the task as tried and, where the project has the field, sets Looper Status to
+   **Review** or **Blocked**. The task stays assigned to
    DevBot (since 2026-11-25): the `@mark` note and the "Waiting on Mark" tag reach Mark, and his
    reply wakes the bot, which continues on the looper branch the note named. The task is never
    marked done by the runner.
@@ -66,8 +73,40 @@ task. Both windows run on the Max login (`max_plan_env`), never the API key.
    at the Max usage limit.
 6. Mark reviews tasks in Review and marks them done himself.
 
+### Which assigned tasks are left out
+
+| Left out | Until |
+|---|---|
+| Handed back: a `Review:`, `Blocked:`, `Done:` or `Answer:` note, or any bot comment mentioning Mark, PmBot's included | Mark or PmBot comments, or it is assigned to the bot again |
+| Already tried by the looper | the same |
+| Tagged "Waiting on Mark" or `no-ai` | the tag goes |
+| Waiting on an open dependency | that task is completed |
+| In DONE or SOMEDAY/MAYBE | it is moved |
+| Given to the bot by Mark in the last 15 minutes, woken by the listener in the last 70, or waiting for a free slot with it | the listener has had its turn |
+| Assigned by anyone but Mark, PmBot or the bot, with no comment from Mark or PmBot since | Mark or PmBot comments or assigns it |
+| Not in a registered project, or a subtask with no project | never |
+
+A task in a registered project with no repository of its own gets a `Blocked:` note saying so.
+
+**Backlog limit.** Over 40 ready tasks (`LOOPER_MAX_QUEUE` in `studio/.env`), the window starts no
+more, whether they were there at the start or arrived during it, and notifies at high priority.
+
+**State.** `$XDG_STATE_HOME/bain-studio/looper/attempts.json` holds each task's last start and whether
+it finished. A run that died is taken again once; after a second, the task gets a `Blocked:` note.
+
+**Beside the listener.** The two never work one task at once. The listener writes the tasks waiting
+for a free slot to `pending.json` in its state folder, and the looper leaves them alone. While the
+looper works a task, the listener holds anything new on it until the run ends, then answers it. With
+the listener down, the looper takes such a comment in its next window.
+
 The note's template, the `@mark` mention that reaches his filtered inbox, and the
 one-task-one-comment rule are in [asana-comments](asana-comments.md).
+
+## Review and merge
+
+In the studio's own repos, finished work gets no `Review:` note. A separate session reviews it, the
+tests run, and it merges into `develop`: see [auto-review](auto-review.md). Everywhere else it goes to
+Mark as before.
 
 ## Worktrees and confinement
 
@@ -103,13 +142,15 @@ Step 4: the duplicate-work guard, the documented-answer gate, the note format.
 
 | Value | Meaning |
 |---|---|
-| Queue | Waiting to be worked — tasks default here automatically |
+| Queue | Stopped at the usage limit; the next window takes it again |
 | In Progress | BainBot is currently working this |
-| Blocked | Blocker found; assigned back to Mark |
+| Blocked | Blocker found; waiting on Mark |
 | Review | Work done; Mark to review and close |
 | Done | Mark confirmed; task complete |
 
-Tasks added to the Studio Looper project with no Looper Status are automatically pushed to "Queue" by sync.py on the next sync run.
+The field shows people where a task stands; it does not put a task in the queue. Most projects do not
+have it, and the runner skips it there. `sync.set_looper_status` writes it straight to the task and
+checks Asana's reply, without a project sync.
 
 ## Documented-answer gate
 
@@ -198,9 +239,7 @@ the mirrors and `sync.py` it drives live there. The runner imports `looper_logic
 `bot_worktree` relative to `__file__`, so its code, the task prompt and the confinement rules all
 come from the ops deploy and change only with `ops-deploy.sh`.
 
-The runner also distinguishes an early stop from a drained queue. At window end it counts tasks still at Looper Status `Queue` in the SL
-mirror; if any remain it logs `ENDED EARLY` and sends a high-priority notification naming them,
-instead of reporting a finished window.
+The runner also distinguishes an early stop from a drained queue. At window end it reads the queue again and names any tasks left, with the reason the window stopped.
 
 The old "one unavoidable prompt per session" limitation is gone: it was caused by the state file
 living under `.claude/`, which Claude Code treats as sensitive and always prompts on. With state
@@ -237,10 +276,10 @@ updated — read/write the root path, never the symlink.
 Two layers, in `studio/scripts/looper_logic.py`:
 
 - **Unit tests** — `studio/tests/test_looper_logic.py` (pytest, part of the normal suite, free).
-  Cover the concurrency guard's LIVE/STALE classification, queue building (Priority sort, `## DONE`
-  exclusion), orphan detection, and deadline calculation — logic that used to be duplicated as
-  inline Python heredocs inside SKILL.md and was never tested. SKILL.md's Step 1a and Step 2 now
-  call this module via CLI (`python3 studio/scripts/looper_logic.py {concurrency|queue|orphans|deadline}`)
+  Cover the concurrency guard's LIVE/STALE classification, which
+  assigned tasks are worked and in what order, and deadline calculation — logic that used to be duplicated as
+  inline Python heredocs inside SKILL.md and was never tested. SKILL.md's Step 1a
+  calls this module via CLI (`python3 studio/scripts/looper_logic.py concurrency`)
   instead of re-embedding the logic, so the doc and the tested code can't drift apart.
 - **Behavioral evals** — `studio/evals/studio_looper/run_evals.py`. Invoke the actual skill
   headless against the `SLT` sandbox to check an agent reading SKILL.md really behaves the way it's
@@ -266,12 +305,12 @@ workspace-level Local ID custom field. sync.py's `PRESERVE_FOREIGN_IDS: true` fl
 2. Add bainbot as a project member
 3. Copy the project GID into `studio/looper/CLAUDE.md` (replace the placeholder)
 4. `python3 studio/sync.py --setup --project SL`
-5. Multi-home tasks into Queue and run `/studio-looper`
+5. Assign a task to DevBot and run `/studio-looper`
 
 ## Per-project looper
 
 `/task-looper` is **deprecated** (ADR 009) — its SKILL.md is a redirect stub. For a
-targeted single-project run, queue only that project's tasks in Studio Looper.
+targeted single-project run, assign only that project's tasks to DevBot.
 
 ## Source files
 
@@ -279,7 +318,7 @@ targeted single-project run, queue only that project's tasks in Studio Looper.
 - `.claude/skills/studio-looper/SKILL.md` — skill definition (a trigger for the runner)
 - `studio/scripts/looper_runner.py` — the runner: queue, worktree, confined session, status
 - `studio/bot_worktree.py` — worktrees and the confined command line, shared with the webhook
-- `studio/scripts/looper_logic.py` — queue, mirror edits, outcome parsing (unit-tested)
+- `studio/scripts/looper_logic.py` — which tasks are worked, outcome parsing (unit-tested)
 - `studio/tests/test_looper_runner.py` — temp-repo tests with a fake `claude`
 - `studio/sync.py` — `preserve_foreign_ids` flag in ProjectConfig
 

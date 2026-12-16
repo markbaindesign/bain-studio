@@ -30,6 +30,15 @@ A local web dashboard (`studio/dashboard/`) for monitoring studio finances and t
 - sync.py **pulls** from Asana only — edits to the mirror push back; new tasks must be created via API before they appear
 - Asana duplication is async — `_wait_for_job` polls up to 300s
 
+## Tests
+
+BOT_TEST_COMMAND: python3 -m pytest -q -p no:cacheprovider studio/tests --ignore studio/tests/test_looper_evals.py
+
+The pre-commit hook runs this on every commit, and the reviewer runs it again before a merge into
+`develop`. Both run it sealed: no network, no home folder, no credentials, so a test may not depend
+on this machine. See `docs/utilities/auto-review.md`. Every bug fix comes with a test that fails
+without it.
+
 ## New project scaffold
 
 ```
@@ -151,9 +160,10 @@ Per-project human notes live in `$STUDIO_CONTENT_DIR/projects/` in Dropbox. Neit
 notes are in this repo, because it is public — see ADR 021 and
 `docs/utilities/registry.md`.
 
-SL (Studio Looper) is not a codebase — it is the cross-project queue. Tasks are multi-homed into
-it from their home projects and keep their home prefix, so a task listed there is mirrored twice
-and must be worked in the project its prefix resolves to. See `$STUDIO_CONTENT_DIR/projects/sl.md`, which also
+The looper works every task assigned to DevBot, in any registered project (ADR 009): assign a task to
+the bot only when it is ready and wanted now. SL (Studio Looper) is the old cross-project queue and
+not a codebase; being in it no longer does anything. A task listed there keeps its home prefix and
+must be worked in the project that prefix resolves to. See `$STUDIO_CONTENT_DIR/projects/sl.md`, which also
 covers SLT (`studio/looper-test`).
 
 ## Skills
