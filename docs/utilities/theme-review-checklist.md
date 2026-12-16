@@ -66,19 +66,26 @@ how R9.9 (the Theme URI page must be about the free theme) and R9.15 (promotiona
 makes a screenshot an advertisement) are checked, and REC-37, a non-blocking suggestion to
 keep registered trademarks out of theme names, which the team discussed without deciding.
 
-**Changed in 1.1.0** (BSTD-958), from what a key reviewer raised on a theme we had approved,
-and a miss on one of our own:
+**Changed in 1.1.0** (BSTD-958 and BSTD-945), from what key reviewers raised on themes we had
+approved, and a miss on one of our own:
 
 - R9.2 (code not intended for the free version) says what to look for, and has a sweep.
   `plugin-templates` lists the `single-`, `archive-` and `taxonomy-` templates for a post type
   or taxonomy that neither core nor the theme registers. It does not find other code that
   needs the author's plugin; that part is still read by hand.
   A hit fails when it serves the paid version or a plugin that isn't hosted on WordPress.org.
-  One for a free companion plugin hosted there passes, because post types belong in a plugin.
+  One for a free companion plugin hosted there passes, because post types belong in a plugin
+  (Mark, 2026-12-16).
 - REC-38, non-blocking: a classic theme with a dark scheme and `custom-background` stays
   readable in the dark scheme with a light background colour set. Recommendations take no
   sweep, so the row says how to tell whether it applies.
 - TAG-43 (`wide-blocks`) is measured inside post content.
+- REC-39 to REC-42, all non-blocking, as the key reviewers raised them: the empty-state message
+  fits search, archive and 404; a core option is changed only behind core's own capability
+  (`manage_options` for Reading settings); a filter on shared output changes only the places it
+  was written for; "Tested up to" is the current version. R10.4, R12.8 and R9.H6 say where the
+  requirement ends and the recommendation starts. The template's hook inventory asks for the
+  places a shared filter reaches.
 
 Notes written with an earlier version need `tier2.py` and then `skeleton` run again. An R9.2
 row that already has a verdict is kept as it was, so add `plugin-templates=n` to it by hand; the

@@ -25,7 +25,7 @@ def test_item_counts_are_pinned():
     # A deliberate change to the checklist updates these and bumps its version.
     req = cl.live(DATA, "requirement")
     rec = cl.live(DATA, "recommendation")
-    assert (len(req), len(rec)) == (212, 38)
+    assert (len(req), len(rec)) == (212, 42)
     assert DATA["version"] == "1.1.0"
 
 

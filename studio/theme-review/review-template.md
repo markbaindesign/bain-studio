@@ -74,7 +74,9 @@ What approval requires:
   that is what was done rather than leaving them out.
 - A hook and function inventory: every `add_action`, `add_filter` and function
   declaration in the theme, each with a one-line verdict. An entry in that
-  inventory is what surfaces a hook nobody thought to grep for.
+  inventory is what surfaces a hook nobody thought to grep for. For a filter on
+  shared output (`get_search_form`, `the_content`, response headers), the verdict
+  lists every place it reaches, not only the one it was written for (REC-41).
 - The requirement list is the studio checklist, `checklist.json`: one item per
   requirement of the handbook's required, tags, Theme Check and accessibility-ready
   pages and the FAQ, the team's own rules, and the recommendations. Every item gets
@@ -636,7 +638,8 @@ have written the evidence. Do not type these tables by hand.> Checklist <X.Y.Z>.
 ## Functions and hooks
 
 <Every function the theme defines and every hook it adds, by name, one row each or
-several on a row. A row with no verdict does not count.>
+several on a row. A row with no verdict does not count. A filter on shared output
+lists every place it reaches.>
 
 | Name | Verdict |
 |---|---|
