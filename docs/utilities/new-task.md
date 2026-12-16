@@ -60,7 +60,8 @@ cite the follow-up's local ID in the handover note, which `sync.py` links.
                        Must match an existing Asana section name exactly
 --task-notes TEXT      Task description / notes (optional)
 --task-due YYYY-MM-DD  Due date (optional)
---task-assignee GID    Assignee (default: BainBot). 'me' uses ASANA_USER_GID
+--task-assignee GID    Assignee (default: nobody). 'me' uses ASANA_USER_GID;
+                       'bot' gives it to DevBot, and the looper then works it
 --task-depends-on GID  A task the new one blocks. If linking fails, the task
                        is still created but the command exits 1 and says so
 --follow-up-of TASK    The task this one follows up (local ID, GID or URL).
@@ -146,7 +147,7 @@ python3 studio/sync.py --update-task --task-gid {GID} \
 
 ## Notes
 
-- Tasks are assigned to bainbot unless `--task-assignee` says otherwise - use `--task-assignee me` for a task Mark has to do, so it lands in his My Tasks
+- Tasks are unassigned unless `--task-assignee` says otherwise. `me` is for a task Mark has to do, so it lands in his My Tasks. `bot` means DevBot works it in the next [looper](studio-looper.md) window: use it only for a task that is ready and wanted now
 - The mirror entry will be overwritten on the next full sync with fresh data from Asana, but the task GID and local ID are preserved
 - Use `--dry-run` to preview what would be created without hitting Asana
 - To add subtasks under an existing task, see [new-subtask](new-subtask.md)

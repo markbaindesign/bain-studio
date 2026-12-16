@@ -14,53 +14,10 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "scripts"))
 
 import bot_worktree  # noqa: E402
 from looper_logic import (  # noqa: E402
-    MirrorTask,
+    BotTask,
     looper_names,
-    parse_mirror_tasks,
     parse_outcome,
-    set_task_fields,
 )
-
-MIRROR = """# Studio Looper
-
-## QUEUED
-
-### BD-7 — Fix the header
-- **Local ID:** BD-7
-- **Asana ID:** 1001
-- **Looper Status:** Queue
-- **Assignee:** DevBot (9)
-- **Notes:** mentions BD-8 on purpose
-
-### BD-8 — Fix the footer
-- **Local ID:** BD-8
-- **Asana ID:** 1002
-- **Looper Status:** Queue
-- **Assignee:** DevBot (9)
-"""
-
-
-# ---------------------------------------------------------------------------
-# Pure helpers
-# ---------------------------------------------------------------------------
-
-def test_mirror_tasks_carry_their_asana_id():
-    assert [t.asana_id for t in parse_mirror_tasks(MIRROR)] == ["1001", "1002"]
-
-
-def test_set_task_fields_touches_only_the_named_task():
-    out = set_task_fields(MIRROR, "BD-8", {"Looper Status": "Review", "Assignee": "Mark (2)"})
-    t7, t8 = parse_mirror_tasks(out)
-    assert t7.looper_status == "Queue" and t8.looper_status == "Review"
-    assert "- **Assignee:** Mark (2)" in out and out.count("DevBot (9)") == 1
-
-
-def test_set_task_fields_refuses_a_missing_task_or_line():
-    with pytest.raises(KeyError):
-        set_task_fields(MIRROR, "BD-99", {"Looper Status": "Review"})
-    with pytest.raises(KeyError):
-        set_task_fields(MIRROR, "BD-7", {"Blockers": "x"})
-
 
 def test_parse_outcome_takes_the_last_promise_for_this_task_only():
     assert parse_outcome("x <promise>BD-7_BLOCKED</promise> <promise>BD-7_COMPLETE</promise>",
@@ -123,8 +80,9 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(lr, "LOG", tmp_path / "logs" / "studio-looper.log")
     monkeypatch.setattr(bot_worktree, "WORKTREES", tmp_path / "wts")
     monkeypatch.setattr(lr, "project_root", lambda prefix: (root, ""))
-    monkeypatch.setattr(lr, "set_status", lambda lid, s, to_mark=False:
-                        calls["status"].append((lid, s, to_mark)) or True)
+    monkeypatch.setattr(lr, "set_status", lambda t, s:
+                        calls["status"].append((t.local_id, s)) or True)
+    monkeypatch.setattr(lr, "ATTEMPTS", tmp_path / "state" / "attempts.json")
     monkeypatch.setattr(lr, "post_note", lambda gid, text: calls["notes"].append((gid, text)))
     monkeypatch.setattr(lr, "notify", lambda msg, priority="normal": None)
     (tmp_path / "logs").mkdir()
@@ -132,8 +90,7 @@ def env(tmp_path, monkeypatch):
 
 
 def task(lid, gid="1001"):
-    return MirrorTask(local_id=lid, title=f"{lid} — t", priority="none",
-                      looper_status="Queue", order=0, asana_id=gid)
+    return BotTask(local_id=lid, title="t", asana_id=gid, prefix=lid.rsplit("-", 1)[0])
 
 
 def test_checkout_is_untouched_and_each_task_gets_its_own_worktree(env, monkeypatch):
@@ -151,7 +108,7 @@ def test_checkout_is_untouched_and_each_task_gets_its_own_worktree(env, monkeypa
         files = git("show", "--name-only", "--format=", f"looper/RUN/{lid}").split()
         assert files == ["work.txt"]
         assert (tmp / "wts" / "BD" / f"looper-RUN-{lid}").is_dir()   # kept: it has a commit
-    assert ("BD-7", "Review", True) in calls["status"]
+    assert ("BD-7", "Review") in calls["status"]
     assert calls["notes"] == []   # the session posts its own note
 
 
@@ -162,7 +119,7 @@ def test_a_worktree_with_no_commits_is_removed(env, monkeypatch):
     assert lr.work_task(task("BD-7"), "RUN") == "BLOCKED"
     assert not (tmp / "wts" / "BD" / "looper-RUN-BD-7").exists()
     assert "looper/RUN/BD-7" not in git("branch")
-    assert ("BD-7", "Blocked", True) in calls["status"]
+    assert ("BD-7", "Blocked") in calls["status"]
 
 
 def test_no_result_blocks_with_the_runners_own_note(env, monkeypatch):
@@ -234,67 +191,195 @@ def test_runner_notes_keep_locations_in_where(env, monkeypatch):
 # Status pushes and the window loop
 # ---------------------------------------------------------------------------
 
-def test_set_status_retries_once_when_the_push_is_skipped(tmp_path, monkeypatch):
+def test_a_lost_status_is_logged_and_does_not_stop_the_run(tmp_path, monkeypatch):
     import looper_runner as lr
-    mirror = tmp_path / "asana-mirror.md"
-    mirror.write_text(MIRROR)
-    monkeypatch.setattr(lr, "target_mirror", lambda: mirror)
     monkeypatch.setattr(lr, "TASK_LOG", tmp_path / "task.log")
-    outs = iter(["  0 push(es)", "  [SL] Pushed to BD-7: ['custom_fields']"])
-    monkeypatch.setattr(lr, "sync_target", lambda: next(outs))
-    assert lr.set_status("BD-7", "Review", to_mark=True)
-    assert parse_mirror_tasks(mirror.read_text())[0].looper_status == "Review"
+
+    def refuse(gid, status):
+        raise RuntimeError("Asana still shows another value")
+    monkeypatch.setattr(lr.sync, "set_looper_status", refuse)
+    assert not lr.set_status(task("BD-7"), "Review")
+    assert "Review not set" in (tmp_path / "task.log").read_text()
 
 
-def test_set_status_warns_when_the_push_never_lands(tmp_path, monkeypatch):
-    import looper_runner as lr
-    mirror = tmp_path / "asana-mirror.md"
-    mirror.write_text(MIRROR)
-    monkeypatch.setattr(lr, "target_mirror", lambda: mirror)
-    monkeypatch.setattr(lr, "TASK_LOG", tmp_path / "task.log")
-    monkeypatch.setattr(lr, "sync_target", lambda: "  0 push(es)")
-    assert not lr.set_status("BD-7", "Review")
-    assert "push not confirmed" in (tmp_path / "task.log").read_text()
+def test_a_finished_task_is_recorded_and_a_usage_stop_is_not(env, monkeypatch):
+    lr, root, git, argv_file, calls, tmp = env
+    monkeypatch.setattr(lr, "run_task", lambda t, r: "COMPLETE")
+    lr.work_task(task("BD-7", "1001"), "RUN")
+    assert lr.read_attempts()["1001"]["done"] is True
+    monkeypatch.setattr(lr, "run_task", lambda t, r: "usage-limit")
+    lr.work_task(task("BD-8", "1002"), "RUN")
+    assert "1002" not in lr.read_attempts()
 
 
-def test_window_works_the_queue_in_order_and_stops_at_the_usage_limit(tmp_path, monkeypatch):
-    import looper_runner as lr
-    mirror = tmp_path / "asana-mirror.md"
-    mirror.write_text(MIRROR)
-    monkeypatch.setattr(lr, "target_mirror", lambda: mirror)
-    monkeypatch.setattr(lr, "LOG", tmp_path / "runner.log")
-    monkeypatch.setattr(lr, "TASK_LOG", tmp_path / "task.log")
-    monkeypatch.setattr(lr, "LOCK_DIR", tmp_path)
-    monkeypatch.setattr(lr, "presync", lambda: True)
-    monkeypatch.setattr(lr, "notify", lambda msg, priority="normal": None)
-    monkeypatch.setattr(lr, "usage_pct", lambda: 0)
-    worked = []
-
-    def fake_work(t, run_id):
-        worked.append(t.local_id)
-        if t.local_id == "BD-7":
-            mirror.write_text(set_task_fields(mirror.read_text(), "BD-7", {"Looper Status": "Review"}))
-            return "COMPLETE"
-        return "usage-limit"   # BD-8 stops at the Max limit and stays queued
-    monkeypatch.setattr(lr, "work_task", fake_work)
+def test_a_run_that_dies_twice_is_reported(env, monkeypatch):
+    lr, root, git, argv_file, calls, tmp = env
+    lr.record_attempt("1001", False)
+    assert lr.dead_runs(lr.read_attempts()) == []      # taken again once
+    lr.record_attempt("1001", False)
+    monkeypatch.setattr(lr, "bot_queue", lambda: ([], []))
     lr.run_window("test")
-    assert worked == ["BD-7", "BD-8"]
-    assert "deadline reached" in (tmp_path / "runner.log").read_text()
+    assert calls["notes"][0][0] == "1001" and "Blocked:" in calls["notes"][0][1]
+    assert lr.dead_runs(lr.read_attempts()) == []
 
 
-def test_window_respects_the_usage_cap(tmp_path, monkeypatch):
-    import looper_runner as lr
-    mirror = tmp_path / "asana-mirror.md"
-    mirror.write_text(MIRROR)
-    monkeypatch.setattr(lr, "target_mirror", lambda: mirror)
-    monkeypatch.setattr(lr, "LOG", tmp_path / "runner.log")
-    monkeypatch.setattr(lr, "TASK_LOG", tmp_path / "task.log")
-    monkeypatch.setattr(lr, "LOCK_DIR", tmp_path)
-    monkeypatch.setattr(lr, "presync", lambda: True)
-    monkeypatch.setattr(lr, "notify", lambda msg, priority="normal": None)
-    monkeypatch.setattr(lr, "usage_pct", lambda: 80)
-    monkeypatch.setattr(lr, "work_task", lambda t, r: pytest.fail("worked past the cap"))
+# ---------------------------------------------------------------------------
+# The queue, read from Asana
+# ---------------------------------------------------------------------------
+
+def asana_task(gid, project="P1", **kw):
+    return dict({"gid": gid, "name": f"task {gid}", "created_by": {"gid": "1"},
+                 "created_at": "2026-12-01T09:00:00.000Z",
+                 "memberships": [{"project": {"gid": project}}],
+                 "custom_fields": [{"gid": "lid_f", "name": "Local ID", "display_value": f"BD-{gid}"}]}, **kw)
+
+
+@pytest.fixture
+def asana(env, monkeypatch):
+    lr = env[0]
+    from types import SimpleNamespace as NS
+    board = {"tasks": [], "stories": {}}
+
+    def get(path, params=None):
+        if path == "/tasks":
+            assert params["assignee"] == "9"
+            i = int(params.get("offset") or 0)      # one task a page
+            more = i + 1 < len(board["tasks"])
+            return {"data": board["tasks"][i:i + 1], "next_page": {"offset": str(i + 1)} if more else None}
+        return {"data": board["stories"].get(path.split("/")[2], [])}
+    monkeypatch.setattr(lr.sync, "_get", get)
+    monkeypatch.setattr(lr.sync, "BAINBOT_GID", "9")
+    monkeypatch.setattr(lr.sync, "SHARED_FIELD_GID", "lid_f")
+    monkeypatch.setattr(lr, "USER_GID", "1")
+    monkeypatch.setattr(lr.listener, "TRIGGER_USERS", {"1"})
+    monkeypatch.setattr(lr.listener, "STATE", env[5])
+    monkeypatch.setattr(lr.listener, "HISTORY", env[5] / "history.json")
+    monkeypatch.setattr(lr.listener, "PENDING", env[5] / "pending.json")
+    monkeypatch.setattr(lr.listener, "project_map", lambda: {
+        p: NS(gid=g, ids_file=env[5] / "none.json")
+        for p, g in {"BD": "P1", "SL": "Q", "SLT": "T"}.items()})
+    monkeypatch.setattr(lr, "TARGET", "SL")
+    return lr, board
+
+
+def test_queue_is_the_bots_tasks_in_registered_projects(asana):
+    lr, board = asana
+    board["tasks"] = [
+        asana_task("1"),
+        asana_task("2", memberships=[{"project": {"gid": "Q"}}, {"project": {"gid": "P1"}}]),
+        asana_task("3", project="elsewhere"),
+        asana_task("4", project="T"),
+        asana_task("5", tags=[{"name": "Waiting on Mark"}])]
+    ready, skipped = lr.bot_queue()
+    assert [(t.local_id, t.prefix) for t in ready] == [("BD-1", "BD"), ("BD-2", "BD")]
+    assert dict(skipped)["BD-5"] == "tagged waiting on mark"
+    assert dict(skipped)["3"] == "not in a registered project"
+
+
+def test_a_task_in_two_projects_goes_to_the_one_that_issued_its_id(asana, monkeypatch):
+    lr, board = asana
+    from types import SimpleNamespace as NS
+    monkeypatch.setattr(lr.listener, "project_map", lambda: {"KF": NS(gid="P2"), "BD": NS(gid="P1")})
+    board["tasks"] = [asana_task("1", memberships=[{"project": {"gid": "P2"}}, {"project": {"gid": "P1"}}])]
+    ready, _ = lr.bot_queue()
+    assert [(t.local_id, t.prefix) for t in ready] == [("BD-1", "BD")]
+
+
+def test_the_sandbox_queue_holds_only_its_own_tasks(asana, monkeypatch):
+    lr, board = asana
+    monkeypatch.setattr(lr, "TARGET", "SLT")
+    board["tasks"] = [asana_task("1"), asana_task("4", project="T")]
+    ready, _ = lr.bot_queue()
+    assert [(t.local_id, t.prefix) for t in ready] == [("SLT-4", "SLT")]
+
+
+def test_a_task_the_looper_finished_leaves_the_queue(asana):
+    lr, board = asana
+    board["tasks"] = [asana_task("1")]
+    lr.record_attempt("1", False)
+    lr.record_attempt("1", True)
+    ready, skipped = lr.bot_queue()
+    assert ready == [] and skipped == [("BD-1", "already tried")]
+
+
+def window(lr, monkeypatch, queue, outcome=lambda t: "COMPLETE", pct=0):
+    worked, left = [], list(queue)
+    monkeypatch.setattr(lr, "LOCK_DIR", lr.LOG.parent)
+    monkeypatch.setattr(lr, "usage_pct", lambda: pct)
+    monkeypatch.setattr(lr, "bot_queue", lambda: (list(left), []))
+
+    def work(t, run_id):
+        worked.append(t.local_id)
+        out = outcome(t)
+        if out != "usage-limit":
+            left.remove(t)
+        return out
+    monkeypatch.setattr(lr, "work_task", work)
+    return worked
+
+
+def test_window_works_the_queue_in_order_and_drains(env, monkeypatch):
+    lr = env[0]
+    worked = window(lr, monkeypatch, [task("BD-7", "1"), task("BD-8", "2")])
+    lr.run_window("test")
+    assert worked == ["BD-7", "BD-8"] and "queue drained" in lr.LOG.read_text()
+
+
+def test_window_stops_at_the_usage_limit_and_names_what_is_left(env, monkeypatch):
+    lr = env[0]
+    worked = window(lr, monkeypatch, [task("BD-7", "1"), task("BD-8", "2")],
+                    lambda t: "usage-limit")
+    lr.run_window("test")
+    assert worked == ["BD-7"]
+    assert "2 task(s) still queued: BD-7, BD-8" in lr.LOG.read_text()
+
+
+def test_window_respects_the_usage_cap(env, monkeypatch):
+    lr = env[0]
+    worked = window(lr, monkeypatch, [task("BD-7")], pct=80)
     lr.run_window("test", stop_at_pct=60)
+    assert worked == []
+
+
+def test_a_backlog_assigned_to_the_bot_starts_nothing(env, monkeypatch):
+    lr = env[0]
+    worked = window(lr, monkeypatch, [task(f"BD-{i}", str(i)) for i in range(lr.MAX_QUEUE + 1)])
+    sent = []
+    monkeypatch.setattr(lr, "notify", lambda msg, priority="normal": sent.append(priority))
+    lr.run_window("test")
+    assert worked == [] and sent == ["high"]
+
+
+def test_a_backlog_given_to_the_bot_mid_window_stops_it(env, monkeypatch):
+    lr = env[0]
+    reads = [[task("BD-1", "1")], [task(f"BD-{i}", str(i)) for i in range(2, lr.MAX_QUEUE + 4)]]
+    worked = window(lr, monkeypatch, [])
+    monkeypatch.setattr(lr, "bot_queue", lambda: (reads.pop(0), []))
+    monkeypatch.setattr(lr, "work_task", lambda t, r: worked.append(t.local_id) or "COMPLETE")
+    lr.run_window("test")
+    assert worked == ["BD-1"]
+
+
+def test_one_slow_answer_from_asana_does_not_end_the_window(env, monkeypatch):
+    lr = env[0]
+    answers = [TimeoutError("slow"), {"data": []}]
+
+    def get(path, params=None):
+        a = answers.pop(0)
+        if isinstance(a, Exception):
+            raise a
+        return a
+    monkeypatch.setattr(lr.sync, "_get", get)
+    monkeypatch.setattr(lr.time, "sleep", lambda s: None)
+    assert lr.assigned_tasks() == []
+
+
+def test_the_sandbox_runner_does_not_bury_the_other_queues_live_task(env, monkeypatch):
+    lr = env[0]
+    lr.record_attempt("1001", False)
+    lr.record_attempt("1001", False)
+    monkeypatch.setattr(lr, "TARGET", "SLT")
+    assert lr.dead_runs(lr.read_attempts()) == []
 
 
 def test_worktree_starts_from_a_named_branch(tmp_path):

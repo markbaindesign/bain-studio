@@ -1057,11 +1057,46 @@ def fake_asana(monkeypatch, proj):
     return posts
 
 
-def test_create_task_full_defaults_to_bainbot(proj, fake_asana):
+def test_create_task_full_is_unassigned_unless_told_otherwise(proj, fake_asana):
+    # Assigned to the bot means the looper works it, so it is never the default.
     sync.create_task_full(proj, "Do it")
     assert fake_asana[0][0] == "/tasks"
-    assert fake_asana[0][1]["data"]["assignee"] == "bot_gid"
+    assert "assignee" not in fake_asana[0][1]["data"]
+    assert "- **Assignee:** none" in proj.mirror_file.read_text()
     assert not any("addDependencies" in path for path, _ in fake_asana)
+
+
+def test_create_task_full_gives_it_to_the_bot_on_request(proj, fake_asana):
+    sync.create_task_full(proj, "Do it", assignee="bot_gid")
+    assert fake_asana[0][1]["data"]["assignee"] == "bot_gid"
+
+
+def _status_api(monkeypatch, fields, after="opt_review"):
+    puts, gets = [], iter([
+        {"data": {"custom_fields": fields}},
+        {"data": {"custom_fields": [{"gid": "looper_f", "enum_value": {"gid": after}}]}}])
+    monkeypatch.setattr(sync, "LOOPER_STATUS_FIELD_GID", "looper_f")
+    monkeypatch.setattr(sync, "_LOOPER_STATUS_OPTIONS", {"review": "opt_review"})
+    monkeypatch.setattr(sync, "_get", lambda path, params=None: next(gets))
+    monkeypatch.setattr(sync, "_put", lambda path, payload: puts.append((path, payload)))
+    return puts
+
+
+def test_set_looper_status_writes_the_task_directly(monkeypatch):
+    puts = _status_api(monkeypatch, [{"gid": "looper_f"}])
+    assert sync.set_looper_status("1", "Review")
+    assert puts == [("/tasks/1", {"data": {"custom_fields": {"looper_f": "opt_review"}}})]
+
+
+def test_set_looper_status_leaves_a_project_without_the_field_alone(monkeypatch):
+    puts = _status_api(monkeypatch, [{"gid": "other"}])
+    assert sync.set_looper_status("1", "Review") is False and puts == []
+
+
+def test_set_looper_status_never_reports_a_lost_write(monkeypatch):
+    _status_api(monkeypatch, [{"gid": "looper_f"}], after="opt_in_progress")
+    with pytest.raises(RuntimeError):
+        sync.set_looper_status("1", "Review")
 
 
 def test_create_task_full_assignee_and_dependency(proj, fake_asana):

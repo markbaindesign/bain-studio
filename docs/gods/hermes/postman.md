@@ -29,7 +29,7 @@ python3 /media/data/dev/bain-studio/studio/postman.py request --sender WPTR --ty
 Creates the task through `sync.py --create-task`, so its title and 1,200-character description
 limits apply; a refusal is printed and nothing is created. The description opens "Requested by
 WPTR (bug)." `--type` is `bug`, `feature` or `decision`; a decision is assigned to Mark, the rest
-to DevBot. The request is logged in `postman.log` and listed in the next morning digest.
+to nobody until someone gives them to DevBot. The request is logged in `postman.log` and listed in the next morning digest.
 
 ## Python API
 

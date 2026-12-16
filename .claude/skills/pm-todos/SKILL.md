@@ -110,16 +110,7 @@ curl -s -X POST "https://app.asana.com/api/1.0/projects/{PROJECT_GID}/sections" 
 ### Step 3 — Create each task in priority order
 
 ```bash
-# Create task (assigned to bainbot — sync will show it in the mirror)
-BAINBOT_GID=$(python3 -c "
-from dotenv import load_dotenv; import os
-from pathlib import Path
-for p in ['studio/.env', '/media/data/dev/bain-studio/studio/.env']:
-    if Path(p).exists():
-        load_dotenv(p); break
-print(os.getenv('ASANA_BAINBOT_GID', ''))
-" 2>/dev/null)
-
+# Create task, unassigned: assigning one to DevBot makes the looper work it
 curl -s -X POST "https://app.asana.com/api/1.0/tasks" \
   -H "Authorization: Bearer $ASANA_PAT" \
   -H "Content-Type: application/json" \
@@ -127,8 +118,7 @@ curl -s -X POST "https://app.asana.com/api/1.0/tasks" \
     \"data\": {
       \"name\": \"TASK NAME\",
       \"notes\": \"TASK DESCRIPTION\",
-      \"projects\": [\"PROJECT_GID\"],
-      \"assignee\": \"$BAINBOT_GID\"
+      \"projects\": [\"PROJECT_GID\"]
     }
   }"
 

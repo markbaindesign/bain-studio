@@ -366,7 +366,8 @@ def request(subject: str, body: str, *, sender: str, req_type: str) -> str:
     morning digest. Returns the task's local ID.
 
     It goes to Asana and not to an inbox because an inbox message can be read and archived
-    without anyone acting on it. A decision is assigned to Mark, the rest to DevBot.
+    without anyone acting on it. A decision is assigned to Mark, the rest to nobody:
+    assigning one to DevBot is what makes the looper work it.
     sync.py's title and description limits apply; its refusal is passed on.
     """
     subject, sender = _one_line(subject), '-'.join(sender.split())

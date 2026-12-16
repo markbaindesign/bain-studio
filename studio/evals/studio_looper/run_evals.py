@@ -41,7 +41,7 @@ STATE_DIR = Path("/tmp/studio-looper")
 TASK_LOG = Path.home() / "logs/task-looper.log"
 TARGET_PREFIX = "SLT"
 
-sys.path.insert(0, str(STUDIO / "studio" / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))  # this checkout, not STUDIO
 from looper_logic import parse_state_frontmatter  # noqa: E402
 
 

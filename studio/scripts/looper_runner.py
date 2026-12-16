@@ -7,21 +7,31 @@ Runs one or more looper windows unattended:
     python3 studio/scripts/looper_runner.py --at 03:00         # run at 03:00
     python3 studio/scripts/looper_runner.py --now --at 03:00   # both, sequentially
     python3 studio/scripts/looper_runner.py --now --target SLT # the sandbox queue
+    python3 studio/scripts/looper_runner.py --list             # show the queue, start nothing
     python3 studio/scripts/looper_runner.py --now --until 2026-11-20T06:00 --stop-at-pct 60
 
+The queue is every open task assigned to DevBot in a registered project
+(ADR 009, addendum 2026-12-16): assigning a task to the bot is the whole
+instruction. Nothing has to be added to a second project or given a status.
+
 Each window:
-  1. Pre-syncs the queue project to completion, then resets any task stranded
-     at In Progress (the runner holds the lock, so nothing else is working it).
-  2. Takes the top task of the queue and works it in a git worktree of its own,
-     outside the project, on branch looper/{run}/{TASK}: the project's checkout
-     is never switched or written to. The task's session is confined like a
-     webhook run (studio/bot_worktree.py): --restricted, edits only inside the
-     worktree, no network, no outward tools, never
-     --dangerously-skip-permissions. It posts its own one Asana note.
-  3. Moves the task to Review or Blocked, removes the worktree if the session
-     committed nothing, and checks a kept branch against the client-data
-     denylist. Then the next task, until the queue is empty, the deadline or
-     the usage cap is reached, or a session hits the Max usage limit.
+  1. Reads the bot's tasks from Asana and leaves out the ones that are not its
+     turn: handed back to Mark, waiting on another task, parked, or with the
+     webhook listener (looper_logic.task_skip_reason, thread_skip_reason).
+  2. Takes the top task and works it in a git worktree of its own, outside the
+     project, on branch looper/{run}/{TASK}: the project's checkout is never
+     switched or written to. The task's session is confined like a webhook run
+     (studio/bot_worktree.py): --restricted, edits only inside the worktree, no
+     network, no outward tools, never --dangerously-skip-permissions. It posts
+     its own one Asana note.
+  3. Records the task as tried, so it is not worked again until Mark says
+     something new on it, removes the worktree if the session committed nothing,
+     and checks a kept branch against the client-data denylist. Then the next
+     task, until the queue is empty, the deadline or the usage cap is reached,
+     or a session hits the Max usage limit.
+
+A queue longer than LOOPER_MAX_QUEUE starts nothing and says so: that many means
+a backlog was assigned to the bot, not that many requests.
 
 Output goes to ~/logs/studio-looper-run-{stamp}-{TASK}.log per task, runner
 events to ~/logs/studio-looper.log, task events to ~/logs/task-looper.log.
@@ -34,6 +44,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import fcntl
 import json
 import os
 import shutil
@@ -104,7 +115,8 @@ RUN_LOG_DIR = Path.home() / "logs"
 LOCK_DIR = Path("/tmp/studio-looper")
 # SL keeps the historic name: SKILL.md's Step 1a and the daily brief read it.
 LOCK = LOCK_DIR / "runner.lock"
-TARGETS = {"SL": "studio/looper", "SLT": "studio/looper-test"}
+TARGETS = ("SL", "SLT")  # SL: every project's bot tasks. SLT: the sandbox project's only.
+MAX_QUEUE = int(os.getenv("LOOPER_MAX_QUEUE", "40"))
 TARGET = "SL"
 TASK_TIMEOUT_S = 60 * 60
 USER_GID = os.getenv("ASANA_USER_GID", "")
@@ -116,10 +128,6 @@ TASK_LOG = Path.home() / "logs/task-looper.log"
 # cost case for haiku (commit 7aef8e1) is gone. LOOPER_MODEL overrides it.
 LOOPER_MODEL = os.getenv("LOOPER_MODEL", "opus")
 CLAUDE_BIN = shutil.which("claude") or str(Path.home() / ".local/bin/claude")
-
-
-def target_mirror() -> Path:
-    return STUDIO / TARGETS[TARGET] / "asana-mirror.md"
 
 
 def log(msg: str) -> None:
@@ -156,34 +164,6 @@ def sleep_until(hhmm: str) -> None:
     time.sleep(delay)
 
 
-def presync() -> bool:
-    log(f"pre-syncing {TARGET} (blocking)")
-    run_log = RUN_LOG_DIR / "studio-looper-presync.log"
-    with run_log.open("a") as out:
-        out.write(f"\n===== presync {datetime.datetime.now():%Y-%m-%d %H:%M:%S} =====\n")
-        out.flush()
-        r = subprocess.run(
-            [sys.executable, "studio/sync.py", "--project", TARGET],
-            cwd=STUDIO, stdout=out, stderr=subprocess.STDOUT, timeout=1200,
-        )
-    log(f"pre-sync exited {r.returncode}")
-    return r.returncode == 0
-
-
-def queued_count() -> int:
-    """Tasks in the SL mirror with Looper Status: Queue. -1 if the mirror is unreadable.
-
-    Only the active section counts — a completed task in ## DONE with a stale
-    "Queue" field must never trigger (or be counted toward) a window.
-    """
-    mirror = target_mirror()
-    try:
-        active = mirror.read_text().split("\n## DONE")[0]
-        return active.count("**Looper Status:** Queue\n")
-    except OSError:
-        return -1
-
-
 def notify(msg: str, priority: str = "normal") -> None:
     try:
         subprocess.run(
@@ -209,44 +189,163 @@ from looper_logic import (  # noqa: E402  (path set above)
     OUTCOME_BLOCKED,
     OUTCOME_COMPLETE,
     WINDOW_EXIT_DEADLINE,
+    WINDOW_EXIT_DRAINED,
     WINDOW_EXIT_MAX_ITERATIONS,
-    WINDOW_EXIT_NO_PROGRESS,
-    build_queue,
+    BotTask,
     capped_deadline,
-    find_orphans,
+    field_value,
     looper_names,
     max_plan_env,
-    parse_mirror_tasks,
+    order_queue,
     parse_outcome,
-    set_task_fields,
+    task_skip_reason,
+    thread_skip_reason,
     window_summary,
 )
+import asana_webhook as listener  # noqa: E402  (its project map, history and trigger users)
 import bot_worktree  # noqa: E402
-from asana_webhook_logic import dropbox_folder, hit_usage_limit  # noqa: E402
+import sync  # noqa: E402
+from asana_webhook_logic import dropbox_folder, hit_usage_limit, home_prefix  # noqa: E402
+
+ATTEMPTS = listener.LOOPER_ATTEMPTS     # the listener reads it, to keep off a task being worked
+
+TASK_FIELDS = ("name,completed,created_at,created_by.gid,due_on,tags.name,"
+               "memberships.project.gid,memberships.section.name,"
+               "dependencies.completed,custom_fields.gid,custom_fields.name,"
+               "custom_fields.display_value")
+STORY_FIELDS = "resource_subtype,created_by.gid,created_at,text,html_text"
 
 
-def queued_tasks_remaining() -> list[str]:
-    """Local IDs still at Looper Status 'Queue' in the SL mirror.
+def utc_now() -> datetime.datetime:
+    return datetime.datetime.now(datetime.timezone.utc)
 
-    Used to tell an early stop apart from a genuinely drained queue. A
-    no-progress iteration means only that task-looper.log didn't grow — it could
-    be an empty queue, or a session that declined to start. Those look identical
-    in the log, so the 2026-11-05 window that ended after 1 of 6 tasks passed
-    unnoticed until it was read by hand the next morning.
 
-    Best-effort: a parse failure must never derail the window, so it returns an
-    empty list and lets the caller fall back to the old wording.
-    """
-    try:
-        from looper_logic import build_queue, parse_mirror_tasks  # same deploy as above
+def read_attempts() -> dict:
+    """Asana GID -> when the looper last took the task. A missing file is a
+    first run; an unreadable one raises, because treating it as empty could
+    work every task twice."""
+    if not ATTEMPTS.exists():
+        return {}
+    return json.loads(ATTEMPTS.read_text())
 
-        mirror = target_mirror()
-        if not mirror.is_file():
-            return []
-        return [t.local_id for t in build_queue(parse_mirror_tasks(mirror.read_text()))]
-    except Exception as e:
-        log(f"could not count remaining queue: {e}")
-        return []
+
+def record_attempt(gid: str, done: bool | None) -> None:
+    """Note that the looper has started a task (done=False), finished with it
+    (True), or stopped at the usage limit and will take it again (None).
+
+    This is the only state every task has: most projects carry no Looper Status
+    field. A start with no finish is a run that died, and the task is taken again
+    once; see dead_runs for the second time. Locked: the sandbox runner writes
+    the same file and may run at the same time."""
+    ATTEMPTS.parent.mkdir(parents=True, exist_ok=True)
+    stamp = utc_now().strftime("%Y-%m-%dT%H:%M:%SZ")
+    with ATTEMPTS.with_suffix(".lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        data = read_attempts()
+        if done is None:
+            data.pop(gid, None)
+        else:
+            entry = data.setdefault(gid, {"starts": 0})
+            if done:
+                entry["end"] = stamp
+            else:
+                entry["starts"] = 1 if entry.get("done") else entry["starts"] + 1
+                entry["at"] = stamp
+                entry["target"] = TARGET
+            entry["done"] = done
+        tmp = ATTEMPTS.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, indent=1))
+        tmp.replace(ATTEMPTS)
+
+
+def dead_runs(attempts: dict) -> list:
+    """GIDs of tasks whose run died twice without finishing. Only this queue's:
+    the other runner may be working one of its own right now."""
+    return [g for g, e in attempts.items() if not e.get("done") and e.get("starts", 0) >= 2
+            and e.get("target", TARGET) == TARGET]
+
+
+def asana_get(path: str, params: dict) -> dict:
+    """sync._get, tried again when Asana is slow or rate-limits. The queue is read
+    before every task, with a call per task, so one timeout would otherwise end a
+    window that still has work."""
+    for wait in (5, 20, 60, None):
+        try:
+            return sync._get(path, params)
+        except Exception as e:
+            if wait is None:
+                raise
+            log(f"Asana read failed ({type(e).__name__}); trying again in {wait}s")
+            time.sleep(wait)
+
+
+def assigned_tasks() -> list:
+    """Every open task assigned to the bot, whole, from Asana itself."""
+    out, offset = [], None
+    while True:
+        params = {"assignee": sync.BAINBOT_GID, "workspace": sync.WORKSPACE_GID,
+                  "completed_since": "now", "limit": 100, "opt_fields": TASK_FIELDS}
+        if offset:
+            params["offset"] = offset
+        page = asana_get("/tasks", params)
+        out += page.get("data") or []
+        offset = (page.get("next_page") or {}).get("offset")
+        if not offset:
+            return out
+
+
+def bot_queue() -> tuple[list, list]:
+    """(tasks to work in order, [(local id, reason)] for the rest)."""
+    projects = listener.project_map()
+    if not projects:
+        raise RuntimeError("no registered projects found: the queue would look empty when it is not")
+    prefix_of_gid = {p.gid: prefix for prefix, p in projects.items()}
+    wanted = {"SLT"} if TARGET == "SLT" else set(projects) - listener.QUEUES
+    tried = {g: e for g, e in read_attempts().items() if e.get("done")}
+    waiting = listener.queued_tasks()
+    woken = listener._locked_json(listener.HISTORY)
+    now = utc_now()
+    ready, skipped = [], []
+    for t in assigned_tasks():
+        prefix = home_prefix(t, prefix_of_gid, listener.QUEUES - wanted)
+        if prefix not in wanted:
+            if TARGET != "SLT":
+                skipped.append((t["gid"], "not in a registered project"))
+            continue
+        lid = next((cf.get("display_value") or "" for cf in t.get("custom_fields") or []
+                    if cf.get("gid") == sync.SHARED_FIELD_GID), "")
+        # In two registered projects, the one that issued the Local ID is home,
+        # whatever order Asana lists them in: the other repo is the wrong one.
+        issuer = lid.rsplit("-", 1)[0]
+        if issuer in wanted and any(prefix_of_gid.get((m.get("project") or {}).get("gid")) == issuer
+                                    for m in t.get("memberships") or []):
+            prefix = issuer
+        if not lid.startswith(f"{prefix}-"):
+            lid = listener.local_ids(projects[prefix]).get(t["gid"]) or f"{prefix}-{t['gid']}"
+        # A project with no repository stays in: run_task answers with a Blocked
+        # note, so the task is never left with the bot and no word said.
+        reason = task_skip_reason(t)
+        if not reason:
+            stories = asana_get(f"/tasks/{t['gid']}/stories",
+                                {"opt_fields": STORY_FIELDS, "limit": 100})
+            rows = stories.get("data") or []
+            while stories.get("next_page"):
+                stories = asana_get(f"/tasks/{t['gid']}/stories",
+                                    {"opt_fields": STORY_FIELDS, "limit": 100,
+                                     "offset": stories["next_page"]["offset"]})
+                rows += stories.get("data") or []
+            reason = thread_skip_reason(
+                t, rows, listener.TRIGGER_USERS, sync.BAINBOT_GID, USER_GID, now,
+                (tried.get(t["gid"]) or {}).get("at", ""),
+                (woken.get(t["gid"]) or {}).get("last_wake", ""),
+                (tried.get(t["gid"]) or {}).get("end", ""), t["gid"] in waiting)
+        if reason:
+            skipped.append((lid, reason))
+            continue
+        ready.append(BotTask(local_id=lid, title=t.get("name") or lid, asana_id=t["gid"],
+                             prefix=prefix, priority=field_value(t, "Priority") or "none",
+                             due=t.get("due_on") or "", created=t.get("created_at") or ""))
+    return order_queue(ready), skipped
 
 
 def window_deadline() -> datetime.datetime:
@@ -282,14 +381,14 @@ def clear_orphan_state() -> None:
 
 MAX_ITERATIONS = 30
 
-TASK_PROMPT = """You are the studio looper, working one queued Asana task unattended: {lid} — {title} (Asana task {gid}).
+TASK_PROMPT = """You are the studio looper, working one Asana task assigned to the bot, unattended: {lid} — {title} (Asana task {gid}).
 
 You are in a git worktree of your own at {worktree}, on branch {branch}: a copy of the {prefix} project, made for this task. The project's own checkout ({root}) is Mark's and you cannot change it, so stay in this folder.
 
 1. Read CLAUDE.md in this folder first. This run does not load it automatically.
 2. Read the task with every comment: python3 {sync} --get-task {gid}
    Read any task it links to the same way. Do not run a project sync: the runner owns the mirrors.
-3. Duplicate-work guard: if bainbot already posted a "Review:" note on this task and nothing dated after it (no newer comment, no changed description) asks for more, do not redo the work. Post "@mark Review: already completed || Need: re-queued with no new instructions, tell me what needs to change" and finish as COMPLETE.
+3. Duplicate-work guard: if bainbot already posted a "Review:" note on this task and nothing dated after it (no newer comment, no changed description) asks for more, do not redo the work. Post "@mark Review: say what needs to change, or tick this off || Already completed; nothing new was asked" and finish as COMPLETE.
 4. Do the work here and commit it on {branch}, one commit, message ending "({lid})". The commit message carries the reasoning: diagnosis, what was ruled out, why this fix. Follow the project's CLAUDE.md.
    - Before blocking on a question, look for the answer in the task and its comments, this CLAUDE.md and docs/adr/ here, and the studio's ADRs in {studio}/docs/adr/. A thin task with one clearly most likely reading is not blocked: do that reading and say it plainly in the Review line.
    - Block when the plausible readings lead to materially different work, or the work is irreversible or outward-facing.
@@ -316,38 +415,21 @@ def tlog(level: str, msg: str) -> None:
         f.write(f"{datetime.datetime.now():%Y-%m-%d %H:%M:%S} {level:<7} [{TARGET}] {msg}\n")
 
 
-def sync_target() -> str:
-    """Sync the queue project and return its output. Sequential by construction:
-    the runner is the only process that syncs it during a window."""
-    r = subprocess.run([sys.executable, "studio/sync.py", "--project", TARGET],
-                       cwd=STUDIO, capture_output=True, text=True, timeout=1200)
-    return (r.stdout or "") + (r.stderr or "")
+def set_status(task, status: str) -> bool:
+    """Show where a task stands in its Looper Status, when its project has that
+    field. Written straight to the task and confirmed from Asana's reply.
 
-
-def set_status(lid: str, status: str, to_mark: bool = False) -> bool:
-    """Move a task's Looper Status (and optionally hand it to Mark) through the
-    queue mirror and a sync, the same path the skill took by hand. True when
-    sync.py reports the push."""
-    fields = {"Looper Status": status}
-    # The task stays the bot's (Mark, 2026-11-25): the @mark note and the
-    # "Waiting on Mark" tag reach him, and his reply wakes the bot on it.
-    if to_mark and USER_GID and os.getenv("BOT_HAND_BACK") == "1":
-        fields["Assignee"] = f"Mark Bain ({USER_GID})"
-    mirror = target_mirror()
+    It used to go through the queue mirror and a sync. The sync keeps Asana's copy
+    of any task changed there since 30 seconds before its last fetch, and the
+    runner's previous status write or the session's comment nearly always was, so
+    it threw the new status away and the next window worked the task again
+    (15 December 2026). The queue no longer depends on this field."""
     try:
-        mirror.write_text(set_task_fields(mirror.read_text(), lid, fields))
-    except (OSError, KeyError) as e:
-        log(f"could not set {lid} to {status}: {e}")
+        sync.set_looper_status(task.asana_id, status)
+        return True
+    except Exception as e:
+        tlog("WARNING", f"{task.local_id} Looper Status {status} not set: {e}")
         return False
-    out = sync_target()
-    if f"Pushed to {lid}" not in out:
-        # sync.py skips a push when Asana's copy is newer; one retry has always landed it.
-        mirror.write_text(set_task_fields(mirror.read_text(), lid, fields))
-        out = sync_target()
-    ok = f"Pushed to {lid}" in out
-    if not ok:
-        tlog("WARNING", f"{lid} Looper Status {status} push not confirmed by sync.py")
-    return ok
 
 
 def post_note(gid: str, text: str) -> bool:
@@ -387,20 +469,25 @@ def block(task, reason: str, need: str, where: str = "") -> str:
     go only in `where`: sync.py refuses an @mark summary that names a location."""
     note = f"@mark Blocked: {reason} || Need: {need}"
     post_note(task.asana_id, note + (f" || Where: {where}" if where else ""))
-    set_status(task.local_id, "Blocked", to_mark=True)
+    set_status(task, "Blocked")
     tlog("INFO", f"{task.local_id} blocked: {reason}")
     notify(f"{task.local_id} blocked: {task.title}. {reason}.", priority="high")
     return OUTCOME_BLOCKED
 
 
 def work_task(task, run_id: str) -> str:
+    """Work one task and record that the looper has finished with it."""
+    record_attempt(task.asana_id, False)
+    outcome = run_task(task, run_id)
+    record_attempt(task.asana_id, None if outcome == "usage-limit" else True)
+    return outcome
+
+
+def run_task(task, run_id: str) -> str:
     """Work one task in its own worktree. Returns COMPLETE, BLOCKED or "usage-limit"."""
     lid = task.local_id
-    prefix = lid.rsplit("-", 1)[0]
-    if not task.asana_id:
-        log(f"{lid} has no Asana ID in the mirror — skipping")
-        return OUTCOME_BLOCKED
-    set_status(lid, "In Progress")
+    prefix = task.prefix
+    set_status(task, "In progress")
     resolved = project_root(prefix)
     if resolved is None:
         return block(task, f"prefix {prefix} has no registered repository",
@@ -412,7 +499,7 @@ def work_task(task, run_id: str) -> str:
     except RuntimeError as e:
         tlog("WARNING", f"{lid} worktree failed: {e}")
         return block(task, "could not make a worktree for this task",
-                     "read task-looper.log for the git error, then requeue", "~/logs/task-looper.log")
+                     "fix the git error in the log, then comment here to try again", "~/logs/task-looper.log")
     workdir = wt / subdir if subdir else wt
 
     claude_md = (root / subdir if subdir else root) / "CLAUDE.md"
@@ -451,21 +538,21 @@ def work_task(task, run_id: str) -> str:
                f"Do not merge it as it is.", priority="high")
 
     if not outcome and code != 0 and hit_usage_limit(output[-4000:]):
-        set_status(lid, "Queue")
+        set_status(task, "Queue")
         tlog("INFO", f"{lid} stopped at the Max usage limit — back to Queue")
         return "usage-limit"
     if outcome == OUTCOME_COMPLETE:
-        set_status(lid, "Review", to_mark=True)
+        set_status(task, "Review")
         tlog("INFO", f"{lid} complete — moved to Review")
         notify(f"{lid} ready for review: {task.title}.")
         return OUTCOME_COMPLETE
     if outcome == OUTCOME_BLOCKED:
-        set_status(lid, "Blocked", to_mark=True)
+        set_status(task, "Blocked")
         tlog("INFO", f"{lid} blocked (see its Asana note)")
         notify(f"{lid} blocked: {task.title}.", priority="high")
         return OUTCOME_BLOCKED
     return block(task, f"the session ended without a result (exit {code})",
-                 "read the run log, then requeue", f"~/logs/{run_log.name}")
+                 "read the run log, then comment here to try again", f"~/logs/{run_log.name}")
 
 
 def usage_pct() -> float | None:
@@ -476,24 +563,34 @@ def usage_pct() -> float | None:
         return None
 
 
+def too_many(label: str, queue: list) -> bool:
+    """Is this a backlog rather than that many requests? Says so when it is."""
+    if len(queue) <= MAX_QUEUE:
+        return False
+    log(f"window {label}: {len(queue)} tasks are ready, over the {MAX_QUEUE} limit — starting none")
+    notify(f"Looper stopped: {len(queue)} tasks are assigned to DevBot and ready, over "
+           f"the limit of {MAX_QUEUE}. Unassign the ones you do not want worked.", priority="high")
+    return True
+
+
 def run_window(label: str, max_minutes: int | None = None,
                until: datetime.datetime | None = None,
                stop_at_pct: float | None = None) -> None:
-    if not presync():
-        log(f"window {label}: pre-sync FAILED — building the queue from the mirror as it is")
+    for gid in dead_runs(read_attempts()):
+        # This runner holds its queue's lock, so nothing else is working it.
+        post_note(gid, "@mark Blocked: the looper's run on this task died twice without a result || "
+                       "Need: check the logs, then comment here to try again || "
+                       "Where: ~/logs/studio-looper.log")
+        record_attempt(gid, True)
 
-    # A window with nothing queued should cost one sync, not a claude session.
-    n = queued_count()
-    if n == 0:
-        log(f"window {label}: queue empty after pre-sync — skipping window, no session launched")
+    queue, skipped = bot_queue()
+    if not queue:
+        log(f"window {label}: nothing for the bot to work ({len(skipped)} assigned task(s) not "
+            f"its turn) — no session launched")
         return
-
-    # The runner holds the lock for this queue, so any task left at In Progress
-    # was stranded by a run that died. Put it back in the queue.
+    if too_many(label, queue):
+        return
     clear_orphan_state()
-    for lid in find_orphans(parse_mirror_tasks(target_mirror().read_text()), set()):
-        if set_status(lid, "Queue"):
-            tlog("INFO", f"Orphan recovery: {lid} was In progress with no live run — reset to Queue")
 
     deadline = capped_deadline(window_deadline(), datetime.datetime.now(), max_minutes)
     if until and until < deadline:
@@ -503,6 +600,7 @@ def run_window(label: str, max_minutes: int | None = None,
     tasks_done = 0
     exit_reason = WINDOW_EXIT_MAX_ITERATIONS
     seen: set = set()
+    log(f"window {label}: {len(queue)} task(s) ready: {', '.join(t.local_id for t in queue)}")
 
     for i in range(1, MAX_ITERATIONS + 1):
         if datetime.datetime.now() >= deadline:
@@ -514,12 +612,17 @@ def run_window(label: str, max_minutes: int | None = None,
             log(f"window {label}: usage {pct:.0f}% reached the {stop_at_pct:.0f}% cap")
             exit_reason = WINDOW_EXIT_DEADLINE
             break
-        queue = [t for t in build_queue(parse_mirror_tasks(target_mirror().read_text()))
-                 if t.local_id not in seen]
+        if i > 1:
+            # Read again before each task: Mark may have unassigned, commented on or
+            # finished one while the last was being worked.
+            queue = [t for t in bot_queue()[0] if t.asana_id not in seen]
+            if too_many(label, queue):
+                return
         if not queue:
+            exit_reason = WINDOW_EXIT_DRAINED
             break
         task = queue[0]
-        seen.add(task.local_id)  # a task that bounces back to Queue waits for the next window
+        seen.add(task.asana_id)
         log(f"window {label}: task {i} — {task.local_id}")
         outcome = work_task(task, run_id)
         if outcome == "usage-limit":
@@ -528,9 +631,8 @@ def run_window(label: str, max_minutes: int | None = None,
         if outcome in (OUTCOME_COMPLETE, OUTCOME_BLOCKED):
             tasks_done += 1
 
-    log_line, msg, priority = window_summary(
-        label, tasks_done, queued_tasks_remaining(), exit_reason
-    )
+    left = [] if exit_reason == WINDOW_EXIT_DRAINED else [t.local_id for t in bot_queue()[0]]
+    log_line, msg, priority = window_summary(label, tasks_done, left, exit_reason)
     log(log_line)
     notify(msg, priority=priority)
 
@@ -544,7 +646,9 @@ def main() -> None:
                     help="cap each window at N minutes: no new task starts after that, "
                          "a running one finishes (e.g. the lunch-hour run)")
     ap.add_argument("--target", choices=sorted(TARGETS), default="SL",
-                    help="queue to work: SL (default) or the SLT sandbox")
+                    help="SL (default): every project's bot tasks; SLT: the sandbox project only")
+    ap.add_argument("--list", action="store_true",
+                    help="print the queue and why other bot tasks are left out; start nothing")
     ap.add_argument("--until", metavar="ISO", default="",
                     help="stop starting new tasks after this time (the skill's --for)")
     ap.add_argument("--stop-at-pct", type=float, default=None,
@@ -556,6 +660,15 @@ def main() -> None:
     if TARGET != "SL":
         LOCK = LOCK_DIR / f"runner-{TARGET}.lock"
     until = datetime.datetime.fromisoformat(args.until) if args.until else None
+
+    if args.list:
+        queue, skipped = bot_queue()
+        for t in queue:
+            print(f"{t.local_id}\t{t.priority}\t{t.title}")
+        print(f"{len(queue)} ready, {len(skipped)} left out", file=sys.stderr)
+        for lid, reason in skipped:
+            print(f"  {lid}: {reason}", file=sys.stderr)
+        return
 
     if not args.now and not args.at:
         ap.error("nothing to do: pass --now and/or --at HH:MM")

@@ -79,7 +79,8 @@ def hook(tmp_path, monkeypatch):
     state = tmp_path / "state"
     for name, rel in (("STATE", ""), ("QUEUE", "queue"), ("WATCH", "watch.json"),
                       ("LAPSED", "lapsed.json"), ("HISTORY", "history.json"),
-                      ("LOG", "webhook.log")):
+                      ("LOG", "webhook.log"), ("PENDING", "pending.json"),
+                      ("LOOPER_ATTEMPTS", "attempts.json")):
         monkeypatch.setattr(aw, name, state / rel if rel else state)
     monkeypatch.setattr(aw.sync, "USER_GID", MARK)
     monkeypatch.setattr(aw, "project_map", lambda: {"BD": object()})
@@ -211,3 +212,45 @@ def test_installer_adds_both_hooks_once_and_keeps_the_rest():
     start = settings["hooks"]["SessionStart"][0]["hooks"][0]
     assert start["async"] is True and "asana_webhook.py session-start" in start["command"]
     assert mod.add_hooks(settings, Path("/elsewhere/studio/asana_webhook.py")) == []
+
+
+def test_a_task_waiting_for_a_slot_is_visible_to_the_looper(hook, monkeypatch):
+    aw = hook
+    w = aw.Worker()
+    w.pending = {"T1": {"prefix": "BD", "last": aw.time.time(), "inbox": True}}
+    monkeypatch.setattr(aw, "launchable", lambda *a: [])
+    w.tick()
+    assert aw.queued_tasks() == {"T1"}
+    monkeypatch.setattr(aw.time, "time", lambda now=aw.time.time(): now + aw.PENDING_STALE_S + 1)
+    assert aw.queued_tasks() == set()      # the listener died: do not hold it for ever
+
+
+def test_listener_and_looper_never_work_one_task_together(hook, monkeypatch):
+    aw = hook
+    launched, attempt = [], {"at": "2026-12-01T14:00:00Z", "done": False, "target": "SL"}
+    monkeypatch.setattr(aw, "looper_attempt", lambda gid: attempt)
+    monkeypatch.setattr(aw, "looper_running", lambda target="SL": True)
+    monkeypatch.setattr(aw.Worker, "_launch", lambda self, prefix, gid: launched.append(gid))
+    w = aw.Worker()
+    commented = aw._epoch("2026-12-01T14:05:00Z")
+    w.pending = {"T1": {"prefix": "BD", "last": commented, "inbox": True}}
+    w.tick()
+    assert launched == [] and "T1" in w.pending       # the looper is on it: wait
+    attempt["done"] = True
+    w.tick()
+    assert launched == ["T1"]                         # said during that run: answer it
+    w.pending = {"T1": {"prefix": "BD", "last": commented - 600, "inbox": True}}
+    w.tick()
+    assert launched == ["T1"] and w.pending == {}     # said before it: already read
+
+
+def test_a_dead_looper_does_not_hold_a_task(hook, monkeypatch):
+    aw = hook
+    launched = []
+    monkeypatch.setattr(aw, "looper_attempt", lambda gid: {"at": "2026-12-01T14:00:00Z", "done": False})
+    monkeypatch.setattr(aw, "looper_running", lambda target="SL": False)
+    monkeypatch.setattr(aw.Worker, "_launch", lambda self, prefix, gid: launched.append(gid))
+    w = aw.Worker()
+    w.pending = {"T1": {"prefix": "BD", "last": aw._epoch("2026-12-01T14:05:00Z"), "inbox": True}}
+    w.tick()
+    assert launched == ["T1"]

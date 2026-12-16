@@ -151,9 +151,10 @@ Per-project human notes live in `$STUDIO_CONTENT_DIR/projects/` in Dropbox. Neit
 notes are in this repo, because it is public — see ADR 021 and
 `docs/utilities/registry.md`.
 
-SL (Studio Looper) is not a codebase — it is the cross-project queue. Tasks are multi-homed into
-it from their home projects and keep their home prefix, so a task listed there is mirrored twice
-and must be worked in the project its prefix resolves to. See `$STUDIO_CONTENT_DIR/projects/sl.md`, which also
+The looper works every task assigned to DevBot, in any registered project (ADR 009): assign a task to
+the bot only when it is ready and wanted now. SL (Studio Looper) is the old cross-project queue and
+not a codebase; being in it no longer does anything. A task listed there keeps its home prefix and
+must be worked in the project that prefix resolves to. See `$STUDIO_CONTENT_DIR/projects/sl.md`, which also
 covers SLT (`studio/looper-test`).
 
 ## Skills
