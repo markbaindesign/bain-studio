@@ -7,10 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.30.0] - 2026-12-16
+
 ### Changed
 - Looper sessions can run `python3`, `pytest` and the project's test command in the sandbox listener runs already use. They wrote code without being able to run it.
 
 ### Fixed
+- A run that can execute code could read the login of a second Claude account on the machine. Every account's credentials are hidden now.
 - **Copied tasks get their own Local ID.** A duplicated task or a recurrence arrives carrying the original's Local ID; sync now leaves the ID on the oldest task and gives each copy the next free one, written back to Asana. Collisions already in `asana-ids.json` are fixed on the next sync.
 
 ## [2.29.0] - 2026-12-16
