@@ -13,8 +13,8 @@ Related: [ADR 009](009-studio-looper-canonical.md), [ADR 017](017-per-client-loo
 
 ## Context
 
-Assigning a task to DevBot queues it (BSTD-959), and finished work on the studio's own repos merges
-after a separate review (BSTD-963). Three gaps remain. The bot starts tasks it cannot do, such as web
+Assigning a task to DevBot queues it (BSTD-959), and the looper's finished work on the studio's own
+repos merges after a separate review (BSTD-963). The listener's does not yet (BSTD-964). Three gaps remain. The bot starts tasks it cannot do, such as web
 research, or money and client emails. Tasks in unregistered projects get no answer at all. And client
 work all comes back to Mark, who is the bottleneck, whatever its risk.
 
