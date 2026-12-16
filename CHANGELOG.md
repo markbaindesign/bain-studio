@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.27.0] - 2026-12-16
+
 ### Added
 - `postman.py request`: a bug, feature request or decision from another project becomes a BSTD task when it is sent, instead of an inbox message. Decisions are assigned to Mark.
 - `postman.py archive`: a message leaves an inbox only with an outcome (a task ID, done, or declined). Automated runs cannot archive, and a message moved by hand is put back the next morning.
