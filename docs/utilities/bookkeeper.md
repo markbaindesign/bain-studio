@@ -19,6 +19,8 @@ Playbook** (sections 3 and 4) for the accounting treatment it implements.
 ## Usage
 
 ```bash
+python3 -m studio.bookkeeper statements [--commit]                 # file new downloads
+python3 -m studio.bookkeeper tidy-statements [--commit]            # trash the ones replaced
 python3 -m studio.bookkeeper accounts [--type EXPENSE,INCOME]      # what's in the book
 python3 -m studio.bookkeeper check-rules [--verbose]               # every rule resolves to a real account?
 python3 -m studio.bookkeeper pull   --source wise --from 2026-08-05
@@ -44,7 +46,36 @@ python3 -m studio.bookkeeper pull   --source wise --from 2026-08-05 --commit
 | `--book` | Book path (defaults to `GNUCASH_FILE`) |
 | `--out` | Write the review sheet to a file instead of stdout |
 | `--date-tolerance` | Days either side to treat a same-amount entry as a possible duplicate (default 3; 0 = exact dates only) |
-| `--commit` | Actually write. **Dry run is the default.** |
+| `--allow-held` | `tidy-statements`: tidy although some lines are still held for a decision |
+| `--commit` | Actually write, or move the files. **Dry run is the default.** |
+
+## Statement files
+
+Exports are downloaded to `~/Downloads` and left there. The tool does the filing, in two
+steps either side of the import, so the last good set survives until the new one is booked:
+
+1. `statements` moves the newest export per account into the working folder as
+   `YYYY-MM-DD-{feed}.{ext}` and prints the matching `import` command. It names accounts
+   with no new download, and reports a **GAP** when a new file starts after the last ended.
+2. `tidy-statements` keeps the newest file per account and sends the ones it replaces to
+   the system trash (`gio trash`), never deleting outright. It skips an account while any
+   row the new file adds is unbooked, or held without `--allow-held`.
+
+Files are identified by content, never by name: Wise calls both profiles' exports
+`transaction-history (n).csv`. A Wise file is placed by the account holder named in it. A
+BBVA file carries no account number, but there is only one BBVA account, so its layout is
+enough. Anything else is left alone, as is an export in Downloads covering some other period.
+
+Configured in the rules file, because the folder and the names are private:
+
+```yaml
+statements:
+  folder: /path/to/Banking/transactions
+  downloads: ~/Downloads        # optional, this is the default
+  holders:
+    business: "Acme Studio"
+    personal: "Jane Example"
+```
 
 ## Where rules stop and judgement starts
 
@@ -223,6 +254,42 @@ pre-tax subtotal, `Cr IVA Repercutido`); with no tax, two. The subtotal is deriv
 is held for review rather than booked as a retention. Only EUR has `IVA Repercutido` and
 `IRPF Retenido` leaves, so a taxed non-EUR invoice is held back until they exist.
 
+### Upwork-billed work: the Upwork import records the income
+
+Decided 2026-12-03 (BSTD-900). For work billed through Upwork, **the Upwork import is the
+source of income**: each weekly `Hourly` row books to `Client Income`, and the paired
+`Service Fee` row to `Expenses:Upwork Fees`. The Harvest invoice for the same hours is
+paperwork. It exists so the gestora has a sales invoice behind each Upwork payment, and
+it is never booked. Booking it as well counts the income twice. Invoice 896 did exactly
+that and was reversed by hand.
+
+`pull --source harvest` enforces this per invoice, not per client. The same clients also
+pay invoices straight to the bank, and those are real income. An invoice is a mirror,
+and is skipped and listed as `skipped ... mirrors Upwork ...`, when:
+
+- its client is listed under `upwork_contracts:` in the rules file, with the Upwork
+  contract titles billed for it, and
+- it is in the currency of the Upwork earnings (USD), and
+- its amount equals a run of consecutive `Hourly` earnings from those contracts already
+  in the book, ending within 60 days before or 14 days after the issue date. The amount
+  may be gross or net of Upwork's 10% fee. Net invoices were raised for Q1 2026, and they
+  are allowed a cent of drift per weekly row. When two runs match, the one ending
+  nearest the issue date is reported.
+
+Two cases are held for review rather than guessed. One is a listed client's USD invoice
+that matches no run, usually because the Upwork report for that period is not imported
+yet. Import it and re-run. The other is an unlisted client's invoice that matches some
+contract's run, which is a new Upwork client to add to `upwork_contracts:`.
+
+```yaml
+upwork_contracts:
+  "Example Client Ltd":
+    - "Ongoing WordPress maintenance"     # substring of the Upwork contract title
+```
+
+Add a client when its Upwork contract starts. Import the Upwork report before pulling
+Harvest invoices for the same quarter, or every mirror invoice of that quarter is held.
+
 ### Possible duplicates
 
 A same-amount match a few days off is held back for a human. Two things keep this from
@@ -250,7 +317,7 @@ in the book; when in doubt, omit `--profile` and let it infer per row.
 | Source | Column map | Notes |
 |---|---|---|
 | Wise API | n/a | Balances only. Statements are **unavailable** on a personal token in the EU (BSTD-775, ruled out). Use `wise-csv` |
-| Harvest API | n/a | Invoices, via the dashboard's `harvest_client.py` |
+| Harvest API | n/a | Invoices, via the dashboard's `harvest_client.py`. Skips invoices that mirror Upwork income (see above) |
 | Wise CSV | VERIFIED | Checked against real business and personal exports |
 | BBVA | VERIFIED | .xlsx, sheet "Informe BBVA", headers row 5, dates dd/mm/yyyy from `Fecha` |
 | Upwork | VERIFIED | Drops scheduled rows — future-dated, no running balance |

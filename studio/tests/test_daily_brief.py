@@ -224,3 +224,52 @@ def test_assigned_to_me_matches_only_the_users_gid():
     assert not b.assigned_to_me({"assignee": "BainBot (1209202434387214)"}, "507443625075")
     assert not b.assigned_to_me({"assignee": "none"}, "507443625075")
     assert not b.assigned_to_me({"assignee": "Mark Bain (507443625075)"}, "")
+
+
+def _book(tmp_path, monkeypatch, entries):
+    """A minimal GnuCash book. entries: [(path under Current Assets, date, amount)]."""
+    (tmp_path / "recurring-transactions.yaml").write_text("recurring: []\n")
+    monkeypatch.setenv("FINANCE_CONFIG_DIR", str(tmp_path))
+    ids, accs = {}, []
+
+    def acc(path):
+        if path not in ids:
+            parent = acc(path.rsplit(":", 1)[0]) if ":" in path else "root"
+            ids[path] = "a%d" % len(ids)
+            accs.append("<gnc:account><act:name>%s</act:name><act:id>%s</act:id>"
+                        "<act:type>BANK</act:type><act:parent>%s</act:parent></gnc:account>"
+                        % (path.rsplit(":", 1)[-1], ids[path], parent))
+        return ids[path]
+
+    txns = "".join(
+        "<gnc:transaction><trn:date-posted><ts:date>%s 00:00:00 +0000</ts:date></trn:date-posted>"
+        "<trn:splits><trn:split><split:quantity>%d/100</split:quantity>"
+        "<split:account>%s</split:account></trn:split></trn:splits></gnc:transaction>"
+        % (day, amount * 100, acc("Assets:Current Assets:" + path)) for path, day, amount in entries)
+    import gnucash_parser
+    ns = " ".join('xmlns:%s="%s"' % kv for kv in gnucash_parser.NS.items())
+    path = tmp_path / "book.gnucash"
+    path.write_text("<gnc-v2 %s><gnc:book><gnc:account><act:name>Root Account</act:name>"
+                    "<act:id>root</act:id><act:type>ROOT</act:type></gnc:account>%s%s</gnc:book></gnc-v2>"
+                    % (ns, "".join(accs), txns))
+    monkeypatch.setenv("GNUCASH_FILE", str(path))
+
+
+def test_empty_feed_is_never_behind(tmp_path, monkeypatch):
+    busy = [("Funds Upwork (USD)", "2026-08-%02d" % d, a) for d in range(1, 11) for a in (5, -5)]
+    _book(tmp_path, monkeypatch, busy + [("BBVA (EUR)", "2026-09-15", 100)])
+    assert b.check_books(TODAY) == []
+
+
+def test_quiet_currency_beside_a_current_one_is_not_behind(tmp_path, monkeypatch):
+    _book(tmp_path, monkeypatch, [("Wise:Business:EUR", "2026-07-01", 10),
+                                  ("Wise:Business:USD", "2026-09-15", 100)])
+    assert b.check_books(TODAY) == []
+
+
+def test_funded_feed_with_no_recent_entry_is_behind(tmp_path, monkeypatch):
+    _book(tmp_path, monkeypatch, [("Wise:Business:USD", "2026-08-28", 100),
+                                  ("BBVA (EUR)", "2026-09-15", 100)])
+    [f] = b.check_books(TODAY)
+    assert (f["title"], f["severity"]) == ("Books are 20 days behind", "high")
+    assert "Wise:Business last entry 2026-08-28" in f["detail"]

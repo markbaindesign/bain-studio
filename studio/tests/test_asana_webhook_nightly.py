@@ -78,7 +78,7 @@ def test_task_assigned_to_the_bot_by_mark_wakes_with_no_comment():
 
 
 def test_assignment_by_the_bot_itself_does_not_wake():
-    # sync.py --create-task assigns as bainbot: a new backlog task is not a request.
+    # A session gave it to the bot (--task-assignee bot): the looper's work, not the listener's.
     assert not wakes(task(), [story(BOT, "2026-11-18T21:00:00Z", sub="assigned")])
 
 

@@ -165,3 +165,58 @@ def test_harvest_failure_is_missing_not_zero():
     assert inc.harvest_projects({"projects": [], "uninvoiced": {"error": "timeout"}}) is None
     assert inc.harvest_projects({"projects": [1], "uninvoiced": {}}) == [1]
 
+
+
+CLIENTS = [{"match": "thornbury", "account": "Wise Business (USD)"},
+           {"match": "marlow|harbour trading", "account": "Wise Business (GBP)"}]
+
+
+def _open(rows, clients=CLIENTS):
+    return [(i["desc"], round(i["open"], 2)) for i in inc.open_receivables(rows, clients)]
+
+
+def test_payment_clears_its_own_client_not_the_oldest_invoice():
+    rows = [ar("2026-09-30", 310, "Invoice 701 - Pat Lindqvist"),
+            ar("2026-09-30", 60, "Invoice 702 - Thornbury"),
+            ar("2026-10-03", -60, "THORNBURY")]
+    assert _open(rows) == [("Invoice 701 - Pat Lindqvist", 310)]
+
+
+def test_one_client_payment_covers_several_of_its_invoices():
+    rows = [ar("2026-09-01", 50, "Invoice 700 - Pat Lindqvist"),
+            ar("2026-09-29", 1200, "Invoice 701 - Thornbury"),
+            ar("2026-09-30", 30.5, "Invoice 702 - Thornbury"),
+            ar("2026-10-03", -1230.5, "THORNBURY")]
+    assert _open(rows) == [("Invoice 700 - Pat Lindqvist", 50)]
+
+
+def test_payer_with_another_name_matches_through_the_client_rule():
+    rows = [ar("2026-09-01", 80, "Invoice 700 - Pat Lindqvist"),
+            ar("2026-09-15", 80, "Invoice 701 - Marlow"),
+            ar("2026-09-16", -80, "HARBOUR TRADING LTD")]
+    assert _open(rows) == [("Invoice 700 - Pat Lindqvist", 80)]
+
+
+def test_unnamed_payer_clears_the_invoice_of_the_same_amount():
+    rows = [ar("2026-09-01", 500, "Invoice 700 - Marlow"),
+            ar("2026-09-15", 145, "Invoice 701 - Pat Lindqvist"),
+            ar("2026-09-20", -145, "Transfer received")]
+    assert _open(rows) == [("Invoice 700 - Marlow", 500)]
+
+
+def test_quoted_invoice_number_wins_over_amount():
+    rows = [ar("2026-09-01", 100, "Invoice 700 - Marlow"),
+            ar("2026-09-02", 100, "Invoice 701 - Marlow"),
+            ar("2026-09-20", -100, "Transfer 2026 book design 701")]
+    assert _open(rows) == [("Invoice 700 - Marlow", 100)]
+
+
+def test_unmatched_payment_is_applied_oldest_first_and_sums_to_the_balance():
+    rows = [ar("2026-09-01", 100, "Invoice 700 - Marlow"),
+            ar("2026-09-02", 200, "Invoice 701 - Pat Lindqvist"),
+            ar("2026-09-20", -150, "Transfer received")]
+    assert _open(rows) == [("Invoice 701 - Pat Lindqvist", 150)]
+
+
+def test_amount_in_a_description_is_not_an_invoice_number():
+    assert inc._INVOICE_NO.findall("Sent 900.00 of 1,907.00 for invoice 701.") == ["701"]

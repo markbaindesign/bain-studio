@@ -156,56 +156,111 @@ def quota(**kwargs):
 
 
 def test_quota_line_shows_both_windows():
-    text, _ = s.quota_text([quota()])
-    assert "bain" in text and "5h 40%" in text and "wk 64%" in text
+    text, _ = s.quota_line(quota(), NOW, bars=False)
+    assert "bain" in text and "5h  40%" in text and "wk  64%" in text
+
+
+def test_each_account_gets_its_own_line():
+    """A gauge is only readable at a glance if it starts in the same column
+    every time, which one joined line cannot promise."""
+    lines = s.quota_lines([quota(), quota(account="kf", pct=4, weekly_pct=11)],
+                          now=NOW)
+    assert len(lines) == 2
+    assert lines[0][0].startswith("bain ") and lines[1][0].startswith("kf   ")
+    # Same column for the five-hour window on both lines.
+    assert lines[0][0].index("5h") == lines[1][0].index("5h")
 
 
 def test_a_rolled_over_window_is_not_quoted():
     """The snapshot is only written when a status line renders. Once its reset
     time has passed the percentage belongs to a window that is gone, and 99%
     from an hour ago would read as 99% now."""
-    text, worst = s.quota_text([quota(pct=99, reset_ts=NOW - 60, weekly_pct=10)])
+    text, worst = s.quota_line(quota(pct=99, reset_ts=NOW - 60, weekly_pct=10),
+                               NOW)
     assert "99%" not in text and "5h reset" in text
     assert worst == 10
+
+
+def test_a_rolled_over_window_has_no_bar_either():
+    # A bar for a dead figure would say it at a glance, which is worse.
+    text, _ = s.quota_line(quota(pct=99, reset_ts=NOW - 60), NOW)
+    assert s.FULL not in text.split("wk")[0]
 
 
 def test_a_rolled_over_week_is_not_quoted_either():
     """The likelier of the two: an account left unused past its weekly reset
     keeps last week's figure, and a high one would colour the whole line."""
-    text, worst = s.quota_text(
-        [quota(pct=20, weekly_pct=96, weekly_reset_ts=NOW - 3600)])
+    text, worst = s.quota_line(
+        quota(pct=20, weekly_pct=96, weekly_reset_ts=NOW - 3600), NOW)
     assert "96%" not in text and "wk reset" in text
     assert worst == 20
 
 
 def test_a_weekly_reset_within_the_day_gets_a_clock_time():
     # "->Fri" on a Friday reads as next Friday.
-    soon, _ = s.quota_text([quota(weekly_reset_ts=NOW + 3600)])
-    later, _ = s.quota_text([quota(weekly_reset_ts=NOW + 3 * 86400)])
+    soon, _ = s.quota_line(quota(weekly_reset_ts=NOW + 3600), NOW)
+    later, _ = s.quota_line(quota(weekly_reset_ts=NOW + 3 * 86400), NOW)
     assert ":" in soon.split("wk")[1]
     assert ":" not in later.split("wk")[1]
 
 
 def test_a_missing_reset_time_is_left_out_rather_than_formatted():
     # An unset timestamp would format as the epoch and read as a clock time.
-    text, _ = s.quota_text([quota(reset_ts=0, weekly_reset_ts=0)])
-    assert "5h 40%" in text and "\u2192" not in text
+    text, _ = s.quota_line(quota(reset_ts=0, weekly_reset_ts=0), NOW, bars=False)
+    assert "5h  40%" in text and "\u2192" not in text
 
 
-def test_quota_severity_is_the_worst_figure_of_any_account():
-    """Either window of either account can be the one that stops work, so the
-    line is coloured by whichever is worst - and the figure is returned rather
-    than a colour, because curses will not hand out a pair without a screen."""
-    _, weekly = s.quota_text([quota(pct=10, weekly_pct=82)])
-    _, five = s.quota_text([quota(pct=95, weekly_pct=10)])
-    _, second_account = s.quota_text([quota(pct=10, weekly_pct=10),
-                                      quota(account="kf", pct=91, weekly_pct=3)])
-    assert weekly == 82 and five == 95 and second_account == 91
+def test_quota_severity_is_the_worst_window_on_the_line():
+    """Either window can be the one that stops work, so the line is coloured by
+    whichever is worst - and the figure is returned rather than a colour,
+    because curses will not hand out a pair without a screen."""
+    _, weekly = s.quota_line(quota(pct=10, weekly_pct=82), NOW)
+    _, five = s.quota_line(quota(pct=95, weekly_pct=10), NOW)
+    assert weekly == 82 and five == 95
 
 
-def test_every_account_appears_on_the_quota_line():
-    text, _ = s.quota_text([quota(), quota(account="kf", pct=4, weekly_pct=11)])
-    assert "bain" in text and "kf" in text
+def test_each_account_is_coloured_by_its_own_worst_window():
+    # An account at 91% is what stops work, whatever the other one is doing.
+    lines = s.quota_lines([quota(pct=10, weekly_pct=10),
+                           quota(account="kf", pct=91, weekly_pct=3)], now=NOW)
+    assert [worst for _, worst in lines] == [10, 91]
+
+
+# --- the quota gauge -------------------------------------------------------
+
+def test_the_bar_fills_a_cell_per_ten_per_cent():
+    assert s.bar(0) == s.EMPTY * 10
+    assert s.bar(100) == s.FULL * 10
+    assert s.bar(40).startswith(s.FULL * 4)
+    assert s.bar(40).count(s.FULL) == 4
+
+
+def test_a_part_filled_cell_is_shaded_by_how_full_it_is():
+    assert s.bar(78)[7] == s.FULL_7
+    assert s.bar(74)[7] == s.FULL_3
+
+
+def test_a_sliver_reads_as_empty_rather_than_a_block():
+    # 2% drawn as a filled cell would overstate a figure that is nearly nothing.
+    assert s.bar(2) == s.EMPTY * 10
+
+
+def test_the_bar_never_overruns_its_cells():
+    for pct in list(range(0, 101)) + [None, -5, 180]:
+        assert len(s.bar(pct)) == s.QUOTA_BAR_CELLS
+
+
+def test_a_line_that_does_not_fit_drops_its_bars_rather_than_clipping():
+    """The percentage is the fact; the bar is only the glance."""
+    wide = s.quota_lines([quota()], 120, NOW)[0][0]
+    narrow = s.quota_lines([quota()], 40, NOW)[0][0]
+    assert s.FULL in wide and s.EMPTY in wide
+    assert s.FULL not in narrow and s.EMPTY not in narrow
+    assert "40%" in narrow and len(narrow) <= 39
+
+
+def test_the_bars_are_kept_wherever_they_fit():
+    assert s.FULL in s.quota_lines([quota()], 200, NOW)[0][0]
 
 
 # --- the per-session snapshot ----------------------------------------------
@@ -227,9 +282,9 @@ def test_title_only_appears_when_there_is_room():
     assert "Invoices bookkeeping" in s.row_text(ROW, 120, True)
 
 
-def test_sort_is_blocked_then_parked_then_working():
-    order = ["waiting", "shell", "idle", "working"]
-    assert [s.STATUS_ORDER[name] for name in order] == [0, 1, 2, 3]
+def test_sort_is_blocked_then_done_then_parked_then_working():
+    order = ["waiting", "done", "shell", "idle", "working"]
+    assert [s.STATUS_ORDER[name] for name in order] == [0, 1, 2, 3, 4]
 
 
 def test_working_sorts_last():
@@ -259,7 +314,19 @@ def test_a_spinning_working_never_wears_another_status_glyph():
     # ◐ is working at rest, ◑ is shell, ◦ is a pulse's off-frame: none may show
     # up mid-rotation, or a glance would read the wrong status.
     spun = {s.glyph_for("working", f) for f in range(8)}
-    assert not spun & {s.GLYPH["shell"], s.GLYPH["waiting"], s.PULSE_OFF}
+    assert not spun & {s.GLYPH["shell"], s.GLYPH["waiting"], s.GLYPH["done"],
+                       s.GLYPH["idle"], s.PULSE_OFF}
+
+
+def test_the_pulse_rates_rank_how_much_a_human_is_wanted():
+    assert s.PULSE["waiting"] < s.PULSE["done"] < s.PULSE["shell"]
+
+
+def test_done_and_idle_are_told_apart_at_a_glance():
+    # Only one of the two moves, and they do not share a glyph either, for a
+    # screenshot or a terminal that drops the pulse.
+    assert s.GLYPH["done"] != s.GLYPH["idle"]
+    assert "done" in s.ANIMATED and "idle" not in s.ANIMATED
 
 
 def test_idle_never_moves():
@@ -314,11 +381,13 @@ def test_header_drops_the_account_label_with_the_account_column():
 
 # --- what the CLI calls busy ----------------------------------------------
 
-def _one_session(monkeypatch, finished):
+def _one_session(monkeypatch, finished, status="busy", marked=()):
     """collect() over a single live session, with everything it reads stubbed."""
     monkeypatch.setattr(s, "pane_by_pid", lambda: {})
+    monkeypatch.setattr(s.claude_unseen, "unseen",
+                        lambda: {sid: NOW for sid in marked})
     monkeypatch.setattr(s, "sessions", lambda: [
-        {"pid": 1, "sessionId": "abc", "status": "busy", "cwd": "/tmp/p",
+        {"pid": 1, "sessionId": "abc", "status": status, "cwd": "/tmp/p",
          "kind": "interactive", "_account": "bain", "startedAt": NOW}])
     monkeypatch.setattr(s, "transcript", lambda *a: Path("/nonexistent"))
     monkeypatch.setattr(s, "last_activity", lambda *a: NOW)
@@ -337,6 +406,46 @@ def test_a_cli_busy_session_mid_turn_is_shown_as_working(monkeypatch):
 def test_a_cli_busy_session_whose_turn_is_over_is_still_shell(monkeypatch):
     # A live background shell holding the CLI at busy is the case this exists for.
     assert _one_session(monkeypatch, finished=True) == "shell"
+
+
+# --- done: a finished turn nobody has answered ------------------------------
+
+def test_a_marked_idle_session_is_done(monkeypatch):
+    assert _one_session(monkeypatch, True, status="idle", marked=["abc"]) == "done"
+
+
+def test_an_unmarked_idle_session_stays_idle(monkeypatch):
+    assert _one_session(monkeypatch, True, status="idle") == "idle"
+
+
+def test_a_marked_shell_session_is_done(monkeypatch):
+    # The turn ended; a shell still running behind it does not change whose move it is.
+    assert _one_session(monkeypatch, True, marked=["abc"]) == "done"
+
+
+def test_a_mark_never_overrides_working_or_waiting():
+    assert s.relabel("busy", False, True) == "working"
+    assert s.relabel("waiting", True, True) == "waiting"
+
+
+def test_done_has_a_glyph_of_its_own():
+    others = {g for name, g in s.GLYPH.items() if name != "done"}
+    assert s.GLYPH["done"] not in others | {s.PULSE_OFF}
+
+
+def test_done_pulses_on_the_panel(monkeypatch):
+    written = []
+    monkeypatch.setattr(s, "collect", lambda: [_row("done"), _row("idle")])
+    monkeypatch.setattr(s, "quotas", lambda: [])
+    monkeypatch.setattr(s, "write_card_state",
+                        lambda cards, bars=(): written.extend(cards))
+    s.emit_conky()
+    assert [rect[3] for rect in written] == [1, 0]
+
+
+def test_the_done_count_is_left_out_when_it_is_zero():
+    assert "done" not in _header([_row("idle")])[0][1]
+    assert "1 done" in _header([_row("done")])[0][1]
 
 
 # --- the conky panel mode -------------------------------------------------
@@ -361,17 +470,17 @@ def _header(rows=None, found=None):
 
 def test_a_card_is_three_lines():
     # The card height is what decides how many sessions the column holds.
-    assert len(s.conky_card(_row(), False)) == s.CONKY_CARD_LINES == 3
+    assert len(s.conky_card(_row(), False)) == 3
 
 
 def test_nothing_in_a_card_blinks():
     # ${blink} was tried on the glyph and shifted the rest of the line
     # sideways in its off phase. The pulse lives on the card's bar instead.
-    for status in ("waiting", "shell", "idle", "working"):
+    for status in s.STATUSES:
         assert "${blink" not in "".join(s.conky_card(_row(status), False))
 
 
-def test_only_waiting_is_flagged_to_pulse(monkeypatch):
+def test_idle_is_not_flagged_to_pulse(monkeypatch):
     written = []
     monkeypatch.setattr(s, "collect",
                         lambda: [_row("waiting"), _row("idle")])
@@ -425,8 +534,17 @@ def test_card_rectangles_match_the_offsets_the_text_is_given():
     # so a card cannot drift away from the text it sits behind.
     first_top, height = s.card_rect(0, 200)
     second_top, _ = s.card_rect(1, 200)
-    assert height == (3 * s.CONKY_LINE_HEIGHT) + (2 * s.CONKY_CARD_PAD)
+    assert height == s.CONKY_CARD_TEXT_HEIGHT + (2 * s.CONKY_CARD_PAD)
     assert second_top - first_top == height + s.CONKY_CARD_GAP
+
+
+def test_the_card_height_counts_the_glyph_line_as_taller():
+    # conky draws 17px for a plain line and 18px for one with the glyph font
+    # in it (measured). Counting all three lines the same moves the text 1px
+    # or 2px a card away from its background, which shows by the tenth card.
+    card = s.conky_card(_row(), False)
+    drawn = sum(18 if "${font " in line else 17 for line in card)
+    assert s.CONKY_CARD_TEXT_HEIGHT == drawn
 
 
 def test_the_column_holds_a_busy_day():
@@ -478,7 +596,7 @@ def test_one_quota_line_per_account():
 
 
 def test_the_quota_arrow_is_drawn_in_the_glyph_font():
-    assert "${font DejaVu Sans Mono" in s.quota_line(_quota())[0]
+    assert "${font DejaVu Sans Mono" in s.conky_quota_line(_quota())[0]
 
 
 # --- the usage bars -------------------------------------------------------
@@ -489,7 +607,7 @@ def test_two_bars_an_account_one_a_window():
 
 
 def test_a_window_that_has_already_reset_gets_no_bar():
-    # Its figure belongs to a window that is gone - quota_text says "reset"
+    # Its figure belongs to a window that is gone - quota_line says "reset"
     # rather than quoting it, and there is nothing to draw either.
     stale = dict(_quota(), reset_ts=NOW - 60)
     assert len(_header(found=[stale])[2]) == 1
@@ -526,13 +644,18 @@ def test_the_space_voffset_makes_is_the_space_counted():
     # Bars are painted, not written, so their height exists twice: once as a
     # ${voffset} in the text and once in the pixel total the cards are placed
     # from. If those disagree, every card below the header is wrong.
-    lines, height, bars = _header(found=[_quota()])
-    shift = sum(int(re.search(r"\$\{voffset (-?\d+)\}", line).group(1))
-                for line in lines if line.startswith("${voffset"))
-    text_lines = sum(1 for line in lines if not line.startswith("${voffset"))
-    voffset_lines = len(lines) - text_lines
-    assert (s.CONKY_TEXT_TOP + (text_lines + voffset_lines) * s.CONKY_LINE_HEIGHT
-            + shift) == height
+    # 17px and 18px are what conky draws, written out rather than read from the
+    # script so that a wrong constant there fails here.
+    reset = dict(_quota(), reset_ts=NOW - 60, weekly_reset_ts=NOW - 60)
+    for found in ([], [_quota()], [_quota(), dict(_quota(), account="kf")],
+                  [reset]):
+        lines, height, _ = _header(found=found)
+        drawn = s.CONKY_TEXT_TOP
+        for line in lines:
+            drawn += 18 if "${font " in line else 17
+            shift = re.search(r"\$\{voffset (-?\d+)\}", line)
+            drawn += int(shift.group(1)) if shift else 0
+        assert drawn == height
 
 
 def test_the_first_card_starts_where_the_header_ends():
@@ -560,3 +683,168 @@ def test_no_sessions_says_so(monkeypatch, capsys):
     monkeypatch.setattr(s, "write_card_state", lambda cards, bars=(): None)
     s.emit_conky()
     assert "no sessions" in capsys.readouterr().out
+
+
+# --- ending a session -----------------------------------------------------
+
+def killable(pid, **extra):
+    row = {"pid": pid, "name": "lantern-b6", "status": "idle", "project": "lantern"}
+    row.update(extra)
+    return row
+
+
+def test_a_pid_shared_with_another_row_is_refused():
+    """A background agent can report its parent's pid. Whether it has a process
+    of its own is not knowable from here, so the parent is not put at risk."""
+    rows = [killable(4242), killable(4242, name="lantern-b6 (bg)")]
+    assert "shared" in s.kill_blocker(4242, rows, own_pid=1)
+
+
+def test_a_dead_pid_is_refused_rather_than_signalled():
+    assert s.kill_blocker(2 ** 31 - 1, [], own_pid=1) == "already gone"
+
+
+def test_a_pid_that_is_no_longer_claude_is_refused(monkeypatch):
+    """The row is up to a poll old, so the pid can have been recycled."""
+    monkeypatch.setattr(s, "read_cmdline", lambda pid: ["/usr/bin/rsync", "-a"])
+    assert "no longer a claude session" in s.kill_blocker(4242, [], own_pid=1)
+
+
+def test_a_claude_hook_holding_a_recycled_pid_is_refused(monkeypatch):
+    """The likeliest process to inherit the pid is one of Claude's own hooks,
+    whose path holds the word "claude" - so argv[0] is what decides, not the
+    line."""
+    monkeypatch.setattr(s, "read_cmdline",
+                        lambda pid: ["python3", "/home/bain/.claude/hooks/statusline.py"])
+    assert "no longer a claude session" in s.kill_blocker(4242, [], own_pid=1)
+
+
+def test_both_real_forms_of_the_cli_are_accepted(monkeypatch):
+    for argv in (["claude"], ["/home/bain/.local/bin/claude", "--chrome-native-host"]):
+        monkeypatch.setattr(s, "read_cmdline", lambda pid, a=argv: a)
+        assert s.kill_blocker(4242, [], own_pid=1) is None
+
+
+def test_an_empty_cmdline_is_refused(monkeypatch):
+    # A zombie or kernel thread reads back as no argv at all.
+    monkeypatch.setattr(s, "read_cmdline", lambda pid: [])
+    assert "no longer a claude session" in s.kill_blocker(4242, [], own_pid=1)
+
+
+def test_the_apps_own_session_is_refused():
+    """Run from inside a Claude session, that session is the app's own parent."""
+    import os
+    assert "own session" in s.kill_blocker(os.getpid(), [], own_pid=os.getpid())
+
+
+def test_a_session_with_no_pid_is_refused():
+    assert s.kill_blocker(0, [], own_pid=1) == "no pid for this session"
+
+
+def test_ending_a_session_sends_sigterm(monkeypatch):
+    import os
+    import signal
+    sent = []
+    monkeypatch.setattr(s, "kill_blocker", lambda *a, **k: None)
+    monkeypatch.setattr(os, "kill", lambda pid, sig: sent.append((pid, sig)))
+    message = s.end_session(killable(4242), [])
+    assert sent == [(4242, signal.SIGTERM)]
+    assert "lantern-b6" in message and "SIGTERM" in message
+
+
+def test_forcing_sends_sigkill(monkeypatch):
+    import os
+    import signal
+    sent = []
+    monkeypatch.setattr(s, "kill_blocker", lambda *a, **k: None)
+    monkeypatch.setattr(os, "kill", lambda pid, sig: sent.append((pid, sig)))
+    assert "SIGKILL" in s.end_session(killable(4242), [], force=True)
+    assert sent == [(4242, signal.SIGKILL)]
+
+
+def test_a_blocked_session_is_never_signalled(monkeypatch):
+    import os
+    sent = []
+    monkeypatch.setattr(s, "kill_blocker", lambda *a, **k: "already gone")
+    monkeypatch.setattr(os, "kill", lambda pid, sig: sent.append(pid))
+    assert s.end_session(killable(4242), []) == "lantern-b6 not ended: already gone"
+    assert sent == []
+
+
+def test_a_refused_signal_is_reported_not_raised(monkeypatch):
+    import os
+    monkeypatch.setattr(s, "kill_blocker", lambda *a, **k: None)
+
+    def denied(pid, sig):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(os, "kill", denied)
+    assert "not ended" in s.end_session(killable(4242), [])
+
+
+def test_the_confirm_line_names_the_session_and_what_it_is_doing():
+    """Ending a working session throws away the turn in progress, so the status
+    belongs in the question."""
+    text = s.confirm_text(killable(4242, status="working"))
+    assert "lantern-b6" in text and "working" in text and "lantern" in text
+    assert "y" in text and "n to cancel" in text
+
+
+def _cli_prints(monkeypatch, output):
+    calls = []
+    monkeypatch.setattr(s, "UNREADABLE", set())
+    monkeypatch.setattr(s, "account_of", lambda config_dir: "bain")
+    monkeypatch.setattr(s, "run",
+                        lambda cmd, **kw: calls.append(kw) or output)
+    return calls
+
+
+def test_the_cli_is_run_from_home_not_the_inherited_directory(monkeypatch):
+    # A panel started from a worktree outlives it, and the CLI refuses to run
+    # in a deleted directory (BSTD-957).
+    calls = _cli_prints(monkeypatch, "[]")
+    s.sessions_for(Path("/nonexistent"))
+    assert calls[0]["cwd"] == str(Path.home())
+
+
+def test_run_works_from_a_deleted_directory(tmp_path, monkeypatch):
+    gone = tmp_path / "gone"
+    gone.mkdir()
+    monkeypatch.chdir(gone)
+    gone.rmdir()
+    assert s.run(["pwd"], cwd="/").strip() == "/"
+
+
+def test_an_account_with_nothing_running_is_not_a_failure(monkeypatch):
+    _cli_prints(monkeypatch, "[]\n")
+    assert s.sessions_for(Path("/nonexistent")) == []
+    assert s.unreadable_text() == ""
+
+
+def test_a_failed_read_is_named_then_forgotten_once_it_works(monkeypatch):
+    _cli_prints(monkeypatch, "")
+    assert s.sessions_for(Path("/nonexistent")) == []
+    assert s.unreadable_text() == "cannot read sessions: bain"
+    monkeypatch.setattr(s, "run", lambda cmd, **kw: "[]")
+    s.sessions_for(Path("/nonexistent"))
+    assert s.unreadable_text() == ""
+
+
+def test_the_panel_says_it_cannot_read_rather_than_no_sessions(monkeypatch, capsys):
+    monkeypatch.setattr(s, "UNREADABLE", {"bain"})
+    monkeypatch.setattr(s, "collect", lambda: [])
+    monkeypatch.setattr(s, "quotas", lambda: [])
+    monkeypatch.setattr(s, "write_card_state", lambda cards, bars=(): None)
+    s.emit_conky()
+    out = capsys.readouterr().out
+    assert "cannot read sessions: bain" in out
+    assert "? sessions" in out
+    assert "no sessions" not in out
+
+
+def test_a_failed_read_does_not_move_the_cards(monkeypatch):
+    monkeypatch.setattr(s, "UNREADABLE", set())
+    before = s.conky_header([_row()], [])
+    monkeypatch.setattr(s, "UNREADABLE", {"kf"})
+    after = s.conky_header([_row()], [])
+    assert after[1] == before[1] and len(after[0]) == len(before[0])

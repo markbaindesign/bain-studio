@@ -297,8 +297,7 @@ def repo(tmp_path, monkeypatch):
     root = tmp_path / "proj"
     root.mkdir()
     env = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
-           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com",
-           "GIT_CONFIG_PARAMETERS": "'core.hooksPath=/dev/null'"}
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
     for k, v in env.items():
         monkeypatch.setenv(k, v)
     run = lambda *a, cwd=root: subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True)
@@ -351,6 +350,7 @@ def test_idle_project_waits_for_its_runs_then_stops(tmp_path, monkeypatch):
     monkeypatch.setattr(aw, "STATE", tmp_path)
     monkeypatch.setattr(aw, "WATCH", tmp_path / "watch.json")
     monkeypatch.setattr(aw, "LOG", tmp_path / "log")
+    monkeypatch.setattr(aw, "LAPSED", tmp_path / "lapsed.json")
     sent = []
     monkeypatch.setattr(aw, "_notify", lambda msg, prefix: sent.append(prefix))
     aw._locked_json(aw.WATCH, lambda d: d.update(BD={"since": 0, "last_activity": 0}))
@@ -528,8 +528,7 @@ def factory(tmp_path, monkeypatch):
     """A factory project with products.json and an in-production product repo."""
     import asana_webhook as aw
     for k, v in {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
-                 "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com",
-                 "GIT_CONFIG_PARAMETERS": "'core.hooksPath=/dev/null'"}.items():
+                 "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}.items():
         monkeypatch.setenv(k, v)
     run = lambda *a, cwd: subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True)
     src = tmp_path / "themes" / "paper-lantern"
@@ -600,3 +599,13 @@ def test_continued_branch_is_the_latest_bot_named_branch():
                c("BOT", "Answer: no branch here")]
     assert continued_branch(stories, "BOT") == "looper/20261125-0200"
     assert continued_branch([c("MARK", "looper/x")], "BOT") == ""
+
+
+@pytest.mark.parametrize("text,means", [
+    ("yes", "yes"), ("Yes, merge it.", "yes"), ("https://app.asana.com/0/1/ ok please", "yes"), ("go ahead", "yes"),
+    ("no", "no"), ("No, drop it", "no"), ("don't merge it", "no"), ("ok, don't merge it", "no"),
+    ("yes but change the colour", ""), ("not yet", ""), ("no idea what this is", ""), ("", ""),
+    ("is it ok?", "")])
+def test_only_a_bare_yes_or_no_is_an_answer(text, means):
+    from asana_webhook_logic import yes_or_no
+    assert yes_or_no(text) == means

@@ -213,3 +213,10 @@ def test_keyboard_pass_wrap_still_reports_a_wrong_reverse_order():
 
     r = cdp.page_keyboard_pass(WrapBadBack(_page(), leaves=True))
     assert r["shift_tab_exact_reverse"] is False
+
+
+def test_each_browser_gets_its_own_debugging_port():
+    # BSTD-922: a fixed port let two concurrent runs attach to one browser.
+    assert not hasattr(cdp, "PORT")
+    ports = {cdp.free_port() for _ in range(5)}
+    assert all(1024 < p < 65536 for p in ports)

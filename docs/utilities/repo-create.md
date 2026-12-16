@@ -30,6 +30,22 @@ repo-create my-repo --clone ~/code/my-repo
 repo-create --setup                  # (re)configure Bitbucket credentials
 ```
 
+## Which branch becomes main
+
+`main` is production, so repo-create never builds it from the branch you have checked out.
+
+| Local layout | What is pushed |
+|---|---|
+| `main` exists | `main` as it is |
+| `master` exists, no `main` | `master`, renamed to `main` |
+| one branch only, any name | that branch, renamed to `main` |
+| anything else (only `develop`, or `develop` plus feature branches) | nothing: it refuses, exit 2 |
+| no commits yet | nothing: `HEAD` is pointed at `main` for the first commit |
+
+`develop` and all tags are pushed alongside `main`, and your checkout stays where it was. On a
+refusal the remote repo and `origin` are already set up; create `main` from the released
+commit (`git branch main <commit>`) and run repo-create again.
+
 ## Credentials
 
 - **GitHub:** `gh` CLI (already authenticated)

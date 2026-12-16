@@ -382,6 +382,42 @@ def theme_check(project, slug):
     return out or err or "(no output - is the theme-check plugin active?)"
 
 
+TC_FILE_RE = re.compile(r"[\w./-]+\.(?:php|css|js|html|json|txt|md|png|jpe?g|svg|pot?|mo)\b")
+
+
+def theme_check_findings(project, slug):
+    """Theme Check's REQUIRED lines as checklist hits for TC-1, or None when it cannot
+    be run. Each starts with the file it names, else `theme-check`, so the notes can
+    answer it by location."""
+    code, out, err = run(["ddev", "wp", "theme-check", "run", slug, "--format=json"], cwd=project)
+    try:
+        rows = json.loads(out)
+    except ValueError:
+        return None
+    findings = []
+    for r in rows if isinstance(rows, list) else []:
+        if str(r.get("type", "")).strip().upper() not in ("REQUIRED", "ERROR"):
+            continue
+        value = re.sub(r"\s+", " ", str(r.get("value", ""))).strip()
+        m = TC_FILE_RE.search(value)
+        findings.append("%s REQUIRED: %s" % (m.group(0) if m else "theme-check", value[:200]))
+    return findings
+
+
+def write_theme_check_evidence(reports, slug, version, findings):
+    """<reports>/evidence/<slug>-<version>-theme-check.json, where review-gate.py and
+    checklist.py read TC-1's hits."""
+    evidence = reports / "evidence"
+    evidence.mkdir(parents=True, exist_ok=True)
+    path = evidence / f"{slug}-{version}-theme-check.json"
+    path.write_text(json.dumps({
+        "check": "theme-check", "tool": "theme-sweep.py", "date": date.today().isoformat(),
+        "applicable": True, "pass": not findings, "checked": [slug], "findings": findings,
+        "note": "%d REQUIRED line(s) from the Theme Check plugin" % len(findings),
+        "theme": slug, "version": version}, indent=1, ensure_ascii=False) + "\n")
+    return path
+
+
 LOGO_CALLS = (
     ("the_custom_logo", re.compile(r"\bthe_custom_logo\s*\(")),
     ("get_custom_logo", re.compile(r"\bget_custom_logo\s*\(")),
@@ -595,6 +631,7 @@ def cmd_check(project, slug):
     hits = grep_hits(theme_dir)
     crawl_results, debug_log = crawl(project, slug)
     tc = theme_check(project, slug)
+    tc_findings = theme_check_findings(project, slug)
     logo = custom_logo_test(project, slug, theme_dir, header)
 
     out = [
@@ -734,7 +771,6 @@ def cmd_check(project, slug):
             "- A long site title and a long post title at narrow widths.",
             "- Keyboard focus order, and any modal's focus trap.",
             "- The screenshot against what the theme actually renders.",
-            "- Every bundled image's licence, one at a time.",
             ""]
 
     reports = Path(os.environ.get("THEME_REVIEW_REPORTS") or (project / "reviews"))
@@ -742,6 +778,10 @@ def cmd_check(project, slug):
     path = reports / f"{slug}-{version}-sweep.md"
     path.write_text("\n".join(out) + "\n", encoding="utf-8")
     print(f"written {path}")
+    if tc_findings is None:
+        print("Theme Check gave no JSON: no theme-check evidence written, so TC-1 has no count yet")
+    else:
+        print(f"written {write_theme_check_evidence(reports, slug, version, tc_findings)}")
 
 
 def main():

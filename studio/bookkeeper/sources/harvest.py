@@ -22,12 +22,21 @@ income unrecorded in the quarter it belongs to — exactly what happened to the
 2026-08-31 client invoice, found when AR went to −1,000.00.
 
 Both legs are known, so nothing here needs a categorisation rule.
+
+Work billed through Upwork is the exception. The Upwork import books that
+income week by week from the Hourly rows, and the Harvest invoice for the same
+hours exists only so the gestora has a sales invoice behind each payment.
+Booking it as well counts the income twice (invoice 896, corrected by hand on
+2026-11-23). `screen_upwork_mirrors` takes those invoices out before the
+pipeline sees them. It decides per invoice, never per client, because the same
+clients also pay invoices straight to the bank. BSTD-900.
 """
 
 import os
 import sys
 from datetime import datetime
-from typing import Dict, List, Optional
+from fractions import Fraction
+from typing import Dict, List, Optional, Tuple
 
 from ..model import Leg, Txn, to_fraction
 
@@ -116,3 +125,120 @@ def invoices(start: str, end: str, receivable: str = RECEIVABLE,
         out.append(txn)
 
     return out
+
+
+# ------------------------------------------------------- Upwork mirror invoices
+
+# Upwork's cut of each earning. Some mirror invoices were raised net of it
+# (874 and 875, Q1 2026), so a match is tried at both figures.
+UPWORK_FEE_RATE = Fraction(1, 10)
+
+# How far the last Hourly row covered by an invoice may sit from its issue
+# date. Upwork releases a week's earnings a few days after the quarter-end
+# invoice (894 covers rows to 2 October; it was issued 30 September), and a
+# contract can end weeks before the invoice is raised (874: last row 20
+# February, issued 31 March).
+RUN_ENDS_BEFORE = 60
+RUN_ENDS_AFTER = 14
+
+
+def _cents(value: Fraction) -> Fraction:
+    return Fraction(round(value * 100), 100)
+
+
+def find_run(amount: Fraction, issued, rows, fee_rate: Fraction = UPWORK_FEE_RATE):
+    """A run of consecutive earnings from one contract that the invoice mirrors.
+
+    `rows` are (date, gross) for one contract, oldest first. Returns
+    (first date, last date, basis) where basis is "gross" or "net of fee", or
+    None. The run must end within the window around the issue date.
+    """
+    # Try the run ending nearest the issue date first. Weekly earnings repeat,
+    # so a run shifted by a week can sum to the same figure; the nearer one is
+    # the one the invoice was raised for.
+    ends = [i for i, row in enumerate(rows)
+            if -RUN_ENDS_BEFORE <= (row[0] - issued).days <= RUN_ENDS_AFTER]
+    ends.sort(key=lambda i: abs((rows[i][0] - issued).days))
+    for end in ends:
+        total = Fraction(0)
+        for start in range(end, -1, -1):
+            total += rows[start][1]
+            if _cents(total) == amount:
+                return rows[start][0], rows[end][0], "gross"
+            # A net invoice is worked out from the hours, while each weekly row
+            # was rounded to the cent on its own, so the two drift apart: the
+            # nine rows behind 875 sum to 1,666.69, which less 10% is
+            # 1,500.02, invoiced as 1,500.00. Allow a cent per row.
+            if abs(total * (1 - fee_rate) - amount) <= Fraction(end - start + 1, 100):
+                return rows[start][0], rows[end][0], "net of fee"
+            if total * (1 - fee_rate) > amount + 1:
+                break
+    return None
+
+
+def screen_upwork_mirrors(txns: List[Txn], earnings, contracts: Dict[str, List[str]],
+                          fee_rate: Fraction = UPWORK_FEE_RATE
+                          ) -> Tuple[List[Txn], List[Tuple[Txn, str]]]:
+    """Take out the invoices that only mirror income the Upwork import booked.
+
+    `earnings` is `Book.platform_earnings()`. `contracts` maps a Harvest client
+    name to the Upwork contract titles billed for it (the rules file's
+    `upwork_contracts:`).
+
+    Per invoice, in the earnings' currency only:
+      - client listed, amount matches a run of its contracts' earnings:
+        a mirror. Returned in the second list, never booked.
+      - client listed, no match: held for review. The hours may not be
+        imported yet, or the invoice may be real income paid to the bank.
+      - client not listed, amount matches some contract's run: held for
+        review, so a new Upwork client is noticed before it is double counted.
+    Anything else, including a listed client's invoice in another currency,
+    passes through and books as income.
+    """
+    by_contract: Dict[str, List] = {}
+    for day, title, gross, currency in earnings:
+        by_contract.setdefault(title, []).append((day, gross, currency))
+    listed = {client.lower(): [t.lower() for t in titles or []]
+              for client, titles in (contracts or {}).items()}
+
+    def runs_for(wanted, amount, issued, currency):
+        for title, rows in sorted(by_contract.items()):
+            if wanted is not None and not any(w in title.lower() for w in wanted):
+                continue
+            mine = [(d, g) for d, g, c in rows if c == currency]
+            hit = find_run(amount, issued, mine, fee_rate)
+            if hit:
+                return title, hit
+        return None
+
+    currencies = {row[3] for row in earnings}
+    kept: List[Txn] = []
+    mirrors: List[Tuple[Txn, str]] = []
+    for txn in txns:
+        if txn.source != "harvest" or txn.currency not in currencies:
+            kept.append(txn)
+            continue
+        amount, issued = txn.primary.amount, txn.date
+        titles = listed.get((txn.counterparty or "").lower())
+        if titles is not None:
+            found = runs_for(titles, amount, issued, txn.currency)
+            if found:
+                title, (first, last, basis) = found
+                mirrors.append((txn, "Upwork %r, %s to %s, %s"
+                                % (title, first, last, basis)))
+                continue
+            txn.needs_review = True
+            txn.review_reason = (
+                "Upwork client, but the amount matches no run of its Hourly "
+                "rows in the book. Import the Upwork report first; if it still "
+                "does not match, it is direct income and books as is")
+        else:
+            found = runs_for(None, amount, issued, txn.currency)
+            if found:
+                txn.needs_review = True
+                txn.review_reason = (
+                    "Amount matches Upwork %r. If this invoice mirrors it, list "
+                    "the client under upwork_contracts in the rules file"
+                    % found[0])
+        kept.append(txn)
+    return kept, mirrors

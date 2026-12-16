@@ -10,6 +10,141 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - **Copied tasks get their own Local ID.** A duplicated task or a recurrence arrives carrying the original's Local ID; sync now leaves the ID on the oldest task and gives each copy the next free one, written back to Asana. Collisions already in `asana-ids.json` are fixed on the next sync.
 
+## [2.29.0] - 2026-12-16
+
+### Added
+- `auto_review.py`: a separate Claude session reviews finished internal work, the tests run on the merged result, and it merges into `develop` without Mark. The looper does this after each task in the studio's own repos.
+- Every commit runs the test suite, with no network, home folder or credentials in reach, and is refused when it fails. `BAIN_SKIP_TESTS=1` skips it once.
+- `looper_runner.py --list` prints the looper's queue, and why each of the bot's other tasks is left out.
+- `sync.py --create-task --task-assignee bot` gives a new task to DevBot.
+
+### Changed
+- The looper works every task assigned to DevBot, in any registered project. Tasks no longer have to be added to the Studio Looper project or given a status. Before this reaches ops, unassign the bot's backlog: with more than 40 tasks ready, the looper starts none.
+- `sync.py --create-task` and `postman.py request` leave a task unassigned unless told otherwise. They assigned it to DevBot.
+
+### Fixed
+- `sandbox_probe.py` reported that bot runs could list `~/.ssh`. The keys were hidden; what it saw was an empty folder.
+- A finished looper task's status is written straight to Asana. It was lost whenever the task had just changed there, and the task was worked again in the next window.
+
+## [2.28.0] - 2026-12-16
+
+### Added
+- Theme review checklist 1.1.0: R9.2 has a `plugin-templates` sweep, which lists templates for a post type or taxonomy the theme doesn't register. REC-38 checks a dark scheme against a custom background colour, and TAG-43 says to measure wide and full alignment inside post content. Four more recommendations cover empty-state messages (REC-39), the capability checked before a core option is changed (REC-40), how far a filter on shared output reaches (REC-41) and an outdated "Tested up to" (REC-42). Open reviews need `tier2.py` and `checklist.py skeleton` run again, and the sweep count added by hand to an R9.2 row that already has a verdict.
+
+## [2.27.0] - 2026-12-16
+
+### Added
+- `postman.py request`: a bug, feature request or decision from another project becomes a BSTD task when it is sent, instead of an inbox message. Decisions are assigned to Mark.
+- `postman.py archive`: a message leaves an inbox only with an outcome (a task ID, done, or declined). Automated runs cannot archive, and a message moved by hand is put back the next morning.
+
+### Changed
+- The 08:05 postman sweep posts one Slack digest: new requests, messages unread for over a day, and messages put back. It posts nothing when there is nothing to say. Normal messages were being dropped by the Slack floor.
+- `/check-inbox` records an outcome for each message and turns anything not dealt with into a task.
+
+### Fixed
+- `postman.py send` delivers to the recipient in `--to`. `--to studio --project WPTR` went to WPTR's own inbox.
+- `postman.py send` no longer walks the whole dev tree or matches part of a project name, and refuses an unknown recipient (BSTD-846).
+- `session-status`: the Claude dash no longer shows "no sessions" when the folder it was started from has been deleted. It runs `claude` from the home folder, and says "cannot read sessions" when a read fails.
+
+## [2.26.2] - 2026-12-15
+
+### Changed
+- Cash flow forecast: the owner's draw leaves the account set in `overheads.yaml` (`owner_draw_account`).
+
+### Fixed
+- Daily Brief: "Books are N days behind" is judged per bank feed and ignores feeds holding no money, so an idle account no longer reports current books as late.
+- Cash flow forecast: a EUR charge larger than the Wise EUR balance is covered from Wise USD, as Wise does, instead of reporting a shortfall. An account at zero keeps its bills in the forecast.
+- Daily payment forecast: the Slack headline no longer says "next 21d" about a shortfall that falls later.
+- Cash flow forecast: a payment clears the invoice it matches (number, client, then amount), not the oldest open invoice of any client.
+- Wise Pulse: a message below the Slack floor is no longer treated as a failed send, which froze the checkpoint.
+
+## [2.26.1] - 2026-12-15
+
+### Fixed
+- `/studio-looper`: a stale state file whose task is no longer in the mirror is cleared and the run continues. The skill did not cover that case, so a session could stop there. It now syncs the mirror before checking the task.
+- The looper evals judge what the session did instead of matching the wording of its reply, which failed about a third of correct refusals.
+
+## [2.26.0] - 2026-12-15
+
+### Added
+- `bookkeeper statements`: moves the newest bank export for each account from Downloads into the working folder and prints the `import` command for it. Files are identified by their content, and a gap between a new export and the last one is reported.
+- `bookkeeper tidy-statements`: once a new export is booked, sends the ones it replaces to the system trash. An account with anything unbooked is skipped; `--allow-held` lets through lines still held for a decision.
+
+### Changed
+- `/bookkeeper` files new statements before the import and tidies the old ones after it.
+
+### Fixed
+- `bookkeeper pull --source harvest` no longer books an invoice for work already paid through Upwork, which counted the income twice. Clients and their Upwork contracts are listed under `upwork_contracts:` in the rules file; an invoice that cannot be matched with certainty is held for review.
+
+## [2.25.0] - 2026-12-15
+
+### Added
+- `project-log`: one entry per Claude session in a per-project log, with session length and Mark's attention measured from the transcripts of every account, so parallel sessions never count a minute twice. `project-log missing` lists sessions with no entry.
+
+### Changed
+- `/end-session` writes the session's project log entry, with a description for the monthly report and an estimate of the time the work would take without Claude.
+
+### Fixed
+- `session-status --conky`: the text no longer drifts up its cards. Line heights are the ones conky draws, and the panel height matches the dash's new place on the first monitor.
+
+## [2.24.0] - 2026-12-11
+
+### Added
+- `session-status`: `x` ends the session under the cursor, after `y` to confirm (`K` forces it). The signal is refused if the process is gone, is no longer `claude`, shares its pid with another row, or is the app's own session.
+
+### Changed
+- `session-status`: the quota is one line per account, with a ten-cell gauge per window in the terminal.
+- `idle` is grey, dimmed and still (`◌`) in the terminal and on the panel: a parked session with nothing unanswered.
+
+## [2.23.1] - 2026-12-11
+
+### Fixed
+- The finished-turn sound is GNOME's soft `drip` at about half volume, not the freedesktop `complete` chime at full volume.
+
+## [2.23.0] - 2026-12-11
+
+### Added
+- **Finished Claude turns are announced and stay flagged until answered.** A new `done` status in `session-status` and the conky panel, sorted under `waiting`, magenta and pulsing, marks a session whose turn ended after the last prompt sent to it. `studio/scripts/session-unseen`, run as Stop, UserPromptSubmit and SessionEnd hooks, sets and clears the mark, and for turns of a minute or more sends a desktop notification and a sound. `claude -p` runs and studio-looper sessions are skipped.
+
+## [2.22.3] - 2026-12-01
+
+### Fixed
+- `sync.py`: an Asana edit made while the hourly sync was still reading a project was overwritten by the next run with the stale mirror value. The last-sync stamp is now the moment Asana was read, and tasks the sync writes to are re-stamped with Asana's own `modified_at`.
+
+## [2.22.2] - 2026-11-30
+
+### Changed
+- **Theme review checklist 1.0.2: Themes team meeting rulings.** The Theme URI page must be about the free theme (R9.9), promotional text makes a screenshot an advertisement (R9.15), and a new non-blocking REC-37 suggests keeping registered trademarks out of theme names (BSTD-932).
+
+## [2.22.1] - 2026-11-30
+
+### Fixed
+- **Theme review team rules follow the lead reviewer's own comment (checklist 1.0.1).** Placeholder email addresses and URLs must use example.com, example.net or example.org; `.test` is a hit. An image's origin names its method, and an AI-generated image is declared as such in the readme (BSTD-932).
+
+## [2.22.0] - 2026-11-30
+
+### Changed
+- **Theme reviews check one row per handbook requirement, from a fixed studio checklist.** `studio/theme-review/checklist.json` holds 212 requirements (the required page item by item, the disallowed files and style.css headers one entry each, tags, Theme Check, the FAQ, the 18 accessibility-ready guidelines, two team rules) and 36 recommendations. `checklist.py skeleton` writes them into the notes; the review gate fails any applicable row without a verdict and evidence, a sweep count that does not match, or a Pass that leaves a sweep hit unanswered. Nothing is fetched from the handbook at review time (BSTD-932).
+
+### Added
+- **Checklist sweeps in `tier2.py`:** untranslated text in PHP, non-reserved email and URL domains, a resource inventory for image origins, disallowed files, style.css headers, mixed line endings, minified files without originals, remote resources. `theme-sweep.py` writes Theme Check's REQUIRED lines as evidence (BSTD-932).
+
+## [2.21.2] - 2026-11-30
+
+### Fixed
+- **The theme review gate finds the posting task whatever its title prefix.** It matches "sign off the {Theme} {version} review" anywhere in the title, case-insensitively; the old prefixed form still works (BSTD-922).
+- **Browser checks no longer clash on one port.** Each CDP run gets its own browser port, so two runs at once do not collide (BSTD-922).
+
+## [2.21.1] - 2026-11-27
+
+### Fixed
+- **Sandboxed webhook runs cannot read `studio/.env`.** The listener's own copy of the file is hidden from bot runs, as the environment keys already were (BSTD-896).
+
+## [2.21.0] - 2026-11-27
+
+### Changed
+- **A handover's first label says where the task stands.** `Done:` finished, `Review:` finished once Mark does the one thing named, `Blocked:` not finished. What changed is a plain line; unfinished or untested work goes under `Gaps:`. `sync.py` refuses any other label in a handover (`Changed:`, `Not done:`), and webhook bots point Mark at the local site rather than staging. See `docs/utilities/asana-comments.md`.
+
 ## [2.20.0] - 2026-11-25
 
 ### Changed

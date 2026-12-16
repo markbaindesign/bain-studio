@@ -252,7 +252,8 @@ the bot on, had the project been watched:
 - your or PmBot's newest comment on a task assigned to the bot, with no reply from the bot
   since and no run since;
 - a task you assigned to the bot, with nothing from the bot since (an assignment by bainbot
-  itself, from `sync.py --create-task`, does not count);
+  itself, from `sync.py --create-task --task-assignee bot`, does not count: the
+  [looper](studio-looper.md) works those);
 - on a handed-back task, a newest comment that @-mentions the bot.
 
 Each run is exactly a listener run: its own worktree, one closing `Answer:`, `Review:` or
@@ -285,6 +286,7 @@ State lives outside the repo, under `$XDG_STATE_HOME/bain-studio/asana-webhook/`
 | `inbox.json` | whether the inbox poll is on, and when it last ran |
 | `secrets.json` (0600) | per-project webhook secret and webhook GID |
 | `history.json` | per-task run timestamps (rate cap) and last wake time (sweep) |
+| `pending.json` | tasks waiting for a free slot, which the looper leaves alone |
 | `queue/` | events waiting for the worker |
 
 ## Troubleshooting

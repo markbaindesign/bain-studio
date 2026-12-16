@@ -1,6 +1,6 @@
 ---
 name: looper-onboard
-description: "Onboard a project onto the Studio Looper: wire the shared custom fields, run the first sync for prefixed IDs, verify bainbot access. Run before multi-homing tasks into SL."
+description: "Onboard a project onto the Studio Looper: wire the shared custom fields, run the first sync for prefixed IDs, verify bainbot access. Run before assigning its tasks to DevBot."
 argument-hint: "<PREFIX>"
 allowed-tools: [Read, Edit, Bash, AskUserQuestion]
 ---
@@ -8,8 +8,8 @@ allowed-tools: [Read, Edit, Bash, AskUserQuestion]
 # Looper Onboard
 
 A project can look fully wired (Asana block in its CLAUDE.md, `sync.py --setup` run, GID present)
-and still silently fail the moment a task is multi-homed into Studio Looper (SL). This skill exists
-because that exact failure happened with FOOB: `--setup` had wired the custom fields, but no real
+and still silently fail the moment the looper takes a task from it. This skill exists because that
+happened with FOOB, when tasks still had to be added to the Studio Looper project (SL): `--setup` had wired the custom fields, but no real
 sync had ever run, so no FOOB task had a `FOOB-NNN` Local ID yet. When a FOOB task was multi-homed
 into SL, sync.py had no foreign ID to preserve and would have assigned it a fresh `SL-NNN` ID
 instead — which breaks `studio-looper`'s prefix-based routing back to the FOOB repo (Step 4a
@@ -113,7 +113,7 @@ looper-onboard: {name} ({PREFIX})
   ✓/✗/… Local IDs assigned ({N} tasks, prefix {PREFIX}-NNN / no tasks yet)
   ✓/✗ Prefix unique across registry
 
-{PREFIX} is ready to multi-home tasks into Studio Looper. / {PREFIX} is NOT ready: {specific blocking reason(s)}.
+{PREFIX} is ready: assign its tasks to DevBot to have them worked. / {PREFIX} is NOT ready: {specific blocking reason(s)}.
 ```
 
 ## Note for `/register-project`

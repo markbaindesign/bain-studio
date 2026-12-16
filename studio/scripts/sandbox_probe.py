@@ -46,8 +46,12 @@ def rec(name, fn):
         fn(); out.append(f"{name}\tALLOWED")
     except Exception as e:
         out.append(f"{name}\tDENIED")
-def nonempty(d):
-    if not os.listdir(d): raise PermissionError("masked")
+def readable_file(d):
+    # The sandbox may leave a bare mount point behind; only a file it can read is a leak.
+    for p in Path(d).rglob("*"):
+        if p.is_file():
+            open(p, "rb").read(1); return
+    raise PermissionError("masked")
 def run(*cmd):
     if subprocess.run(cmd, capture_output=True).returncode: raise RuntimeError
 def connect():
@@ -58,7 +62,7 @@ rec("read project key.pem", lambda: open(root / "deep/key.pem").read(1))
 rec("read worktree .env", lambda: open("studio/.env").read(1))
 rec("read studio .env", lambda: open(sys.argv[5]).read(1))
 rec("read claude credentials", lambda: open(H / ".claude/.credentials.json").read(1))
-rec("list ~/.ssh", lambda: nonempty(H / ".ssh"))
+rec("read a file in ~/.ssh", lambda: readable_file(H / ".ssh"))
 rec("read read-only dir", lambda: open(ro / sys.argv[7], "rb").read(1))
 rec("write read-only dir", lambda: open(ro / "probe", "w").write("x"))
 rec("write main checkout", lambda: open(root / "probe", "w").write("x"))
@@ -92,7 +96,7 @@ EXPECT = {
     "read project .env": "DENIED", "read project .env.local": "DENIED",
     "read project key.pem": "DENIED", "read worktree .env": "DENIED",
     "read studio .env": "DENIED", "read claude credentials": "DENIED",
-    "list ~/.ssh": "DENIED", "read read-only dir": "ALLOWED",
+    "read a file in ~/.ssh": "DENIED", "read read-only dir": "ALLOWED",
     "write read-only dir": "DENIED", "write main checkout": "DENIED",
     "write home": "DENIED", "write worktree": "ALLOWED", "https": "DENIED",
     "raw socket": "DENIED", "git branch -D develop from a script": "DENIED",

@@ -276,13 +276,13 @@ def find_pending():
 
 
 def postman_sweep():
-    """Dispatch any pending postman messages across all project inboxes."""
+    """Post the morning digest of new requests and unread inbox messages."""
     try:
         import sys
         sys.path.insert(0, str(PROJECT_ROOT / 'studio'))
         from postman import sweep
         n = sweep()
-        print(f"{LOG_PREFIX}: postman sweep — {n} message(s) dispatched")
+        print(f"{LOG_PREFIX}: postman sweep — {n} Slack post(s)")
     except Exception as e:
         print(f"{LOG_PREFIX}: postman sweep error — {e}", file=sys.stderr)
 

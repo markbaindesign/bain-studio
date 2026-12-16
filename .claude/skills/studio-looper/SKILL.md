@@ -6,8 +6,8 @@ allowed-tools: [Bash, Read, Edit]
 
 # Studio Looper
 
-Works tasks multi-homed into the Studio Looper Asana project. The queue is every task whose
-**Looper Status** custom field reads "Queue". Never marks tasks done — moves them to "Review" for Mark.
+Works every open task assigned to DevBot, in any registered project. Assigning the task is the whole
+instruction: no second project, no status. In the studio's own repos finished work is reviewed, tested and merged; elsewhere it goes to Mark with a note, never marked done.
 
 **This skill is a trigger for `studio/scripts/looper_runner.py`, which does the work.** For each
 task the runner makes a git worktree of its own, outside the project, on branch
@@ -69,12 +69,12 @@ disown $!
 Confirm: "Scheduled the looper runner for {TIME}." Then **stop**.
 
 **`--dry-run`**:
-Set `DRY_RUN=true`. Steps 1 and 2 run normally (sync + build queue). Print the queue and stop — do not launch the runner.
+Set `DRY_RUN=true`. Steps 1 and 2 run normally. Print the queue and stop — do not launch the runner.
 
 **`--health-check`**:
 Set `HEALTH_CHECK_MODE=true`. Runs the full pipeline through queue-build and validation (Steps 1, 1a, 1c, 2, 2b),
 logs and Slack-notifies the result, then stops. Does not change any Looper Status, launch the
-runner, or work any task — see Step 2b. Purpose: confirm the whole chain (sync, mirror parsing,
+runner, or work any task — see Step 2b. Purpose: confirm the whole chain (Asana, the queue,
 project-prefix resolution, notifier) is healthy before trusting an unattended `--for`/`--at` run.
 
 **`--yes`**:
@@ -117,19 +117,13 @@ For each line printed:
 - **`STALE:...`** — either the deadline has passed, or the state file hasn't been touched in 15+
   minutes (the reason is tagged on the line: `deadline` or `inactive-{N}m`). Both mean the same
   thing operationally: no live session is actually advancing this queue anymore — crashed, killed,
-  or the interactive session behind it was ended by Mark without the loop reaching a promise. This
-  is now the **default, automatic path** — no need to ask Mark before clearing it. Before clearing,
-  do one safety check: read `current_task`'s Looper Status in the target mirror.
-  - If it's already past `Queue` (e.g. `In Progress`), something may still be mid-flight in a way
-    the mirror hasn't caught up with — stop and tell Mark rather than clearing.
-  - If it's still `Queue` (never advanced), the old session did nothing useful — clear it and
-    continue automatically, no confirmation needed:
-    ```bash
-    rm -f {path}
-    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO    [{TARGET_PREFIX}] Removed stale state file ({path}, deadline {deadline_s}, session_id {session}, reason {reason_tag}) — {current_task} still Queue, restarting queue fresh" >> ~/logs/task-looper.log
-    ```
-  Then continue straight to Step 1b — do not stop the run over a stale file, and do not wait for
-  further input.
+  or the interactive session behind it was ended by Mark without the loop reaching a promise. Do
+  the runner-lock check below. If no window is running, nothing is mid-flight: clear the file and
+  continue, without asking Mark.
+  ```bash
+  rm -f {path}
+  echo "$(date '+%Y-%m-%d %H:%M:%S') INFO    [{TARGET_PREFIX}] Removed stale state file ({path}, deadline {deadline_s}, session_id {session}, reason {reason_tag}) — {current_task}, restarting queue fresh" >> ~/logs/task-looper.log
+  ```
 - **`CLEAR:...`** — no other session targets this queue. Go on to the runner-lock check below.
 - **No output at all** — an older build of `looper_logic.py` with no `CLEAR` line. Same meaning.
 
@@ -142,37 +136,12 @@ LOCK=/tmp/studio-looper/runner.lock          # SL
 [ -f "$LOCK" ] && kill -0 "$(cat "$LOCK")" 2>/dev/null && echo "RUNNING:$(cat "$LOCK")"
 ```
 
-`RUNNING:{pid}` means a window is in progress on this queue. Do not start, and do not touch its
-mirror: tell Mark "a looper window is already running on {TARGET_PREFIX} (runner pid {pid})" and
-stop. The runner would refuse a second lock anyway; stopping here keeps this session's sync and
-queue display from racing the runner's own mirror edits.
+`RUNNING:{pid}` means a window is in progress on this queue. Do not start a second one:
+tell Mark "a looper window is already running on {TARGET_PREFIX} (runner pid {pid})" and
+stop. The runner would refuse a second lock anyway; stopping here saves the attempt.
 
 The skill never runs inside a runner window any more (the runner works each task in its own
 confined session), so a lock or a `looper_runner.py` process is never this session's own.
-
----
-
-## Step 1b — Sync target project
-
-Full-project syncs regularly exceed the default 120s command timeout (the SL project fetches
-~100 tasks with comments). **Always pass an explicit long timeout** so the sync completes in the
-foreground:
-
-```bash
-# Bash tool call MUST set timeout: 600000 — never let this get auto-backgrounded
-python3 studio/sync.py --project {TARGET_PREFIX}
-```
-
-**Never end your turn while a sync is in flight.** In a headless (`-p`) session, ending the turn
-kills the process — a backgrounded sync's completion notification has no session left to wake,
-and the whole run dies silently (this exact failure ate the 2026-07-18 20:00 scheduled window).
-If a sync does get backgrounded anyway, block on it in the foreground:
-```bash
-until [ -n "$(tail -c 100 {OUTPUT_FILE} 2>/dev/null | grep 'Done')" ]; do sleep 5; done
-```
-
-If the sync fails because the {TARGET_PREFIX} project GID is not configured, stop and tell Mark
-to complete the setup in `{TARGET_DIR}/CLAUDE.md`.
 
 ---
 
@@ -199,24 +168,16 @@ Log and continue. The `--use` cap is enforced by the runner, which reads usage b
 
 ---
 
-## Step 2 — Build queue from target mirror
+## Step 2 — Show the queue
 
-Orphan recovery (tasks stranded at `In progress` by a run that died) is the runner's job: it holds
-the lock for the queue, so at the start of each window anything still `In progress` is an orphan
-and goes back to `Queue`. This session does not reset anything.
-
-Build the queue — tasks with `**Looper Status:** Queue` that sit above the mirror's `## DONE`
-section, sorted by Priority (High > Medium > Low > none) then mirror order as tiebreak:
 ```bash
-python3 studio/scripts/looper_logic.py queue {TARGET_DIR}/asana-mirror.md
+python3 studio/scripts/looper_runner.py --list [--target SLT]      # timeout: 600000
 ```
-Each line is `{local_id}\t{priority}\t{title}`, already in the order to work them.
 
-**Never queue a completed task.** Tasks in `## DONE` are finished in Asana regardless of what
-their Looper Status field reads — a stale "Queue" on a completed task is field noise, not work.
-(sync.py also annotates these as `Queue (completed, not workable)` so the exact match fails, but
-the section filter — enforced by `looper_logic.build_queue`, see
-`studio/tests/test_looper_logic.py` — is the rule even if the annotation is ever missing.)
+Each line on stdout is `{local_id}\t{priority}\t{title}`, in the order the runner will work them. It
+reads Asana directly, so no sync is needed. Stderr lists the bot's other tasks with the reason each
+is left out (handed back, waiting on another task, and so on). If Mark asks why a task was not
+worked, the answer is there. The rules are in `docs/utilities/studio-looper.md`.
 
 If queue is empty: notify and stop.
 
@@ -228,7 +189,7 @@ Step 3 — the looper's entire purpose is unattended running, and stopping to as
 Studio Looper [{TARGET_PREFIX}] — {N} tasks queued: MCF-007, NORE-029, BSTD-021. Launching the runner.
 ```
 (The old `--yes` flag is accepted for backwards compatibility but is now the default and only
-behaviour. To exclude tasks from a run, change their Looper Status in Asana before invoking.)
+behaviour. To exclude a task from a run, unassign it from DevBot before invoking.)
 
 ---
 
@@ -237,9 +198,9 @@ behaviour. To exclude tasks from a run, change their Looper Status in Asana befo
 Verify the whole chain is healthy without touching any state — no Looper Status change, no state
 file, no work done. Check each of the following and collect PASS/FAIL:
 
-1. **Sync** — Step 1b already ran; PASS if it exited 0.
-2. **Queue parse** — PASS if Step 2 produced a queue (empty queue is a FAIL for `--health-check`, since an
-   empty queue on a day with known tasks usually means a parsing problem, not truly no work).
+1. **Asana** — PASS if Step 2's command exited 0.
+2. **Queue** — PASS if it printed its totals. An empty queue is a PASS when the tasks left out each
+   have a reason.
 3. **Project resolution** — for every distinct prefix in the queue (not every task, just distinct
    prefixes), run the runner's lookup: `python3 studio/registry.py --prefix {PREFIX} --field path`,
    and check that path is the top of its own git repository (`git -C {path} rev-parse
@@ -294,11 +255,11 @@ Tell Mark: "Looper runner started on {TARGET_PREFIX} (pid {pid}), {N} tasks queu
 
 Reference only: this is `looper_runner.work_task`, not instructions for this session.
 
-1. Re-reads the queue mirror and takes the top task (Priority, then mirror order). A task already
-   worked this window is not taken again.
-2. Sets Looper Status to `In Progress` (mirror edit + sync, confirmed by sync.py's `Pushed to`).
+1. Reads the queue from Asana again and takes the top task (Priority, due date, then oldest). A task
+   already worked this window is not taken again.
+2. Records the task as started, and sets Looper Status to `In progress` where the project has it.
 3. Resolves the home project from the task's prefix **through the registry only**. No registered
-   repository (an SL-native task, an unregistered project) → Blocked with its own note.
+   repository (a project registered without one) → Blocked with its own note.
 4. Makes a worktree at `~/.local/share/bain-bot-worktrees/{PREFIX}/looper-{run}-{TASK}` on branch
    `looper/{run}/{TASK}`, from `develop` (or `main`). One branch per task: git checks a branch out
    in one worktree only, and the tidy step counts the branch's own commits.
@@ -309,12 +270,17 @@ Reference only: this is `looper_runner.work_task`, not instructions for this ses
    the studio's `docs/`, the registry and the project's Dropbox folder readable but not writable. The
    project's `.envrc` `CLAUDE_CONFIG_DIR` is honoured, so a client on its own Claude account is
    billed there. The session reads the task, does the work, commits once, posts **one** `@mark`
-   `Review:` or `Blocked:` note through `sync.py --comment`, and ends with
+   `Review:` or `Blocked:` note (in the studio's own repos only when blocked, or when there was
+   nothing to commit) through `sync.py --comment`, and ends with
    `<promise>{TASK}_COMPLETE</promise>` or `<promise>{TASK}_BLOCKED</promise>`.
-6. Tidies the worktree: nothing committed or changed → worktree and branch removed. Commits → kept
+6. In the studio's own repos (`AUTO_REPOS` in `auto_review.py`), committed work goes to a separate
+   reviewer session and the tests. It is merged into `develop` and ticked off, sent back once for a
+   fix, or becomes one question to Mark: `/media/data/dev/bain-studio/docs/utilities/auto-review.md`.
+   Steps 7 and 8 are for every other project.
+7. Tidies the worktree: nothing committed or changed → worktree and branch removed. Commits → kept
    for Mark, and checked against the client-data denylist in a repo with the commit guard
    installed (runs commit with hooks off); a hit is a high-priority notification.
-7. Sets Looper Status to `Review` or `Blocked` and hands the task to Mark. No promise at all →
+8. Records the task as tried, and sets Looper Status to `Review` or `Blocked`. The note hands it to Mark. No promise at all →
    Blocked, with the runner's own note pointing at the run log. A session stopped by the Max usage
    limit → back to `Queue`, and the window ends.
 
@@ -324,9 +290,9 @@ Task events go to `~/logs/task-looper.log`, window events to `~/logs/studio-loop
 
 ## Guard rails
 
-- Never mark a task DONE in Asana — the runner moves it to Review and the task stays
-  DevBot's; Mark's reply wakes the bot. Completing reviewed work is Mark's approval, and it is
-  his click.
+- Never mark a task DONE in Asana yourself. In the studio's own repos the runner ticks off what it
+  has had reviewed and merged. Everywhere else it moves the task to Review and the task stays
+  DevBot's; Mark's reply wakes the bot, and completing the work is his click.
 - **This session never works a task.** Working a task in an unconfined interactive session is
   exactly what the runner exists to prevent: the project checkout switched under Mark, his WIP in
   a looper commit, a failed switch-back leaving the folder on a looper branch.
@@ -334,9 +300,10 @@ Task events go to `~/logs/task-looper.log`, window events to `~/logs/studio-loop
   Progress note into either mirror for a looper task.
 - **`@mark` is the only thing Mark sees** (his inbox is filtered to *Mentioned*). Review and
   blocked notes only.
-- Looper branches are never pushed or merged. Review and merge are Mark's.
+- Looper branches are never pushed. Only `auto_review.py` merges one, and only into `develop` of the
+  studio's own repos. Everywhere else review and merge are Mark's.
 - Never start a second run against the same `{TARGET_PREFIX}`: Step 1a's guard and the runner's
   own lock both refuse. Use `--test` to try changes to the looper safely.
 - **Never run two sync.py invocations for the same project concurrently.** sync.py reads the mirror
   at start and rewrites it at the end, so overlapping runs race and the loser silently reverts
-  Looper Status edits. While a window runs, the runner is the only thing that syncs the queue.
+  mirror edits.

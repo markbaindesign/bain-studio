@@ -15,7 +15,8 @@ something a reviewer opens and judges.
 |---|---|
 | `theme-sweep.py` | Fetches and installs a submitted zip, restores the content baseline, crawls with `WP_DEBUG` on, runs Theme Check, checks the header, tags, prefixes, text domain, remote hosts, minified sources, screenshot and custom logo. Writes `<slug>-<version>-sweep.md`. |
 | `cdp/cdp_check.py` | Headless Chromium at 390 and 1440: overflow, a whole-page keyboard pass and the open-menu keyboard pass on every page, optionally again with a long site title. `--json` for the review gate. |
-| `tier2.py` | The six tier 2 structural checks from the zip (main landmark, local fonts, msgfmt, images, block delimiters, print stylesheet), one JSON result each for the review gate. No WordPress needed. |
+| `tier2.py` | The six tier 2 structural checks from the zip (main landmark, local fonts, msgfmt, images, block delimiters, print stylesheet) and the checklist sweeps (untranslated text, email domains, resource inventory, disallowed files, style headers, line endings, minified sources, remote resources), one JSON result each. No WordPress needed. |
+| `checklist.json`, `checklist.py` | The studio's fixed reading of the Theme Handbook, one item per requirement, and the script that writes it into the notes as tables and validates it. See [[theme-review-checklist]]. |
 | `cdp/cdp_site_editor.py` | Signs headless Chromium in as an admin and runs the Site Editor's own block validator over every template, part and theme pattern; the gate's `site-editor.json`. |
 | `review-gate.py` | Checks a review's notes, zip, evidence and comment against the full-review definition, ends FULL or PARTIAL and ready to post or not, and fills the handover page. See [[theme-review-gate]]. |
 | `review-template.md` | The house format: full and partial review defined, order of checks, Trac status, the notes and comment skeletons, the handover page as the last step. |
@@ -43,6 +44,9 @@ python3 -I /home/bain/ops/bain-studio/studio/theme-review/cdp/cdp_check.py \
   --json <reviews folder>/<theme>/evidence/<slug>-<version>-cdp.json
 
 python3 -I /home/bain/ops/bain-studio/studio/theme-review/tier2.py \
+  <reviews folder>/<theme>/<slug>-<version>.md
+
+python3 -I /home/bain/ops/bain-studio/studio/theme-review/checklist.py skeleton \
   <reviews folder>/<theme>/<slug>-<version>.md
 
 python3 -I /home/bain/ops/bain-studio/studio/theme-review/cdp/cdp_site_editor.py \

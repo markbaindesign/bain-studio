@@ -48,6 +48,14 @@ words: "Review: merge the overnight branch, restart the listener, then ask for a
 on a factory task". What changed comes second. Mark reads the first line to know whether and
 how to act; a list of changes he has to translate into an action buried it (2026-11-25).
 
+**The opening label says where the task stands** (2026-11-27). `Done:` it is finished and
+nothing waits on Mark; `Review:` it is finished once he does the one thing named; `Blocked:` it
+is not finished. "What changed" is a plain line with no label. A handover (`HANDOVER_RE`) may
+carry no labels but those in the table below plus `Answer:` (`HANDOVER_LABELS`); a made-up
+heading such as `Changed:` or `Not done:` is refused, because it left Mark unable to tell from
+a KF-WEB note whether the task was done. Work left undone, untested work included, goes under
+`Gaps:`. Notes that are not handovers keep whatever format their tool gives them.
+
 **One comment, not two** (since 2026-11-25). `fold_location` moves every `Where:` block to the
 foot of the note, and `post_note` posts it all as one comment, the `Where:` line a blank line
 below the summary. Before that it posted as a separate silent comment, and Mark had to find
@@ -226,6 +234,19 @@ through the API it stays a plain link.
 An edited comment never raises a mention, so a correction that has to notify is posted afresh with
 `--replace-story {old story GID}`, which deletes the earlier comment once the new one is up.
 
+## Deleting a comment
+
+A bainbot comment that is wrong and has nothing to replace it is removed by its story GID:
+
+```bash
+python3 studio/sync.py --get-task BSTD-856              # each comment's GID is in brackets
+python3 studio/sync.py --delete-comment {STORY_GID}     # add --dry-run to see what would go
+```
+
+It refuses a story that is not a comment, and any comment bainbot did not write: a human's
+comment is never ours to remove. Deletion cannot be undone. If the deleted comment was the
+task's tracked Progress note, the next rewrite of that mirror line posts a fresh comment.
+
 ## Corrections edit in place
 
 `leave_progress_comment` edits bainbot's existing comment (`PUT /stories/{gid}`) rather than
@@ -260,11 +281,10 @@ test needs no name parsing and still matches a note posted without one exactly.
 
 ## Approval and rejection
 
-- **Approve:** Mark completes the task. The looper never marks a task done — that judgement
-  and that click are his.
-- **Reject:** he comments on the task and sets `Looper Status` back to `Queue`. The
-  duplicate-work guard in the looper skill already treats a comment dated after completion
-  as "re-work needed", and the next note posts fresh rather than editing.
+- **Approve:** Mark completes the task. In the studio's own repos the
+  looper's reviewed work merges and is ticked off without him: [auto-review](auto-review.md).
+- **Reject:** he comments on the task. The bot takes it up again, and the next note posts fresh
+  rather than editing.
 
 ## The two write paths
 

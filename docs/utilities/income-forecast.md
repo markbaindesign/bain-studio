@@ -28,6 +28,12 @@ Forecasts judge shortfalls on the **base case**: `receivable` + `unbilled` + `fi
 
 Income and monthly bills share one window, `income_forecast.HORIZON_DAYS` (92 days), which matches the owner's draw projection. If income ran further out than outgoings, later months would look healthier than they are. Annual bills still show their next date, even when it falls beyond the window.
 
+## Covering deficits
+
+`cashflow.build_forecast` covers a deficit on `BBVA EUR` or `Wise Business (EUR)` from `Wise Business (USD)` on the day. For BBVA it is a transfer Mark makes; for Wise EUR it is Wise's own conversion. If the USD runs out, the shortfall is reported on the USD account.
+
+The owner's draw leaves the account named in `overheads.yaml` `owner_draw_account` (default `BBVA EUR`).
+
 ## Config: `FINANCE_CONFIG_DIR/income.yaml`
 
 This file lives in Dropbox next to `recurring-transactions.yaml`, not in this repo, because it names clients and amounts.
@@ -62,7 +68,15 @@ Each billable, non-fixed-fee Harvest project with uninvoiced work becomes one en
 
 ## How receivables are read
 
-Open items are computed per AR leaf from split **quantity**, which is in the leaf's own currency. Split value is in the transaction's currency and gives wrong answers for cross-currency entries. Payments clear invoices first in, first out. A payment with nothing open yet, such as one sorted ahead of a same-day invoice, is held as credit, so open items always sum to the leaf balance.
+Open items are computed per AR leaf from split **quantity**, which is in the leaf's own currency. Split value is in the transaction's currency and gives wrong answers for cross-currency entries. Each payment clears the invoice it can be matched to, by the first of these that applies:
+
+1. the invoice number quoted in its description
+2. its client (`receivables.clients` regex on both descriptions), an identical amount first. It never spills onto another client's invoice while held
+3. an identical amount, when no client rule matches the payer
+
+A payment with no match yet (received before invoicing, or one transfer covering several invoices from an unnamed payer) is held and retried as later invoices arrive. Whatever is left is applied oldest first, so open items always sum to the leaf balance.
+
+Add the payer's name to the client's `match` when it differs from the client's name, and change the same string in that client's `recurring` and `milestones` entries.
 
 Only invoices booked in GnuCash count. An invoice that is open in Harvest but not yet booked to AR is invisible to the forecast until it is booked.
 

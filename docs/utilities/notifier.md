@@ -15,7 +15,8 @@ Sends formatted alerts to Slack. Used directly by agents and internally by `post
 Only `high` and `urgent` reach Slack. `low` and `normal` are dropped (the call returns
 `False`), because the same news is already in Asana or the logs and Slack had become noise.
 Set `SLACK_MIN_PRIORITY` in `studio/.env` (`low`, `normal`, `high`, `urgent`) to move the
-floor.
+floor. `is_muted(priority)` says whether a message would be dropped: use it where a failed send
+is retried, since `False` alone cannot tell a dropped message from a failed one.
 
 ## Python API
 
@@ -50,7 +51,8 @@ python3 studio/notifier.py "Deploy complete" \
 
 - `urgent` — sends `<!channel>` ping
 - `high` — dispatched immediately by `postman.py` at send time (doesn't wait for sweep)
-- `normal` / `low` — dispatched on next postman sweep
+- `normal` / `low` — dropped by default: the floor is `high` (`SLACK_MIN_PRIORITY`). Postman's morning
+  digest is sent as `high` and lists messages nobody has dealt with, whatever their priority
 
 ## Sender emoji mapping
 

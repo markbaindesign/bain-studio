@@ -12,8 +12,9 @@ folder is therefore queried, and the account is shown when there is more than on
 
 Status starts from the CLI but is not trusted as-is:
     waiting  sitting on a permission prompt, needs an answer
+    done     finished a turn Mark has not replied to yet (see below)
     shell    turn is over, but a background shell keeps the CLI at "busy"
-    idle     finished its turn and parked, waiting for a prompt
+    idle     parked with nothing unanswered - the one status that is still
     working  genuinely mid-turn, needs nothing
 
 That is also the sort order: whoever is blocked on an answer first, then the
@@ -38,6 +39,12 @@ The transcript also carries, in the same read: context size (the last
 assistant usage - input + cache_read + cache_creation + output, which matches
 the figure Claude Code shows in its own footer) and the session's AI title.
 
+`done` comes from the marks studio/scripts/session-unseen leaves: its Stop
+hook marks a session when a turn ends and its UserPromptSubmit hook clears the
+mark on the next prompt (studio/claude_unseen.py). A parked or shell session
+with a mark is `done`; without one it keeps its own status. It sorts directly
+under `waiting`, because it is the next move that is Mark's.
+
 Last-activity time comes from the mtime of the session transcript under
 ~/.claude/projects/. Transcripts are re-parsed only when that mtime moves.
 No hooks, no database.
@@ -51,10 +58,11 @@ Both are snapshots taken on the last status-line render, not live figures.
 The `where` column gives the tmux target of each session, so it can be found by
 hand: `tmux select-window -t studio:3` for `studio:3.0`.
 
-Keys: j/k or arrows to move, r to refresh, q to quit.
+Keys: j/k or arrows to move, r to refresh, x to end the session under the
+cursor (y to confirm, K to force), q to quit.
 
 `--conky` prints the same screen once as conky markup and exits, for the pinned
-panel on the third monitor (~/.config/conky/studio-claude.conf). A panel is not
+panel on the first monitor (~/.config/conky/studio-claude.conf). A panel is not
 a window: it cannot take focus, so the dash no longer competes with the
 terminal next to it for a click or a Super+Tab. The cost is that nothing
 animates between refreshes - conky's ${blink} carries the waiting pulse and
@@ -66,6 +74,7 @@ panel interval absorbs.
 import curses
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -76,19 +85,25 @@ from pathlib import Path
 # disagree about what counts as burning too fast.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import claude_pace  # noqa: E402
+import claude_unseen  # noqa: E402
 
 POLL_SECONDS = 4
-STATUS_ORDER = {"waiting": 0, "shell": 1, "idle": 2, "working": 3}
-GLYPH = {"waiting": "●", "working": "◐", "idle": "○", "shell": "◑"}
+STATUSES = ("waiting", "done", "shell", "idle", "working")
+STATUS_ORDER = {name: rank for rank, name in enumerate(STATUSES)}
+GLYPH = {"waiting": "●", "done": "◉", "working": "◐", "idle": "◌", "shell": "◑"}
+# Counted in the tally only when there are any: zero of them is dead space.
+TALLY_IF_ANY = ("done", "shell")
 
 # Only the statuses that want a human pulse, so movement on screen means
 # "someone is needed" and nothing else. Redrawing is decoupled from polling:
 # the screen ticks at TICK_SECONDS, the CLI is still only asked every
 # POLL_SECONDS. The value is how many ticks the glyph holds before it swaps
-# with PULSE_OFF - waiting flips every tick, shell every third.
+# with PULSE_OFF, and the three rates are the three degrees of wanting a
+# human: waiting flips every tick, done every second, shell every third.
+# `idle` is the one parked status that never moves: it is asking for nothing.
 TICK_SECONDS = 0.5
 PULSE_OFF = "◦"
-PULSE = {"waiting": 1, "shell": 3}
+PULSE = {"waiting": 1, "done": 2, "shell": 3}
 
 # Working rotates rather than pulses, so work in progress is visibly alive
 # without imitating a status that wants a human. The quadrants run clockwise and
@@ -108,6 +123,11 @@ SNAPSHOTS = DEFAULT_CONFIG / "logs" / "sessions"
 QUOTA_AMBER = 70
 QUOTA_RED = 90
 
+# The quota gauge. Ten cells, so one cell is ten per cent and the thresholds
+# above land on a cell boundary.
+QUOTA_BAR_CELLS = 10
+FULL, FULL_7, FULL_3, EMPTY = "█", "▓", "▒", "░"
+
 # Row colours. Curses' eight basic colours hold no orange, and basic green is
 # brighter than a status that wants nothing deserves, so the 256-colour indexes
 # are used where the terminal has them and the nearest basic colour otherwise.
@@ -125,10 +145,10 @@ TAIL_BYTES_WIDE = 4 * 1024 * 1024
 _CACHE = {}
 
 
-def run(cmd, timeout=10, env=None):
+def run(cmd, timeout=10, env=None, cwd=None):
     try:
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
-                             env=env)
+                             env=env, cwd=cwd)
         return out.stdout if out.returncode == 0 else ""
     except (subprocess.SubprocessError, OSError):
         return ""
@@ -210,15 +230,32 @@ def account_of(config_dir):
         return config_dir.name[len(".claude"):].lstrip("-.") or "default"
 
 
+# Accounts whose last `claude agents --json` failed. An account with nothing
+# running prints "[]", so no output is always a failure, and the display has to
+# say so: "no sessions" over seven live ones is what BSTD-957 was.
+UNREADABLE = set()
+
+
+def unreadable_text():
+    """The line shown in place of the tally, or "" when every account was read."""
+    return ("cannot read sessions: " + ", ".join(sorted(UNREADABLE))
+            if UNREADABLE else "")
+
+
 def sessions_for(config_dir):
     env = dict(os.environ, CLAUDE_CONFIG_DIR=str(config_dir))
-    raw = run(["claude", "agents", "--json"], env=env)
+    account = account_of(config_dir)
+    # From home, never the inherited directory: the CLI refuses to run in one
+    # that has been deleted, and a panel started from a git worktree outlives it.
+    raw = run(["claude", "agents", "--json"], env=env, cwd=str(Path.home()))
     try:
-        found = json.loads(raw) if raw.strip() else []
+        found = json.loads(raw)
     except json.JSONDecodeError:
+        UNREADABLE.add(account)
         return []
+    UNREADABLE.discard(account)
     for entry in found:
-        entry["_account"] = account_of(config_dir)
+        entry["_account"] = account
         entry["_transcripts"] = config_dir / "projects"
     return found
 
@@ -432,9 +469,26 @@ def ago(seconds):
     return f"{seconds // 86400}d"
 
 
+def relabel(status, finished, unseen):
+    """The CLI's status, corrected by the transcript and the unseen marks."""
+    # The CLI says busy while a background shell lives on. If the transcript
+    # shows the turn is over, the model is not working - say so, and put it
+    # in the attention group under waiting. It is its own status rather than
+    # idle because a live shell may yet wake the session: it is neither
+    # working nor parked.
+    if status == "busy":
+        status = "shell" if finished else "working"
+    # A turn that ended and has not been answered is the next move that is
+    # Mark's, whether or not a shell is still running behind it.
+    if unseen and status in ("idle", "shell"):
+        status = "done"
+    return status
+
+
 def collect():
     panes = pane_by_pid()
     now = time.time()
+    marked = claude_unseen.unseen()
     rows = []
     for s in sessions():
         # A crashed session can outlive its entry; trust /proc over the CLI.
@@ -444,17 +498,9 @@ def collect():
                           s.get("sessionId", ""))
         seen = last_activity(path, s.get("startedAt", 0))
         state = transcript_state(path)
-        status = s.get("status", "?")
-        # The CLI says busy while a background shell lives on. If the transcript
-        # shows the turn is over, the model is not working - say so, and put it
-        # in the attention group under waiting. It is its own status rather than
-        # idle because a live shell may yet wake the session: it is neither
-        # working nor parked.
-        if status == "busy" and state and state["finished"]:
-            status = "shell"
-        elif status == "busy":
-            # The CLI's word for it; "working" is what it means to a reader.
-            status = "working"
+        status = relabel(s.get("status", "?"),
+                         bool(state and state["finished"]),
+                         s.get("sessionId", "") in marked)
         snap = snapshot(s.get("sessionId", ""))
         rows.append(
             {
@@ -470,6 +516,10 @@ def collect():
                 "cwd": s.get("cwd", ""),
                 "name": s.get("name", ""),
                 "kind": s.get("kind", ""),
+                # Carried so a key can signal the session. Read from the row
+                # that was on screen when the key was pressed, never looked up
+                # again afterwards: the list re-sorts every poll.
+                "pid": s.get("pid", 0),
                 "for": now - seen,
             }
         )
@@ -477,6 +527,75 @@ def collect():
     # need nothing; within a status, the most recently active at the top.
     rows.sort(key=lambda r: (STATUS_ORDER.get(r["status"], 9), r["for"]))
     return rows
+
+
+def read_cmdline(pid):
+    """A pid's argv as strings, or None if the process is gone."""
+    try:
+        raw = (Path("/proc") / str(pid) / "cmdline").read_bytes()
+    except OSError:
+        return None
+    return [part for part in raw.decode("utf-8", "replace").split("\0") if part]
+
+
+def kill_blocker(pid, rows, own_pid=None):
+    """Why this pid must not be signalled, or None if it may be.
+
+    Checked immediately before the signal rather than when the key is pressed:
+    the list on screen is up to a poll old, and a pid freed in between can
+    already belong to something else.
+    """
+    if not pid:
+        return "no pid for this session"
+    own_pid = os.getpid() if own_pid is None else own_pid
+    if pid == own_pid or pid in ancestors(own_pid):
+        # Launched from inside a Claude session: that session is this app's
+        # own parent, and ending it would end the app mid-keystroke.
+        return "that is this app's own session"
+    if sum(1 for row in rows if row.get("pid") == pid) > 1:
+        # Background agents can report their parent's pid. Whether this one has
+        # a process of its own is not knowable from here, and the parent must
+        # not be taken down by a key aimed at its agent. Checked before /proc
+        # because it is a fact about the list, not about the process.
+        return "pid %d is shared with another session" % pid
+    argv = read_cmdline(pid)
+    if argv is None:
+        return "already gone"
+    # argv[0]'s basename, not "claude" anywhere in the line: the busiest
+    # short-lived processes on this machine are Claude's own hooks, whose paths
+    # hold the word, and one of those is what a recycled pid would most likely
+    # be. Both real forms pass - `claude` and `/home/bain/.local/bin/claude`.
+    if not argv or os.path.basename(argv[0]) != "claude":
+        return "pid %d is no longer a claude session" % pid
+    return None
+
+
+def end_session(row, rows, force=False, own_pid=None):
+    """Signal one session. Returns the line to report, never raises."""
+    pid = row.get("pid", 0)
+    blocked = kill_blocker(pid, rows, own_pid)
+    label = row.get("name") or ("pid %s" % pid)
+    if blocked:
+        return "%s not ended: %s" % (label, blocked)
+    try:
+        os.kill(pid, signal.SIGKILL if force else signal.SIGTERM)
+    except OSError as err:
+        return "%s not ended: %s" % (label, err.strerror or err)
+    # SIGTERM lets Claude Code shut down on its own, so the row can outlive the
+    # keypress by a moment; the next poll drops it.
+    return "%s sent SIG%s" % (label, "KILL" if force else "TERM")
+
+
+def confirm_text(row):
+    """The confirm line for ending the selected session.
+
+    Names the status as well as the session: ending a `working` one throws away
+    the turn in progress, and that is the whole of what the reader needs to
+    know before answering.
+    """
+    label = row.get("name") or ("pid %s" % row.get("pid", 0))
+    return "end %s - %s, %s?   y · K to force · n to cancel" % (
+        label, row.get("status", "?"), row.get("project", ""))
 
 
 def glyph_for(status, frame):
@@ -562,60 +681,101 @@ def row_text(row, width, show_account, frame=0):
     return text[: max(0, width - 1)]
 
 
-def quota_text(found):
-    """The quota line, with the worst percentage on it.
+def bar(pct):
+    """A ten-cell gauge for a percentage.
+
+    The number is already on the line; the bar is there to be read without
+    reading, so it is coarse on purpose. A part-filled cell is shaded by how
+    full it is - ▓ from seven tenths, ▒ from three - and anything under three
+    per cent of a cell reads as empty, because a sliver drawn as a block would
+    overstate a figure that is nearly nothing.
+    """
+    pct = max(0, min(100, pct or 0))
+    filled = int(pct // (100 // QUOTA_BAR_CELLS))
+    if filled >= QUOTA_BAR_CELLS:
+        return FULL * QUOTA_BAR_CELLS
+    remainder = pct - filled * (100 // QUOTA_BAR_CELLS)
+    part = FULL_7 if remainder >= 7 else FULL_3 if remainder >= 3 else EMPTY
+    return FULL * filled + part + EMPTY * (QUOTA_BAR_CELLS - filled - 1)
+
+
+def window_text(label, pct, reset_ts, time_fmt, now, bars):
+    """One rate limit window: '5h ███████▓░░  78% →18:00'.
+
+    Returns the text and the percentage to colour by, which is zero for a
+    window that has already reset: that figure belongs to a window which is
+    gone, and 99% from an hour ago would read as 99% now.
+    """
+    if reset_ts and reset_ts <= now:
+        return "%s reset" % label, 0
+    text = "%s %s%3d%%" % (label, bar(pct) + "  " if bars else "", pct or 0)
+    # No reset time rather than a wrong one: an unset timestamp would format as
+    # the epoch and read as a real clock time.
+    if reset_ts:
+        text += " →" + time.strftime(time_fmt, time.localtime(reset_ts))
+    return text, pct or 0
+
+
+def quota_line(q, now=None, bars=True):
+    """One account's quota line, and the worst percentage on it.
 
     Five-hour resets are hours away, so they get a clock time; weekly resets
-    are days away, so a weekday is enough. The colour is left to the caller:
-    curses needs a screen before it will hand out a colour pair, and this
-    needs to be readable without one.
+    are days away, so a weekday is enough - except on the last day, where
+    "→Fri" on a Friday reads as next Friday. The colour is left to the caller:
+    curses needs a screen before it will hand out a colour pair, and this needs
+    to be readable without one.
     """
-    now = time.time()
-    worst = 0
-    parts = []
+    now = time.time() if now is None else now
+    five, worst = window_text("5h", q["pct"], q["reset_ts"], "%H:%M", now, bars)
+    parts = [five]
+    if q["weekly_reset_ts"] and q["weekly_reset_ts"] <= now:
+        # An account left unused past its reset keeps last week's figure, and a
+        # high one would otherwise colour the line.
+        parts.append("wk reset")
+    elif q["weekly_pct"] is not None:
+        fmt = "%H:%M" if q["weekly_reset_ts"] - now < 86400 else "%a"
+        week, weekly_worst = window_text("wk", q["weekly_pct"],
+                                         q["weekly_reset_ts"], fmt, now, bars)
+        parts.append(week)
+        worst = max(worst, weekly_worst)
+    return "{:<5} {}".format(q["account"][:5], "    ".join(parts)), worst
+
+
+def quota_lines(found, width=0, now=None):
+    """One line per account, each with the worst percentage on it.
+
+    A line of its own per account, because a gauge is only readable at a glance
+    if it starts in the same column every time. A line that does not fit is
+    rebuilt without its bars rather than clipped: the percentage is the fact,
+    the bar is only the glance.
+    """
+    lines = []
     for q in found:
-        if q["reset_ts"] and q["reset_ts"] <= now:
-            # Window rolled over since the snapshot: the figure is the old one.
-            five = "5h reset"
-        else:
-            five = f"5h {q['pct']}%"
-            # No reset time rather than a wrong one: an unset timestamp would
-            # format as the epoch and read as a real clock time.
-            if q["reset_ts"]:
-                five += " \u2192" + time.strftime("%H:%M", time.localtime(q["reset_ts"]))
-            worst = max(worst, q["pct"] or 0)
-        week = ""
-        if q["weekly_reset_ts"] and q["weekly_reset_ts"] <= now:
-            # Same as the five-hour window: a week that has rolled over since
-            # the snapshot leaves last week's figure in the file. An account
-            # left unused past its reset would otherwise colour the whole line.
-            week = " \u00b7 wk reset"
-        elif q["weekly_pct"] is not None:
-            week = f" \u00b7 wk {q['weekly_pct']}%"
-            if q["weekly_reset_ts"]:
-                # A weekday is enough for a reset days out, but "\u2192Fri" on a
-                # Friday reads as next Friday, so the last day gets a clock time.
-                fmt = "%H:%M" if q["weekly_reset_ts"] - now < 86400 else "%a"
-                week += " \u2192" + time.strftime(fmt, time.localtime(q["weekly_reset_ts"]))
-            worst = max(worst, q["weekly_pct"])
-        parts.append(f"{q['account']} {five}{week}")
-    return "   ".join(parts), worst
+        text, worst = quota_line(q, now)
+        if width and len(text) > width - 1:
+            text, worst = quota_line(q, now, bars=False)
+        lines.append((text, worst))
+    return lines
 
 
-def draw(stdscr, rows, cursor, refreshed, quota=(), frame=0):
+def draw(stdscr, rows, cursor, refreshed, quota=(), frame=0, prompt=""):
     stdscr.erase()
     height, width = stdscr.getmaxyx()
 
     counts = {name: sum(1 for r in rows if r["status"] == name)
-              for name in ("waiting", "shell", "idle", "working")}
+              for name in STATUSES}
     waiting = counts["waiting"]
 
     accounts = sorted({r["account"] for r in rows})
-    # A zero shell count is dead space, like the account column.
+    # A zero count is dead space, like the account column - but waiting, idle
+    # and working are the shape of the day and read as a shape, so they stay
+    # even at nothing. Only the conditional statuses drop out.
     tally = " · ".join(f"{counts[n]} {n}"
-                       for n in ("waiting", "shell", "idle", "working")
-                       if n != "shell" or counts["shell"])
-    head = f"{len(rows)} sessions   {tally}"
+                       for n in STATUSES
+                       if n not in TALLY_IF_ANY or counts[n])
+    failed = unreadable_text()
+    head = f"{len(rows) or '?'} sessions   {failed}" if failed else (
+        f"{len(rows)} sessions   {tally}")
     stamp = f"{ago(time.time() - refreshed)} ago"
     if len(accounts) > 1:
         per_account = "   " + " · ".join(
@@ -625,18 +785,23 @@ def draw(stdscr, rows, cursor, refreshed, quota=(), frame=0):
         if len(head) + len(per_account) + len(stamp) + 1 <= width:
             head += per_account
     stdscr.addnstr(0, 0, head.ljust(max(0, width - len(stamp) - 1)) + stamp, width - 1,
-                   curses.A_BOLD | (curses.color_pair(1) if waiting
+                   curses.A_BOLD | (curses.color_pair(1) if waiting or failed
+                                    else curses.color_pair(7) if counts["done"]
                                     else curses.color_pair(4) if counts["shell"]
                                     else 0))
 
     first_row = 1
-    if quota and height > 2:
-        text, worst = quota_text(quota)
+    # One line per account, each coloured by its own worst window: an account
+    # at 90% is the thing that stops work whatever the other one is doing.
+    for text, worst in (quota_lines(quota, width) if quota else []):
+        # Never the whole screen: the rows are what the app is for.
+        if first_row >= min(height - 2, 4):
+            break
         attr = (curses.color_pair(1) if worst >= QUOTA_RED
                 else curses.color_pair(2) if worst >= QUOTA_AMBER
                 else curses.A_DIM)
-        stdscr.addnstr(1, 0, text.ljust(width - 1), width - 1, attr)
-        first_row = 2
+        stdscr.addnstr(first_row, 0, text.ljust(width - 1), width - 1, attr)
+        first_row += 1
 
     # The legend sits directly over the rows it names. Dim, never reverse:
     # reverse is the cursor.
@@ -654,16 +819,24 @@ def draw(stdscr, rows, cursor, refreshed, quota=(), frame=0):
         # The account column is dead space on a single-account machine, so it
         # only appears once a second Claude config directory is in play.
         text = row_text(row, width, len(accounts) > 1, frame)
-        # Working is green because it needs nothing; idle is orange because a
-        # session parked with no prompt is the one that may want picking up.
+        # Magenta on done, a turn Mark has not answered; green on working,
+        # which needs nothing; idle is grey and dimmed, asking for nothing.
         attr = curses.color_pair(
-            {"waiting": 1, "shell": 4, "idle": 6, "working": 5}.get(
+            {"waiting": 1, "done": 7, "shell": 4, "working": 5}.get(
                 row["status"], 3))
+        if row["status"] == "idle":
+            attr |= curses.A_DIM
         if selected:
             attr |= curses.A_REVERSE
         stdscr.addnstr(line, 0, text.ljust(width - 1), width - 1, attr)
 
-    if (rows and cursor is not None and cursor < len(rows)
+    # A question has to be readable to be answered, so it takes the bottom line
+    # whatever is there - over a row on a full screen, where the working
+    # directory would have been left out altogether.
+    if prompt:
+        stdscr.addnstr(height - 1, 0, prompt.ljust(width - 1), width - 1,
+                       curses.color_pair(1) | curses.A_BOLD)
+    elif (rows and cursor is not None and cursor < len(rows)
             and height > len(rows) + first_row + 1):
         stdscr.addnstr(height - 1, 0, rows[cursor]["cwd"][: width - 1], width - 1,
                        curses.A_DIM)
@@ -677,7 +850,8 @@ def main(stdscr):
     green = GREEN_256 if curses.COLORS > GREEN_256 else curses.COLOR_GREEN
     orange = ORANGE_256 if curses.COLORS > ORANGE_256 else curses.COLOR_YELLOW
     for pair, colour in ((1, curses.COLOR_RED), (2, curses.COLOR_YELLOW), (3, -1),
-                         (4, curses.COLOR_CYAN), (5, green), (6, orange)):
+                         (4, curses.COLOR_CYAN), (5, green), (6, orange),
+                       (7, curses.COLOR_MAGENTA)):
         try:
             curses.init_pair(pair, colour, -1)
         except curses.error:
@@ -690,6 +864,9 @@ def main(stdscr):
     # always only read.
     cursor = None
     frame = 0
+    # The outcome of the last key that had one, shown on the bottom line until
+    # the next keypress.
+    message = ""
 
     while True:
         # Nothing moving means nothing to animate, so sit on the poll interval
@@ -699,10 +876,14 @@ def main(stdscr):
 
         if cursor is not None:
             cursor = max(0, min(cursor, max(0, len(rows) - 1)))
-        draw(stdscr, rows, cursor, refreshed, quota, frame)
+        draw(stdscr, rows, cursor, refreshed, quota, frame, message)
 
         key = stdscr.getch()
         frame += 1
+        # -1 is the timeout firing, not a keypress: the message survives a
+        # redraw and goes on the first thing the reader actually does.
+        if key != -1:
+            message = ""
         if key in (ord("q"), 27):
             return
         if key in (ord("j"), curses.KEY_DOWN):
@@ -713,6 +894,21 @@ def main(stdscr):
             cursor = 0
         elif key == ord("G"):
             cursor = len(rows) - 1
+        elif key == ord("x") and cursor is not None and cursor < len(rows):
+            # The row as it is on screen, not rows[cursor] read again after the
+            # answer: the list re-sorts on every poll, and a session that
+            # finished its turn in between would move under the cursor.
+            target = rows[cursor]
+            draw(stdscr, rows, cursor, refreshed, quota, frame,
+                 confirm_text(target))
+            stdscr.timeout(-1)
+            answer = stdscr.getch()
+            if answer in (ord("y"), ord("Y"), ord("K")):
+                message = end_session(target, rows, force=answer == ord("K"))
+                # Show the row going, rather than leaving it until the poll.
+                refreshed = 0
+            else:
+                message = "cancelled"
 
         if key == ord("r") or time.time() - refreshed >= POLL_SECONDS:
             rows = collect()
@@ -724,11 +920,12 @@ def main(stdscr):
 # ---------------------------------------------------------------- conky mode
 
 # Tokyo Night. The hues carry the same meaning as the curses screen's
-# 256-colour indexes - red wants a human, cyan is a live shell, orange is
-# parked and may want picking up, green needs nothing - but the panel is a
+# 256-colour indexes - red wants a human, magenta a reply, cyan is a live
+# shell, grey is parked and asking for nothing, green needs nothing - but the panel is a
 # themed surface rather than a terminal, so the values are the palette's own.
-CONKY_STATUS_COLOUR = {"waiting": "f7768e", "shell": "7dcfff",
-                       "idle": "ff9e64", "working": "9ece6a"}
+# `done` is Tokyo Night's magenta: a hue no other status or the quota uses.
+CONKY_STATUS_COLOUR = {"waiting": "f7768e", "done": "bb9af7", "shell": "7dcfff",
+                       "idle": "565f89", "working": "9ece6a"}
 # The quota line's own thresholds, kept off the status palette for the same
 # reason the curses version keeps pair 2 to itself: recolouring the rows should
 # not touch the header. Tokyo Night's yellow, then its red.
@@ -742,7 +939,8 @@ QUOTA_RED_HEX = "f7768e"
 # the reset arrow are wrapped in one family that does have them, switched
 # inline with ${font} and switched back. Override with --glyph-font; the size
 # has to be restated because ${font} with no size does not inherit the panel's.
-GLYPH_FONT = "DejaVu Sans Mono:size=10"
+# The size also sets how tall the line is: see CONKY_GLYPH_LINE_HEIGHT.
+GLYPH_FONT = "DejaVu Sans Mono:size=11"
 
 # ---- panel geometry ------------------------------------------------------
 #
@@ -751,22 +949,30 @@ GLYPH_FONT = "DejaVu Sans Mono:size=10"
 # gives it, through CARD_STATE. Keeping the arithmetic in one place is what
 # stops the cards drifting away from the text they are meant to sit behind.
 #
-# The values match studio-claude.conf: a 480px band on the third monitor, a
-# 20px inner margin, Roboto Mono 10 at an 18px line.
+# The values match studio-claude.conf: a 480px band on the first monitor, a
+# 20px inner margin, Roboto Mono 10.
+#
+# A line is 17px, and 18px when it switches to the glyph font, because conky
+# takes the taller of the two ascents. Measured with a probe window. Counting
+# every line as 18 moved the text up 2px a card against its background. The
+# 18 belongs to DejaVu Sans Mono at size 11: at size 10 the line stays at 17,
+# so measure again if --glyph-font changes.
 CONKY_TEXT_LEFT = 20
 CONKY_TEXT_TOP = 20
-CONKY_LINE_HEIGHT = 18
+CONKY_LINE_HEIGHT = 17
+CONKY_GLYPH_LINE_HEIGHT = 18
 CONKY_CHAR_WIDTH = 8.6
 CONKY_CONTENT_WIDTH = 440
 CONKY_CARD_X = 8
 CONKY_CARD_WIDTH = 464
-CONKY_CARD_LINES = 3
+# The status line carries the glyph, the other two are plain.
+CONKY_CARD_TEXT_HEIGHT = CONKY_GLYPH_LINE_HEIGHT + 2 * CONKY_LINE_HEIGHT
 # Padding and gap are what decide how many cards the column holds, and 13 is
 # the number worth hitting: 12 sessions have been seen running at once, and a
 # card that forces the 12th into an overflow line defeats the point of the app.
 CONKY_CARD_PAD = 5          # above the first line and below the last
 CONKY_CARD_GAP = 6          # between one card and the next
-CONKY_PANEL_HEIGHT = 1080
+CONKY_PANEL_HEIGHT = 1053   # the monitor less the 27px GNOME top bar
 
 # Where the card rectangles are handed to the Lua hook. A cache path, not
 # studio state: it is rewritten every refresh and means nothing once the panel
@@ -802,6 +1008,10 @@ CONKY_TITLE_CHARS = int((CONKY_CONTENT_WIDTH - CARD_BODY_X) / CONKY_CHAR_WIDTH)
 CONKY_PROJECT_CHARS = 22
 
 
+# The statuses whose card bar pulses: the two that are Mark's move.
+CONKY_PULSE = ("waiting", "done")
+
+
 def conky_escape(text):
     """`$` is conky's variable sigil and `$$` is how it prints a literal one.
 
@@ -817,6 +1027,11 @@ def in_glyph_font(text, font):
     return "${font %s}%s${font}" % (font, text)
 
 
+def header_line_height(line):
+    """The pixels a header line takes: more if it switches to the glyph font."""
+    return CONKY_GLYPH_LINE_HEIGHT if "${font " in line else CONKY_LINE_HEIGHT
+
+
 def conky_card(row, show_account, glyph_font=GLYPH_FONT):
     """One session as three lines of conky markup.
 
@@ -824,8 +1039,8 @@ def conky_card(row, show_account, glyph_font=GLYPH_FONT):
     the column holds: at three lines it takes 13, which covers the busiest day
     seen so far, and at four it takes 10.
 
-    Nothing in the text moves. `waiting` pulses, because it is the one status
-    asking for something and a panel in the corner of the eye all day has to
+    Nothing in the text moves. `waiting` and `done` pulse, because they are
+    the statuses asking for something and a panel in the corner of the eye all day has to
     spend movement carefully - but the pulse is on the card's status bar,
     which the Lua hook draws. conky's ${blink} was tried on the glyph and
     shifted the rest of the line sideways on every tick: in its off phase it
@@ -861,19 +1076,28 @@ def conky_header(rows, found, glyph_font=GLYPH_FONT):
     lines because the bars are not text and do not come in line-sized pieces.
     """
     counts = {name: sum(1 for r in rows if r["status"] == name)
-              for name in ("waiting", "shell", "idle", "working")}
-    colour = (CONKY_STATUS_COLOUR["waiting"] if counts["waiting"]
-              else CONKY_STATUS_COLOUR["shell"] if counts["shell"] else None)
+              for name in STATUSES}
+    colour = next((CONKY_STATUS_COLOUR[n] for n in ("waiting", "done", "shell")
+                   if counts[n]), None)
     plural = "" if len(rows) == 1 else "s"
     count = "%d session%s" % (len(rows), plural)
+    failed = unreadable_text()
+    if failed and not rows:
+        count = "? sessions"
     if colour:
         count = "${color %s}%s${color}" % (colour, count)
     lines = ["${color2}CLAUDE${color3}${alignr}%s" % count]
 
     tally = " \u00b7 ".join(f"{counts[n]} {n}"
-                            for n in ("waiting", "shell", "idle", "working")
-                            if n != "shell" or counts["shell"])
-    lines.append("${color3}%s${color}" % tally)
+                            for n in STATUSES
+                            if n not in TALLY_IF_ANY or counts[n])
+    # The failure takes the tally's line rather than adding one, so the bars and
+    # cards below stay where card_rect() puts them.
+    if failed:
+        lines.append("${color %s}%s${color}"
+                     % (CONKY_STATUS_COLOUR["waiting"], conky_escape(failed)))
+    else:
+        lines.append("${color3}%s${color}" % tally)
 
     # `height` is the y where the next thing goes, tracked in pixels as the
     # lines are built. Bars are painted, not written, so the space they take
@@ -883,9 +1107,9 @@ def conky_header(rows, found, glyph_font=GLYPH_FONT):
     height = CONKY_TEXT_TOP + 2 * CONKY_LINE_HEIGHT
     bars = []
     for account in found:
-        text, windows = quota_line(account, glyph_font)
+        text, windows = conky_quota_line(account, glyph_font)
         lines.append(text)
-        height += CONKY_LINE_HEIGHT
+        height += header_line_height(text)
         if not windows:
             continue
         top = height + BAR_GAP
@@ -901,19 +1125,20 @@ def conky_header(rows, found, glyph_font=GLYPH_FONT):
     return lines, height, bars
 
 
-def quota_line(account, glyph_font=GLYPH_FONT):
+def conky_quota_line(account, glyph_font=GLYPH_FONT):
     """One account's quota as text, with the pace of each of its windows.
 
-    `quota_text` writes the figures, so the terminal and the panel never
+    `quota_line` writes the figures, so the terminal and the panel never
     disagree about them; the colour here is the worse of the two windows'
     pace states rather than the level thresholds the terminal uses, because
     the panel has the bars to show where the budget is.
     """
-    text, _ = quota_text([account])
+    # Without the terminal's block gauges: the panel draws real bars under it.
+    text, _ = quota_line(account, bars=False)
     text = conky_escape(text).replace(
         "\u2192", in_glyph_font("\u2192", glyph_font))
     # A window whose reset has already passed holds a figure from a window
-    # that is gone - `quota_text` says "reset" rather than quoting it, and
+    # that is gone - `quota_line` says "reset" rather than quoting it, and
     # there is nothing to draw a bar of either.
     now = time.time()
     windows = []
@@ -951,7 +1176,7 @@ def account_bar(top, pct, pace):
 
 def card_capacity(header_height):
     """How many cards fit below a header of this many pixels."""
-    card_height = (CONKY_CARD_LINES * CONKY_LINE_HEIGHT) + (2 * CONKY_CARD_PAD)
+    card_height = CONKY_CARD_TEXT_HEIGHT + (2 * CONKY_CARD_PAD)
     room = CONKY_PANEL_HEIGHT - header_height - CONKY_TEXT_TOP
     return max(0, int((room + CONKY_CARD_GAP) / (card_height + CONKY_CARD_GAP)))
 
@@ -963,7 +1188,7 @@ def card_rect(index, header_height):
     offset from the one above by its own height plus the gap. The same offsets
     are fed to conky as ${voffset}, so the two cannot disagree.
     """
-    card_height = (CONKY_CARD_LINES * CONKY_LINE_HEIGHT) + (2 * CONKY_CARD_PAD)
+    card_height = CONKY_CARD_TEXT_HEIGHT + (2 * CONKY_CARD_PAD)
     top = header_height + index * (card_height + CONKY_CARD_GAP)
     return top, card_height
 
@@ -1014,7 +1239,7 @@ def emit_conky(glyph_font=GLYPH_FONT):
         top, height = card_rect(index, header_height)
         cards.append((top, height,
                       CONKY_STATUS_COLOUR.get(row["status"], "9a948a"),
-                      1 if row["status"] == "waiting" else 0))
+                      1 if row["status"] in CONKY_PULSE else 0))
         card = conky_card(row, show_account, glyph_font)
         # The gap and the card's top padding, as one shift before its first
         # line; card_rect() adds the same amounts.
@@ -1022,7 +1247,7 @@ def emit_conky(glyph_font=GLYPH_FONT):
             CONKY_CARD_PAD if index == 0 else CONKY_CARD_GAP + 2 * CONKY_CARD_PAD,
             card[0])
         lines.extend(card)
-    if not rows:
+    if not rows and not UNREADABLE:
         lines.append("${color3}no sessions${color}")
     if overflow > 0:
         lines.append("${voffset %d}${color3}+%d more${color}"

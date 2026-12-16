@@ -1,6 +1,6 @@
 import os
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch, MagicMock
 
@@ -1117,11 +1117,46 @@ def fake_asana(monkeypatch, proj):
     return posts
 
 
-def test_create_task_full_defaults_to_bainbot(proj, fake_asana):
+def test_create_task_full_is_unassigned_unless_told_otherwise(proj, fake_asana):
+    # Assigned to the bot means the looper works it, so it is never the default.
     sync.create_task_full(proj, "Do it")
     assert fake_asana[0][0] == "/tasks"
-    assert fake_asana[0][1]["data"]["assignee"] == "bot_gid"
+    assert "assignee" not in fake_asana[0][1]["data"]
+    assert "- **Assignee:** none" in proj.mirror_file.read_text()
     assert not any("addDependencies" in path for path, _ in fake_asana)
+
+
+def test_create_task_full_gives_it_to_the_bot_on_request(proj, fake_asana):
+    sync.create_task_full(proj, "Do it", assignee="bot_gid")
+    assert fake_asana[0][1]["data"]["assignee"] == "bot_gid"
+
+
+def _status_api(monkeypatch, fields, after="opt_review"):
+    puts, gets = [], iter([
+        {"data": {"custom_fields": fields}},
+        {"data": {"custom_fields": [{"gid": "looper_f", "enum_value": {"gid": after}}]}}])
+    monkeypatch.setattr(sync, "LOOPER_STATUS_FIELD_GID", "looper_f")
+    monkeypatch.setattr(sync, "_LOOPER_STATUS_OPTIONS", {"review": "opt_review"})
+    monkeypatch.setattr(sync, "_get", lambda path, params=None: next(gets))
+    monkeypatch.setattr(sync, "_put", lambda path, payload: puts.append((path, payload)))
+    return puts
+
+
+def test_set_looper_status_writes_the_task_directly(monkeypatch):
+    puts = _status_api(monkeypatch, [{"gid": "looper_f"}])
+    assert sync.set_looper_status("1", "Review")
+    assert puts == [("/tasks/1", {"data": {"custom_fields": {"looper_f": "opt_review"}}})]
+
+
+def test_set_looper_status_leaves_a_project_without_the_field_alone(monkeypatch):
+    puts = _status_api(monkeypatch, [{"gid": "other"}])
+    assert sync.set_looper_status("1", "Review") is False and puts == []
+
+
+def test_set_looper_status_never_reports_a_lost_write(monkeypatch):
+    _status_api(monkeypatch, [{"gid": "looper_f"}], after="opt_in_progress")
+    with pytest.raises(RuntimeError):
+        sync.set_looper_status("1", "Review")
 
 
 def test_create_task_full_assignee_and_dependency(proj, fake_asana):
@@ -1357,6 +1392,24 @@ def test_validate_passes_heartbeats_and_short_free_form_notes():
     assert sync.validate_progress_note("") == ""
     assert sync.validate_progress_note(
         "Blocked: Gravity Forms licence key missing.") == ""
+
+
+def test_validate_rejects_a_made_up_label_in_a_handover():
+    # The KF-WEB note that left Mark unable to tell whether the task was done.
+    note = ("@mark Review: open a story to edit and view it || Changed: the body is "
+            "rich text || Not done: duplicate rows remain || Check: a story renders")
+    assert "'Changed'" in sync.validate_progress_note(note)
+    note = "@mark Review: open a story || The body is rich text || Not done: rows remain"
+    assert "'Not done'" in sync.validate_progress_note(note)
+
+
+def test_validate_passes_the_handover_labels_and_leaves_other_notes_alone():
+    note = ("@mark Review: open a story on the local site || The body is rich text "
+            "|| Check: || 1. A legacy story shows its paragraphs || Gaps: untested")
+    assert sync.validate_progress_note(note) == ""
+    assert sync.validate_progress_note("Done: shipped || Subtasks: all ticked") == ""
+    # A note that is not a handover keeps whatever shape its tool gives it.
+    assert sync.validate_progress_note("QA pass: 12 of 12 || Next: deploy") == ""
 
 
 def test_validate_rejects_too_many_blocks():
@@ -2435,3 +2488,106 @@ def test_reopen_task():
     with patch.object(sync, "_get", return_value={"data": _fake_task()}):
         with pytest.raises(ValueError, match="not completed"):
             sync.reopen_task("T1", "x")
+
+
+def _fake_story(**over):
+    story = {"resource_subtype": "comment_added", "text": "Blocked: stale note\nsecond line",
+             "created_by": {"gid": "bot_gid", "name": "DevBot"}, "target": {"gid": "T1"}}
+    story.update(over)
+    return {"data": story}
+
+
+def test_delete_comment_removes_a_bainbot_comment(monkeypatch):
+    monkeypatch.setattr(sync, "BAINBOT_GID", "bot_gid")
+    with patch.object(sync, "_get", return_value=_fake_story()), \
+         patch.object(sync, "_delete") as delete:
+        sync.delete_comment("S1")
+    delete.assert_called_once_with("/stories/S1")
+
+
+def test_delete_comment_dry_run_deletes_nothing(monkeypatch):
+    monkeypatch.setattr(sync, "BAINBOT_GID", "bot_gid")
+    with patch.object(sync, "_get", return_value=_fake_story()), \
+         patch.object(sync, "_delete") as delete:
+        sync.delete_comment("S1", dry_run=True)
+    delete.assert_not_called()
+
+
+def test_delete_comment_refuses_a_human_comment_or_a_non_comment(monkeypatch):
+    monkeypatch.setattr(sync, "BAINBOT_GID", "bot_gid")
+    with patch.object(sync, "_delete") as delete:
+        with patch.object(sync, "_get", return_value=_fake_story(created_by={"gid": "u1", "name": "Sam"})):
+            with pytest.raises(ValueError, match="Sam"):
+                sync.delete_comment("S1")
+        with patch.object(sync, "_get", return_value=_fake_story(resource_subtype="assigned")):
+            with pytest.raises(ValueError, match="not a comment"):
+                sync.delete_comment("S1")
+    delete.assert_not_called()
+
+
+def test_format_task_shows_each_comment_gid():
+    stories = [{"gid": "S9", "resource_subtype": "comment_added", "text": "hello",
+                "created_at": "2026-12-11T10:00", "created_by": {"name": "DevBot"}}]
+    out = sync.format_task({"gid": "7", "name": "x"}, stories, {})
+    assert "- [S9] 2026-12-11 DevBot: hello" in out
+
+
+# --- Last-sync stamps are the fetch time (KF-WEB-1302/1303, 2026-12-01) -----
+
+def test_sync_stamps_untouched_tasks_with_the_fetch_time_not_the_end(proj, sample_task, monkeypatch):
+    """An Asana edit made while the run is still reading must stay newer than
+    the stamp, so the next run pulls it instead of pushing the mirror over it."""
+    monkeypatch.setattr(sync, "BAINBOT_GID", "bot_gid")
+    sample_task["assignee"]["gid"] = "bot_gid"
+    proj.mirror_file.write_text(
+        "### TEST-001 — Fix the bug\n"
+        "- **Local ID:** TEST-001\n"
+        "- **Asana ID:** 111222333\n"
+        "- **Section:** DOING\n"
+        "- **Assignee:** Bot (bot_gid)\n\n"
+    )
+    proj.ids_file.write_text(json.dumps({
+        "custom_field_gid": "cf_gid", "last_synced_field_gid": "ls_gid",
+        "tasks": {"111222333": "TEST-001"}, "next_seq": 2, "posted_progress": {},
+        "last_sync_times": {"111222333": "2026-05-19T00:00:00"},
+    }))
+    sample_task["modified_at"] = "2026-05-20T10:00:00.000Z"
+    before = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S")
+
+    def slow_fetch(p, f):
+        # The fetch takes minutes on a large project; Mark edits meanwhile.
+        monkeypatch.setattr(sync, "datetime", _ShiftedDatetime)
+        return [sample_task]
+
+    monkeypatch.setattr(sync, "fetch_tasks", slow_fetch)
+    monkeypatch.setattr(sync, "fetch_sections", lambda p: {"DOING": "s1"})
+    with patch("sync.requests.get") as mock_get, patch("sync.requests.put"), patch("sync.requests.post"):
+        mock_get.return_value.json.return_value = {"data": [], "next_page": None}
+        assert sync_project(proj, dry_run=False)
+    stamp = json.loads(proj.ids_file.read_text())["last_sync_times"]["111222333"]
+    assert stamp <= before, "stamp must not run past the moment Asana was read"
+
+
+class _ShiftedDatetime(datetime):
+    """datetime whose utcnow() is ten minutes later: the run after a slow fetch."""
+    @classmethod
+    def utcnow(cls):
+        return datetime.utcnow() + timedelta(minutes=10)
+
+
+def test_sync_restamps_written_tasks_with_asanas_modified_at(proj, sample_task, monkeypatch):
+    monkeypatch.setattr(sync, "BAINBOT_GID", "bot_gid")
+    sample_task["assignee"]["gid"] = "bot_gid"
+    proj.mirror_file.write_text("")  # task is new to the mirror, so it is stamped
+    proj.ids_file.write_text(json.dumps({
+        "custom_field_gid": "cf_gid", "last_synced_field_gid": "ls_gid",
+        "tasks": {}, "next_seq": 1, "posted_progress": {},
+    }))
+    monkeypatch.setattr(sync, "fetch_tasks", lambda p, f: [sample_task])
+    monkeypatch.setattr(sync, "fetch_sections", lambda p: {"DOING": "s1"})
+    monkeypatch.setattr(sync, "_asana_modified", lambda gid: "2026-05-21T08:00:00")
+    with patch("sync.requests.get") as mock_get, patch("sync.requests.put"), patch("sync.requests.post"):
+        mock_get.return_value.json.return_value = {"data": [], "next_page": None}
+        assert sync_project(proj, dry_run=False)
+    stamp = json.loads(proj.ids_file.read_text())["last_sync_times"]["111222333"]
+    assert stamp == "2026-05-21T08:00:00"
