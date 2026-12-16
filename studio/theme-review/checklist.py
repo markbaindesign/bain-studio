@@ -54,7 +54,7 @@ SWEEPS = {
     "untranslated-text": "tier2.py", "email-domains": "tier2.py", "resource-inventory": "tier2.py",
     "disallowed-files": "tier2.py", "style-headers": "tier2.py", "line-endings": "tier2.py",
     "minified-sources": "tier2.py", "remote-resources": "tier2.py", "images": "tier2.py",
-    "main-landmark": "tier2.py", "block-delimiters": "tier2.py",
+    "main-landmark": "tier2.py", "block-delimiters": "tier2.py", "plugin-templates": "tier2.py",
     "theme-check": "theme-sweep.py",
 }
 KINDS = ("requirement", "recommendation")

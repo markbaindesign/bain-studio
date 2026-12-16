@@ -23,6 +23,7 @@ The sweeps named by checklist.json items, each a list of hits for the reviewer:
     line-endings        files that mix CRLF and LF (R9.4)
     minified-sources    minified files with no original beside them (R9.12)
     remote-resources    scripts, styles, images and fonts loaded from another host (R9.6, R9.7)
+    plugin-templates    templates for a post type or taxonomy the theme doesn't register (R9.2)
 
 A finding starts with where it is (`path` or `path:line`), so the notes can answer it
 by that location.
@@ -62,7 +63,7 @@ TOOL = "tier2.py"
 CHECKS = ("main-landmark", "local-fonts", "msgfmt", "images", "block-delimiters",
           "print-stylesheet", "untranslated-text", "email-domains", "resource-inventory",
           "disallowed-files", "style-headers", "line-endings", "minified-sources",
-          "remote-resources")
+          "remote-resources", "plugin-templates")
 BLOCK_DIRS = ("templates/", "parts/", "patterns/")
 SCREENSHOT_MAX = (1200, 900)
 
@@ -763,6 +764,55 @@ def check_remote_resources(files):
                   "Google Fonts is the one allowed exception")
 
 
+# Core's own names, for the part of a template's file name that follows the prefix.
+CORE_POST_TYPES = {"post", "page", "attachment"}
+CORE_TAXONOMIES = {"category", "post_tag", "post_format"}
+TYPE_TEMPLATE_RE = re.compile(r"(?:templates/)?(single|archive|taxonomy)-([^/]+)\.(?:php|html)$")
+REGISTER_RE = re.compile(r"\bregister_(post_type|taxonomy)\s*\(\s*['\"]([^'\"]+)['\"]")
+TEMPLATE_NAME_RE = re.compile(r"^[\s*/#@]*Template Name\s*:", re.M | re.I)
+
+
+def custom_templates(files):
+    """Names in theme.json's customTemplates: templates a user picks, whatever their
+    file name starts with."""
+    try:
+        data = json.loads(text(files.get("theme.json", b"{}")))
+    except ValueError:
+        return set()
+    items = data.get("customTemplates") if isinstance(data, dict) else None
+    return {t.get("name") for t in items or [] if isinstance(t, dict)}
+
+
+def check_plugin_templates(files):
+    """single-, archive- and taxonomy- templates for a post type or taxonomy that neither
+    core nor the theme registers, so WordPress never loads them without a plugin. Only a
+    name written as a string in the register call counts as registered. A template the
+    user picks (customTemplates, a Template Name header) is not a hit."""
+    names = {"post_type": set(CORE_POST_TYPES), "taxonomy": set(CORE_TAXONOMIES)}
+    for p in files:
+        if p.endswith(".php"):
+            for kind, name in REGISTER_RE.findall(text(files[p])):
+                names[kind].add(name)
+    picked = custom_templates(files)
+    checked, findings = [], []
+    for p in sorted(files):
+        m = TYPE_TEMPLATE_RE.match(p)
+        if not m:
+            continue
+        checked.append(p)
+        rest = m.group(2)
+        if PurePosixPath(p).stem in picked or TEMPLATE_NAME_RE.search(text(files[p])[:8192]):
+            continue
+        kind = "taxonomy" if m.group(1) == "taxonomy" else "post_type"
+        # single-{type}-{slug} and taxonomy-{tax}-{term} are for one post or one term.
+        if any(rest == n or (m.group(1) != "archive" and rest.startswith(n + "-")) for n in names[kind]):
+            continue
+        findings.append("%s is for the %s %s, which the theme doesn't register"
+                        % (p, kind.replace("_", " "), rest))
+    return result("plugin-templates", True, not findings, checked, findings,
+                  "%d post type or taxonomy template(s)" % len(checked))
+
+
 # --------------------------------------------------------------------------
 
 def run_checks(files, msgfmt=None, slug=None):
@@ -781,6 +831,7 @@ def run_checks(files, msgfmt=None, slug=None):
         "line-endings": check_line_endings(files),
         "minified-sources": check_minified_sources(files),
         "remote-resources": check_remote_resources(files),
+        "plugin-templates": check_plugin_templates(files),
     }
 
 
