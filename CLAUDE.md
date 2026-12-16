@@ -30,6 +30,15 @@ A local web dashboard (`studio/dashboard/`) for monitoring studio finances and t
 - sync.py **pulls** from Asana only — edits to the mirror push back; new tasks must be created via API before they appear
 - Asana duplication is async — `_wait_for_job` polls up to 300s
 
+## Tests
+
+BOT_TEST_COMMAND: python3 -m pytest -q -p no:cacheprovider studio/tests --ignore studio/tests/test_looper_evals.py
+
+The pre-commit hook runs this on every commit, and the reviewer runs it again before a merge into
+`develop`. Both run it sealed: no network, no home folder, no credentials, so a test may not depend
+on this machine. See `docs/utilities/auto-review.md`. Every bug fix comes with a test that fails
+without it.
+
 ## New project scaffold
 
 ```

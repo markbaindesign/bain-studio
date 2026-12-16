@@ -17,7 +17,7 @@
 # Versioned at bain-studio/.claude/hooks/looper-concurrency-guard.sh; referenced by
 # absolute path from ~/.claude/settings.json so it fires in any cwd.
 
-STUDIO="/media/data/dev/bain-studio"
+STUDIO="$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)"
 LOOPER_LOGIC="$STUDIO/studio/scripts/looper_logic.py"
 STATE_DIR="/tmp/studio-looper"
 STATE_FILE_RE="studio-looper\.[A-Za-z0-9_.-]+\.local\.md"
