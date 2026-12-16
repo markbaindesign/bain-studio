@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.29.0] - 2026-12-16
+
 ### Added
 - `auto_review.py`: a separate Claude session reviews finished internal work, the tests run on the merged result, and it merges into `develop` without Mark. The looper does this after each task in the studio's own repos.
 - Every commit runs the test suite, with no network, home folder or credentials in reach, and is refused when it fails. `BAIN_SKIP_TESTS=1` skips it once.
