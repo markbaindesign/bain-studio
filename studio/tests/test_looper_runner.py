@@ -477,7 +477,9 @@ def test_a_question_for_mark_always_fits_the_comment_rules(reviewed, reason):
     r.decisions += [r.ar.Decision(r.ar.ASK, reason, reasons=("it deletes tests", "it changes the rules that keep the bots in check"), **kw)]
     r.lr.work_task(task("BD-7"), "RUN")
     note = r.calls["notes"][0][1]
-    assert "keep the bots in check" in note         # whatever else is cut, he is told this
+    if r.lr.read_pending():             # his yes would count: he must have seen what it is to
+        assert reason in note or not kw
+        assert "keep the bots in check" in note
     assert r.lr.sync.validate_progress_note(note) == "" and not r.merged
 
 
@@ -783,3 +785,18 @@ def test_one_unreadable_task_does_not_stop_the_window(reviewed, monkeypatch, sta
     monkeypatch.setattr(r.lr.time, "sleep", lambda s: None)
     assert r.lr.finish_pending("RUN2") is True
     assert list(r.lr.read_pending()) == kept and r.merged == []
+
+
+def test_a_yes_never_covers_a_question_that_was_not_shown(reviewed):
+    r = reviewed
+    ask(r, "Is studio/x.py right at https://example.com?", question="Is studio/x.py right at https://example.com?")
+    assert "yes" not in r.calls["notes"][0][1] and r.lr.read_pending() == {}
+    r.board["stories"] = [answer("yes")]
+    r.lr.finish_pending("RUN2")
+    assert r.merged == []
+
+
+def test_an_awkward_summary_does_not_cost_the_question(reviewed):
+    r = reviewed
+    ask(r, summary="Changes studio/x.py and https://example.com")
+    assert "it deletes tests" in r.calls["notes"][0][1] and r.lr.read_pending()["1001"]["asked"]

@@ -780,11 +780,13 @@ def ask_mark(task, d, entry: dict) -> str:
         ask, why = "answer yes to merge this work, or no", d.summary
     needs = f"It needs your yes because {' and '.join(d.reasons)}" if question and d.reasons else ""
     note = " || ".join(b for b in (f"@mark Review: {ask}", why, needs) if b)
-    if sync.validate_progress_note(note):   # the reviewer's wording broke a comment rule
-        note = ("@mark Review: " + ("answer yes to merge this work, or no" if question else
-                                    "look at this work with a session") +
-                " || The reviewer's wording did not fit here; a session can show it in full"
-                + (f" || {needs}" if needs else ""))
+    if sync.validate_progress_note(note) and question and not d.question:
+        note = f"@mark Review: {ask} || {needs}"        # the summary broke a comment rule
+    elif sync.validate_progress_note(note):
+        # He cannot say yes to a question he has not seen.
+        question = False
+        note = ("@mark Review: look at this work with a session, then merge it or close it || "
+                "The reviewer has a question that did not fit in a comment")
         tlog("INFO", f"{task.local_id} question: {d.reason}")
     if TARGET == "SLT":
         note = note.replace("@mark ", "", 1)
