@@ -113,9 +113,9 @@ Points to know:
 - `Local ID` and `Last Synced` belong to the sync and are never pushed from a mirror edit.
 - A Local ID is unique within its project. Asana copies the field onto a duplicated task and
   onto each recurrence it spawns, so when two tasks claim one ID the oldest keeps it
-  (earliest created, then lowest GID; a task known only from `asana-ids.json` counts as
-  oldest) and each copy gets the next free ID, written back to Asana and logged as
-  "Renumbered copy".
+  (earliest created, then lowest GID) and each copy gets the next free ID, written back to
+  Asana and logged as "Renumbered copy". A task known only from `asana-ids.json` is looked up
+  for its age; if that fails, the ID is left as it is until the next sync.
 - A custom field whose name collapses to a built-in mirror key (`Blockers`, `Due`, `Notes`, …)
   is skipped with a warning. Rename it in Asana.
 

@@ -1456,32 +1456,61 @@ def _is_junk(task) -> bool:
 # ID assignment
 # ---------------------------------------------------------------------------
 
-def _lid_keepers(proj: ProjectConfig, tasks: list, state: dict) -> dict:
-    """{local_id: gid} for every own-prefix Local ID claimed by more than one task.
+def _lid_keepers(proj: ProjectConfig, tasks: list, state: dict, field_gid: str) -> tuple:
+    """Settle which task keeps each own-prefix Local ID that more than one task claims.
 
     Asana copies custom fields onto a duplicated task and onto each recurrence it spawns, so
     a copy arrives carrying an ID that is already in use (AW-036: three tasks on AW-018).
-    The oldest claimant keeps the ID: earliest `created_at`, then lowest GID. A task known
-    only from `asana-ids.json` (completed over 30 days ago, so no longer fetched) has no
-    `created_at` here and counts as oldest: it held the ID before any copy existed.
+    The oldest claimant keeps it: earliest `created_at`, then lowest GID. A claimant known
+    only from `asana-ids.json` (completed over 30 days ago, or moved away) is looked up, as
+    it can be the copy as easily as the original. One that was deleted is forgotten. If a
+    look-up fails, that ID is left alone until the next sync: a duplicate for another hour
+    is better than renumbering the original.
+
+    Returns ({local_id: gid that keeps it}, {gid: task} for the copies that were not fetched).
     """
     own = re.compile(rf"{re.escape(proj.prefix)}-\d+")
-    known = state.get("tasks") or {}
-    fetched = {t["gid"]: t for t in tasks}
+    known = state["tasks"]
+    found = {t["gid"]: t for t in tasks}
+    fetched = set(found)
     claims: dict = {}
-    for gid, lid in known.items():
-        if gid not in fetched and lid and own.fullmatch(lid):
-            claims.setdefault(lid, set()).add(gid)
-    for gid, t in fetched.items():
-        lid = t["_local_id"] or known.get(gid)
+    for gid in {**known, **found}:
+        lid = (found[gid]["_local_id"] if gid in found else None) or known.get(gid)
         if lid and own.fullmatch(lid):
             claims.setdefault(lid, set()).add(gid)
 
-    def age(gid):
-        created = (fetched.get(gid) or {}).get("created_at") or ""
-        return (created, int(gid) if gid.isdigit() else 0, gid)
-
-    return {lid: min(gids, key=age) for lid, gids in claims.items() if len(gids) > 1}
+    keepers, absent = {}, {}
+    for lid, gids in claims.items():
+        if len(gids) < 2:
+            continue
+        unsure = False
+        for gid in sorted(gids - fetched):
+            try:
+                t = _get(f"/tasks/{gid}", {"opt_fields": "name,created_at,custom_fields.gid,"
+                                                         "custom_fields.text_value"})["data"]
+            except Exception as e:
+                if getattr(getattr(e, "response", None), "status_code", None) == 404:
+                    gids.discard(gid)
+                    known.pop(gid, None)
+                else:
+                    unsure = True
+                    log.warning(f"  [{proj.prefix}] {lid} is on more than one task, left as it is: "
+                                f"could not read {gid} ({e})")
+                continue
+            now = next((f.get("text_value") for f in t.get("custom_fields") or []
+                        if f.get("gid") == field_gid), None)
+            if now and now != lid:      # it has an ID of its own by now
+                gids.discard(gid)
+                known[gid] = now
+                continue
+            found[gid] = t
+        if unsure:
+            continue
+        if len(gids) > 1:
+            keepers[lid] = min(gids, key=lambda g: (found[g].get("created_at") or "",
+                                                    int(g) if g.isdigit() else 0, g))
+            absent.update({g: found[g] for g in gids - fetched if g != keepers[lid]})
+    return keepers, absent
 
 
 def assign_ids(proj: ProjectConfig, tasks: list, state: dict, field_gid: str, dry_run=False,
@@ -1495,7 +1524,7 @@ def assign_ids(proj: ProjectConfig, tasks: list, state: dict, field_gid: str, dr
         m = re.fullmatch(rf"{re.escape(proj.prefix)}-(\d+)", t["_local_id"] or "")
         if m and int(m.group(1)) >= state["next_seq"]:
             state["next_seq"] = int(m.group(1)) + 1
-    keepers = _lid_keepers(proj, tasks, state)
+    keepers, absent = _lid_keepers(proj, tasks, state, field_gid)
     for t in tasks:
         gid = t["gid"]
         existing = t["_local_id"]
@@ -1553,6 +1582,21 @@ def assign_ids(proj: ProjectConfig, tasks: list, state: dict, field_gid: str, dr
                     assigned += 1
             except Exception as e:
                 log.warning(f"  [{proj.prefix}] Note: could not write Local ID to Asana ({gid}): {e}")
+
+    # Copies Asana no longer lists for the project. Nothing retries these from the field, so
+    # the new ID is recorded only once Asana has it.
+    for gid, t in absent.items():
+        old, lid = state["tasks"][gid], _next_lid(state, proj.prefix)
+        if not dry_run:
+            try:
+                _put(f"/tasks/{gid}", {"data": {"custom_fields": {field_gid: lid}}})
+            except Exception as e:
+                log.warning(f"  [{proj.prefix}] Could not renumber copy {gid} of {old}: {e}")
+                continue
+            renumbered += 1
+        state["tasks"][gid] = lid
+        log.info(f"  [{proj.prefix}] Renumbered copy {gid}: {old} stays with {keepers[old]} → {lid} "
+                 f"({t.get('name', '')})")
 
     save_ids(proj, state, dry_run)
     if assigned:
