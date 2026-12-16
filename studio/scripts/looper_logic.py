@@ -183,7 +183,9 @@ class BotTask:
     created: str = ""
 
 
-HANDOVER_RE = re.compile(r"^\s*(?:@\S+\s+)?(?:Review|Blocked|Done|Answer)\s*:", re.IGNORECASE)
+# A mention opens the plain text as a bare profile link ("https://app.asana.com/0/1/ Review: ...").
+HANDOVER_RE = re.compile(r"^\s*(?:(?:@|https://)\S+\s+)?(?:Review|Blocked|Done|Answer)\s*:",
+                         re.IGNORECASE)
 PARKED_SECTIONS = {"done", "completed", "someday/maybe", "someday"}
 SKIP_TAGS = {"waiting on mark", "no-ai"}
 HANDED_OVER_STATUSES = {"review", "blocked", "done"}
@@ -228,13 +230,17 @@ def task_skip_reason(task: dict) -> str:
     return ""
 
 
+def mentions(story: dict, gid: str) -> bool:
+    return bool(gid) and f'data-asana-gid="{gid}"' in (story.get("html_text") or "")
+
+
 def is_handover(story: dict, user_gid: str) -> bool:
     """Is this bot comment one that handed the task to Mark (a Review, Blocked,
     Done or Answer note, or any comment that @-mentions him)? A silent progress
     comment is not: work may still be open after it."""
     if HANDOVER_RE.match(story.get("text") or ""):
         return True
-    return bool(user_gid) and f'data-asana-gid="{user_gid}"' in (story.get("html_text") or "")
+    return mentions(story, user_gid)
 
 
 def thread_skip_reason(task: dict, stories: list, trigger_users: set, bot_gid: str,
@@ -245,7 +251,8 @@ def thread_skip_reason(task: dict, stories: list, trigger_users: set, bot_gid: s
     One rule: work a task when nothing has been handed back since it was last
     given to the bot. "Given" is a comment from Mark or PmBot, an assignment by
     either or by the bot itself (a session handing a task over), or its creation
-    by one of them. Anybody else, a client included, never starts a run.
+    by one of them. Anybody else, a client included, never starts a run. A note
+    from PmBot that is addressed to Mark is a handover, not an instruction.
     """
     trusted = set(trigger_users) | {bot_gid}
     given = human = handed = last_bot = ""
@@ -264,6 +271,8 @@ def thread_skip_reason(task: dict, stories: list, trigger_users: set, bot_gid: s
                 last_bot = max(last_bot, at)
                 if is_handover(s, user_gid):
                     handed = max(handed, at)
+            elif who in trigger_users and who != user_gid and mentions(s, user_gid) and not mentions(s, bot_gid):
+                handed = max(handed, at)
             elif who in trigger_users:
                 human = max(human, at)
     if assigned_seen:

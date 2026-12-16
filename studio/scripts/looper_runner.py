@@ -289,6 +289,12 @@ def bot_queue() -> tuple[list, list]:
             continue
         lid = next((cf.get("display_value") or "" for cf in t.get("custom_fields") or []
                     if cf.get("gid") == sync.SHARED_FIELD_GID), "")
+        # In two registered projects, the one that issued the Local ID is home,
+        # whatever order Asana lists them in: the other repo is the wrong one.
+        issuer = lid.rsplit("-", 1)[0]
+        if issuer in wanted and any(prefix_of_gid.get((m.get("project") or {}).get("gid")) == issuer
+                                    for m in t.get("memberships") or []):
+            prefix = issuer
         if not lid.startswith(f"{prefix}-"):
             lid = listener.local_ids(projects[prefix]).get(t["gid"]) or f"{prefix}-{t['gid']}"
         # A project with no repository stays in: run_task answers with a Blocked
@@ -349,14 +355,14 @@ def clear_orphan_state() -> None:
 
 MAX_ITERATIONS = 30
 
-TASK_PROMPT = """You are the studio looper, working one queued Asana task unattended: {lid} — {title} (Asana task {gid}).
+TASK_PROMPT = """You are the studio looper, working one Asana task assigned to the bot, unattended: {lid} — {title} (Asana task {gid}).
 
 You are in a git worktree of your own at {worktree}, on branch {branch}: a copy of the {prefix} project, made for this task. The project's own checkout ({root}) is Mark's and you cannot change it, so stay in this folder.
 
 1. Read CLAUDE.md in this folder first. This run does not load it automatically.
 2. Read the task with every comment: python3 {sync} --get-task {gid}
    Read any task it links to the same way. Do not run a project sync: the runner owns the mirrors.
-3. Duplicate-work guard: if bainbot already posted a "Review:" note on this task and nothing dated after it (no newer comment, no changed description) asks for more, do not redo the work. Post "@mark Review: already completed || Need: re-queued with no new instructions, tell me what needs to change" and finish as COMPLETE.
+3. Duplicate-work guard: if bainbot already posted a "Review:" note on this task and nothing dated after it (no newer comment, no changed description) asks for more, do not redo the work. Post "@mark Review: say what needs to change, or tick this off || Already completed; nothing new was asked" and finish as COMPLETE.
 4. Do the work here and commit it on {branch}, one commit, message ending "({lid})". The commit message carries the reasoning: diagnosis, what was ruled out, why this fix. Follow the project's CLAUDE.md.
    - Before blocking on a question, look for the answer in the task and its comments, this CLAUDE.md and docs/adr/ here, and the studio's ADRs in {studio}/docs/adr/. A thin task with one clearly most likely reading is not blocked: do that reading and say it plainly in the Review line.
    - Block when the plausible readings lead to materially different work, or the work is irreversible or outward-facing.
@@ -387,10 +393,11 @@ def set_status(task, status: str) -> bool:
     """Show where a task stands in its Looper Status, when its project has that
     field. Written straight to the task and confirmed from Asana's reply.
 
-    It used to go through the queue mirror and a sync. The session's own comment
-    had just changed the task in Asana, so the sync took Asana's copy as the newer
-    one and threw the new status away, twice, and the next window worked the task
-    again (15 December 2026). The queue no longer depends on this field."""
+    It used to go through the queue mirror and a sync. The sync keeps Asana's copy
+    of any task changed there since 30 seconds before its last fetch, and the
+    runner's previous status write or the session's comment nearly always was, so
+    it threw the new status away and the next window worked the task again
+    (15 December 2026). The queue no longer depends on this field."""
     try:
         sync.set_looper_status(task.asana_id, status)
         return True

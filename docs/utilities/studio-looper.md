@@ -76,7 +76,7 @@ task. Both windows run on the Max login (`max_plan_env`), never the API key.
 
 | Left out | Until |
 |---|---|
-| Handed back: a `Review:`, `Blocked:`, `Done:` or `Answer:` note, or any bot comment mentioning Mark | Mark or PmBot comments, or it is assigned to the bot again |
+| Handed back: a `Review:`, `Blocked:`, `Done:` or `Answer:` note, or any bot comment mentioning Mark, PmBot's included | Mark or PmBot comments, or it is assigned to the bot again |
 | Already tried by the looper | the same |
 | Tagged "Waiting on Mark" or `no-ai` | the tag goes |
 | Waiting on an open dependency | that task is completed |

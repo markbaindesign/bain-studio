@@ -86,8 +86,9 @@ sat with it, and an assignment meant nothing. Now:
 - What the looper has tried is kept in `$XDG_STATE_HOME/bain-studio/looper/attempts.json`. Looper
   Status cannot hold it: 595 of the 663 tasks were in projects without the field.
 - Looper Status is for people to read. The runner writes it straight to the task and checks Asana's
-  reply. Through the mirror it was lost whenever the session had just commented, because the sync
-  took Asana's copy as newer, and the task was worked again in the next window.
+  reply. Through the mirror it was lost whenever the task had changed in Asana shortly before, by the
+  session's comment or the runner's own previous write: the sync took Asana's copy as newer, and the
+  task was worked again in the next window.
 - `sync.py --create-task` leaves a task unassigned unless told otherwise; `--task-assignee bot` gives
   it to the bot on purpose.
 - More than 40 ready tasks (`LOOPER_MAX_QUEUE`) starts none and notifies Mark: that is a backlog

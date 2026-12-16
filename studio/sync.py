@@ -2899,8 +2899,8 @@ def create_subtasks(parent_gid: str, names: list, dry_run: bool = False) -> list
 def add_to_project(task_gid: str, proj: "ProjectConfig", dry_run: bool = False) -> bool:
     """Add an existing task to a second project (multi-home it), via bainbot.
 
-    This is how a task joins the Studio Looper queue: it keeps its home project
-    and local ID, and the next sync of SL gives it a Looper Status of Queue.
+    It keeps its home project and local ID. This no longer queues a task for the
+    looper, which works whatever is assigned to the bot (ADR 009).
     Returns False when the task is already in that project.
     """
     task = _get(f"/tasks/{task_gid}", {"opt_fields": "name,memberships.project.gid"})["data"]
@@ -3466,8 +3466,7 @@ def main():
                              "and --project defaults to that task's project")
     parser.add_argument("--add-to-project", metavar="PREFIX", default="",
                         help="Add the task(s) given with --task-gid to another project, "
-                             "keeping their home project: --add-to-project SL queues them "
-                             "for the looper. --task-gid takes local IDs, GIDs or URLs, "
+                             "keeping their home project. --task-gid takes local IDs, GIDs or URLs, "
                              "comma-separated")
     parser.add_argument("--update-task", action="store_true",
                         help="Update an existing task's name and/or notes "

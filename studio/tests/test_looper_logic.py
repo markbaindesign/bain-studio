@@ -185,7 +185,8 @@ def test_a_client_never_starts_a_run():
 
 
 @pytest.mark.parametrize("note", [
-    dict(text="Review: try it"), dict(text="Blocked: which one?"), dict(text="@Mark Done: live"),
+    dict(text="Review: try it"), dict(text="Blocked: which one?"),
+    dict(text="https://app.asana.com/0/512/ Review: try the button"),   # how Asana returns a mention
     dict(text="It is the second one.", html='<a data-asana-gid="1">@Mark</a> It is the second one.')])
 def test_a_handed_back_task_is_not_worked_again(note):
     given = assigned(MARK, "2026-12-10T10:00:00.000Z")
@@ -194,6 +195,15 @@ def test_a_handed_back_task_is_not_worked_again(note):
     # Until Mark says something new, or gives it to the bot again.
     assert thread([given, back, comment(MARK, "2026-12-12T10:00:00.000Z")]) == ""
     assert thread([given, back, assigned(MARK, "2026-12-12T10:00:00.000Z")]) == ""
+
+
+def test_a_pmbot_note_to_mark_is_not_an_instruction_to_the_bot():
+    given = assigned(MARK, "2026-12-10T10:00:00.000Z")
+    to_mark = comment(PM, "2026-12-11T10:00:00.000Z", html='<a data-asana-gid="1">@Mark</a> check DNS')
+    to_bot = comment(PM, "2026-12-12T10:00:00.000Z", html='<a data-asana-gid="9">@DevBot</a> from '
+                                                          '<a data-asana-gid="1">@Mark</a>: go ahead')
+    assert thread([given, to_mark]) == "handed back to Mark"
+    assert thread([given, to_mark, to_bot]) == ""
 
 
 def test_a_silent_progress_comment_does_not_hand_a_task_back():

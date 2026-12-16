@@ -274,6 +274,15 @@ def test_queue_is_the_bots_tasks_in_registered_projects(asana):
     assert dict(skipped)["3"] == "not in a registered project"
 
 
+def test_a_task_in_two_projects_goes_to_the_one_that_issued_its_id(asana, monkeypatch):
+    lr, board = asana
+    from types import SimpleNamespace as NS
+    monkeypatch.setattr(lr.listener, "project_map", lambda: {"KF": NS(gid="P2"), "BD": NS(gid="P1")})
+    board["tasks"] = [asana_task("1", memberships=[{"project": {"gid": "P2"}}, {"project": {"gid": "P1"}}])]
+    ready, _ = lr.bot_queue()
+    assert [(t.local_id, t.prefix) for t in ready] == [("BD-1", "BD")]
+
+
 def test_the_sandbox_queue_holds_only_its_own_tasks(asana, monkeypatch):
     lr, board = asana
     monkeypatch.setattr(lr, "TARGET", "SLT")

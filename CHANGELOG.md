@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `sync.py --create-task` and `postman.py request` leave a task unassigned unless told otherwise. They assigned it to DevBot.
 
 ### Fixed
-- A finished looper task's status is written straight to Asana. It was lost whenever the session had just commented, and the task was worked again in the next window.
+- A finished looper task's status is written straight to Asana. It was lost whenever the task had just changed there, and the task was worked again in the next window.
 
 ## [2.28.0] - 2026-12-16
 
