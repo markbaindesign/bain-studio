@@ -4,7 +4,7 @@ god: hermes
 description: Every task given to a bot is sorted before work starts, finished code is rated for risk, low-risk work merges after review on internal and chosen client projects, and web research goes to a separate agent that sees no code or client files.
 ---
 
-# ADR 026 — Sort, rate and route the bots' work
+# ADR 027 — Sort, rate and route the bots' work
 
 Date: 2026-12-16
 Status: Accepted. Stage 1 is built; the rest is not.
@@ -37,8 +37,10 @@ In the sandbox listener sessions already use. Everything below is safer to build
   session has no say.
 - **Client repos: low risk is a short allow-list** (styling, wording, documentation). Everything else is
   high. "A small template fix" is not on it, because PHP in a template can do anything.
-- **Internal repos: high risk is** the bots' own limits, spending, sending, bulk changes in Asana,
-  deleted tests, new dependencies, a large change, and anything the rules cannot place.
+- **High risk everywhere:** payments, logins, permissions and personal data; changing or deleting
+  stored content, and database changes; forms, emails and outside services; deploy settings, plugin
+  updates and new dependencies; deleted tests; a large change; and anything the rules cannot place.
+- **Internal repos add** the bots' own limits, spending, sending, and bulk changes in Asana.
 - High-risk work is reviewed too, then Mark gets one line on why and a yes or no.
 - It is built in an interactive session, not by the looper: it decides what reaches Mark, and he does
   not read code, so his yes cannot be its only check.
