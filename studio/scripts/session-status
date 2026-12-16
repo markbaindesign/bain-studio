@@ -145,10 +145,10 @@ TAIL_BYTES_WIDE = 4 * 1024 * 1024
 _CACHE = {}
 
 
-def run(cmd, timeout=10, env=None):
+def run(cmd, timeout=10, env=None, cwd=None):
     try:
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
-                             env=env)
+                             env=env, cwd=cwd)
         return out.stdout if out.returncode == 0 else ""
     except (subprocess.SubprocessError, OSError):
         return ""
@@ -230,15 +230,32 @@ def account_of(config_dir):
         return config_dir.name[len(".claude"):].lstrip("-.") or "default"
 
 
+# Accounts whose last `claude agents --json` failed. An account with nothing
+# running prints "[]", so no output is always a failure, and the display has to
+# say so: "no sessions" over seven live ones is what BSTD-957 was.
+UNREADABLE = set()
+
+
+def unreadable_text():
+    """The line shown in place of the tally, or "" when every account was read."""
+    return ("cannot read sessions: " + ", ".join(sorted(UNREADABLE))
+            if UNREADABLE else "")
+
+
 def sessions_for(config_dir):
     env = dict(os.environ, CLAUDE_CONFIG_DIR=str(config_dir))
-    raw = run(["claude", "agents", "--json"], env=env)
+    account = account_of(config_dir)
+    # From home, never the inherited directory: the CLI refuses to run in one
+    # that has been deleted, and a panel started from a git worktree outlives it.
+    raw = run(["claude", "agents", "--json"], env=env, cwd=str(Path.home()))
     try:
-        found = json.loads(raw) if raw.strip() else []
+        found = json.loads(raw)
     except json.JSONDecodeError:
+        UNREADABLE.add(account)
         return []
+    UNREADABLE.discard(account)
     for entry in found:
-        entry["_account"] = account_of(config_dir)
+        entry["_account"] = account
         entry["_transcripts"] = config_dir / "projects"
     return found
 
@@ -756,7 +773,9 @@ def draw(stdscr, rows, cursor, refreshed, quota=(), frame=0, prompt=""):
     tally = " · ".join(f"{counts[n]} {n}"
                        for n in STATUSES
                        if n not in TALLY_IF_ANY or counts[n])
-    head = f"{len(rows)} sessions   {tally}"
+    failed = unreadable_text()
+    head = f"{len(rows) or '?'} sessions   {failed}" if failed else (
+        f"{len(rows)} sessions   {tally}")
     stamp = f"{ago(time.time() - refreshed)} ago"
     if len(accounts) > 1:
         per_account = "   " + " · ".join(
@@ -766,7 +785,7 @@ def draw(stdscr, rows, cursor, refreshed, quota=(), frame=0, prompt=""):
         if len(head) + len(per_account) + len(stamp) + 1 <= width:
             head += per_account
     stdscr.addnstr(0, 0, head.ljust(max(0, width - len(stamp) - 1)) + stamp, width - 1,
-                   curses.A_BOLD | (curses.color_pair(1) if waiting
+                   curses.A_BOLD | (curses.color_pair(1) if waiting or failed
                                     else curses.color_pair(7) if counts["done"]
                                     else curses.color_pair(4) if counts["shell"]
                                     else 0))
@@ -1062,6 +1081,9 @@ def conky_header(rows, found, glyph_font=GLYPH_FONT):
                    if counts[n]), None)
     plural = "" if len(rows) == 1 else "s"
     count = "%d session%s" % (len(rows), plural)
+    failed = unreadable_text()
+    if failed and not rows:
+        count = "? sessions"
     if colour:
         count = "${color %s}%s${color}" % (colour, count)
     lines = ["${color2}CLAUDE${color3}${alignr}%s" % count]
@@ -1069,7 +1091,13 @@ def conky_header(rows, found, glyph_font=GLYPH_FONT):
     tally = " \u00b7 ".join(f"{counts[n]} {n}"
                             for n in STATUSES
                             if n not in TALLY_IF_ANY or counts[n])
-    lines.append("${color3}%s${color}" % tally)
+    # The failure takes the tally's line rather than adding one, so the bars and
+    # cards below stay where card_rect() puts them.
+    if failed:
+        lines.append("${color %s}%s${color}"
+                     % (CONKY_STATUS_COLOUR["waiting"], conky_escape(failed)))
+    else:
+        lines.append("${color3}%s${color}" % tally)
 
     # `height` is the y where the next thing goes, tracked in pixels as the
     # lines are built. Bars are painted, not written, so the space they take
@@ -1219,7 +1247,7 @@ def emit_conky(glyph_font=GLYPH_FONT):
             CONKY_CARD_PAD if index == 0 else CONKY_CARD_GAP + 2 * CONKY_CARD_PAD,
             card[0])
         lines.extend(card)
-    if not rows:
+    if not rows and not UNREADABLE:
         lines.append("${color3}no sessions${color}")
     if overflow > 0:
         lines.append("${voffset %d}${color3}+%d more${color}"

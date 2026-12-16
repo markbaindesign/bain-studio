@@ -788,3 +788,63 @@ def test_the_confirm_line_names_the_session_and_what_it_is_doing():
     text = s.confirm_text(killable(4242, status="working"))
     assert "lantern-b6" in text and "working" in text and "lantern" in text
     assert "y" in text and "n to cancel" in text
+
+
+def _cli_prints(monkeypatch, output):
+    calls = []
+    monkeypatch.setattr(s, "UNREADABLE", set())
+    monkeypatch.setattr(s, "account_of", lambda config_dir: "bain")
+    monkeypatch.setattr(s, "run",
+                        lambda cmd, **kw: calls.append(kw) or output)
+    return calls
+
+
+def test_the_cli_is_run_from_home_not_the_inherited_directory(monkeypatch):
+    # A panel started from a worktree outlives it, and the CLI refuses to run
+    # in a deleted directory (BSTD-957).
+    calls = _cli_prints(monkeypatch, "[]")
+    s.sessions_for(Path("/nonexistent"))
+    assert calls[0]["cwd"] == str(Path.home())
+
+
+def test_run_works_from_a_deleted_directory(tmp_path, monkeypatch):
+    gone = tmp_path / "gone"
+    gone.mkdir()
+    monkeypatch.chdir(gone)
+    gone.rmdir()
+    assert s.run(["pwd"], cwd="/").strip() == "/"
+
+
+def test_an_account_with_nothing_running_is_not_a_failure(monkeypatch):
+    _cli_prints(monkeypatch, "[]\n")
+    assert s.sessions_for(Path("/nonexistent")) == []
+    assert s.unreadable_text() == ""
+
+
+def test_a_failed_read_is_named_then_forgotten_once_it_works(monkeypatch):
+    _cli_prints(monkeypatch, "")
+    assert s.sessions_for(Path("/nonexistent")) == []
+    assert s.unreadable_text() == "cannot read sessions: bain"
+    monkeypatch.setattr(s, "run", lambda cmd, **kw: "[]")
+    s.sessions_for(Path("/nonexistent"))
+    assert s.unreadable_text() == ""
+
+
+def test_the_panel_says_it_cannot_read_rather_than_no_sessions(monkeypatch, capsys):
+    monkeypatch.setattr(s, "UNREADABLE", {"bain"})
+    monkeypatch.setattr(s, "collect", lambda: [])
+    monkeypatch.setattr(s, "quotas", lambda: [])
+    monkeypatch.setattr(s, "write_card_state", lambda cards, bars=(): None)
+    s.emit_conky()
+    out = capsys.readouterr().out
+    assert "cannot read sessions: bain" in out
+    assert "? sessions" in out
+    assert "no sessions" not in out
+
+
+def test_a_failed_read_does_not_move_the_cards(monkeypatch):
+    monkeypatch.setattr(s, "UNREADABLE", set())
+    before = s.conky_header([_row()], [])
+    monkeypatch.setattr(s, "UNREADABLE", {"kf"})
+    after = s.conky_header([_row()], [])
+    assert after[1] == before[1] and len(after[0]) == len(before[0])

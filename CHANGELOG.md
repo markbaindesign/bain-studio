@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - `postman.py send` delivers to the recipient in `--to`. `--to studio --project WPTR` went to WPTR's own inbox.
 - `postman.py send` no longer walks the whole dev tree or matches part of a project name, and refuses an unknown recipient (BSTD-846).
+- `session-status`: the Claude dash no longer shows "no sessions" when the folder it was started from has been deleted. It runs `claude` from the home folder, and says "cannot read sessions" when a read fails.
 
 ## [2.26.2] - 2026-12-15
 
