@@ -427,6 +427,16 @@ all verified against Claude Code 2.1.314 on 2026-10-30:
    tested, so the app does not rely on it: `collect()` skips any session whose `/proc/<pid>`
    no longer exists. Either way nothing can sit at "busy" forever, and no timer is needed.
 
+### When the call fails
+
+The CLI refuses to run in a directory that has been deleted. The panel keeps the directory it was
+started from for as long as it runs, so one started from a git worktree went blank when the
+worktree was removed (BSTD-957). The call is therefore always made from the home folder.
+
+An account with nothing running prints `[]`, so no output means the read failed. The tally line
+then says `cannot read sessions: <account>` in the waiting colour, and the count is `?` if no
+other account returned any. "no sessions" is shown only when every account was read.
+
 ### One call per account
 
 `claude agents --json` reports **only the config directory it is invoked with**. Mark runs KF

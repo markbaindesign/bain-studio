@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `session-status`: the Claude dash no longer shows "no sessions" when the folder it was started from has been deleted. It runs `claude` from the home folder, and says "cannot read sessions" when a read fails.
+
 ## [2.26.2] - 2026-12-15
 
 ### Changed
