@@ -610,12 +610,18 @@ def write_pending(data: dict) -> None:
 
 
 def settle(task, root: Path, wt: Path, workdir: Path, branch: str, name: str, run_id: str,
-           dropbox: str, tries: int = 0) -> str:
+           dropbox: str, tries: int = 0, since: str = "") -> str:
     """Have finished work reviewed, and act on the decision. The coder gets one
-    chance to fix what comes back. Mark hears only what needs him."""
+    chance to fix what comes back. Mark hears only what needs him.
+
+    `since` is when the coding started. Anything Mark said after that outranks the
+    work, so nothing merges over it."""
     lid = task.local_id
     d = None
+    since = since or (read_attempts().get(task.asana_id) or {}).get("at", "")
     try:
+        if tries and overtaken(task.asana_id, since):
+            return stand_aside(task, branch)
         text = auto_review.task_text(task.asana_id)
         for last in (False, True):
             if bot_worktree._git(wt, "status", "--porcelain").stdout.strip():
@@ -636,6 +642,8 @@ def settle(task, root: Path, wt: Path, workdir: Path, branch: str, name: str, ru
                 if code != 0 and hit_usage_limit(output[-4000:]):
                     d = auto_review.Decision(auto_review.LATER, "the usage limit was reached")
                 break
+        if overtaken(task.asana_id, since):
+            return stand_aside(task, branch)
         if d.kind == auto_review.MERGE and TARGET != "SLT":
             bad = auto_review.merge(root, branch, d)
             if bad:
@@ -648,7 +656,8 @@ def settle(task, root: Path, wt: Path, workdir: Path, branch: str, name: str, ru
         data = read_pending()
         data[task.asana_id] = {"task": vars(task), "root": str(root), "wt": str(wt),
                                "workdir": str(workdir), "branch": branch, "name": name,
-                               "dropbox": dropbox, "tries": tries + 1, "target": TARGET}
+                               "dropbox": dropbox, "tries": tries + 1, "target": TARGET,
+                               "since": since}
         write_pending(data)
         tlog("WARNING", f"{lid} review put off to the next window: {d.reason}")
         return "usage-limit" if "usage limit" in d.reason else OUTCOME_COMPLETE
@@ -656,6 +665,34 @@ def settle(task, root: Path, wt: Path, workdir: Path, branch: str, name: str, ru
     if d.kind == auto_review.MERGE:
         return finish_merged(task, root, wt, branch, d)
     return ask_mark(task, d, branch)
+
+
+def overtaken(gid: str, since: str) -> bool:
+    """Has the task been closed, taken off the bot or spoken on by Mark or PmBot
+    since the coding started?"""
+    t = asana_get(f"/tasks/{gid}", {"opt_fields": "completed,assignee.gid"})["data"]
+    if t.get("completed") or (t.get("assignee") or {}).get("gid") != sync.BAINBOT_GID:
+        return True
+    params = {"opt_fields": STORY_FIELDS, "limit": 100}
+    while True:
+        page = asana_get(f"/tasks/{gid}/stories", params)
+        for s in page.get("data") or []:
+            if (s.get("resource_subtype") in ("comment_added", "assigned")
+                    and (s.get("created_by") or {}).get("gid") in listener.TRIGGER_USERS
+                    and (s.get("created_at") or "")[:19] > since[:19]):
+                return True
+        if not page.get("next_page"):
+            return False
+        params = dict(params, offset=page["next_page"]["offset"])
+
+
+def stand_aside(task, branch: str) -> str:
+    """Leave the work on its branch, unmerged. A comment is picked up as any other
+    is: by the listener, which continues from that branch, or with the listener
+    down by the next window, which starts again from develop."""
+    tlog("INFO", f"{task.local_id} changed in Asana since the work began — not merged, kept on {branch}")
+    post_note(task.asana_id, f"The work so far is kept and not merged: the task changed meanwhile || Where: {branch}")
+    return OUTCOME_COMPLETE
 
 
 def finish_merged(task, root: Path, wt: Path, branch: str, d) -> str:
@@ -710,7 +747,7 @@ def finish_pending(run_id: str) -> bool:
         tlog("INFO", f"{task.local_id} review taken up again (try {p['tries'] + 1})")
         drop_pending(gid)
         if settle(task, Path(p["root"]), Path(p["wt"]), Path(p["workdir"]), p["branch"], p["name"],
-                  run_id, p["dropbox"], p["tries"]) == "usage-limit":
+                  run_id, p["dropbox"], p["tries"], p.get("since", "")) == "usage-limit":
             return False
     return True
 

@@ -29,8 +29,12 @@ to `main`. Policy: `git-flow.md` in the global rules. Decision: [ADR 009](../adr
 6. **ask**, or any of these: Mark gets one question, and nothing merges.
    - The repo is not on the list (`AUTO_REPOS`), or names no test suite.
    - The branch deletes a test file or carries client data.
-   - A bot changed what keeps the bots in check (`SAFEGUARDS`): the hooks, `.claude/`, `CLAUDE.md`,
-     the confinement code, the looper or this script.
+   - A bot changed what keeps the bots in check (`SAFEGUARDS`: the hooks, `.claude/`, `CLAUDE.md`,
+     the confinement code, the looper, this script) or how they run (`LOOPER_PATHS`, `sync.py` among
+     them).
+
+If Mark comments on the task, closes it or takes it off the bot while the work is under way, nothing
+merges: the branch is kept and his comment comes first.
 
 A review cut short (usage limit, `develop` busy, no clear verdict) is kept in
 `$XDG_STATE_HOME/bain-studio/looper/pending-reviews.json` and taken up in the next window. After three
@@ -49,8 +53,9 @@ python3 studio/scripts/auto_review.py --branch feature/x --task BSTD-963 --no-me
 `--repo PATH` for another repo, `--keep-open` to leave the task open. Exit codes: 0 merged, 2 sent
 back with findings, 3 needs Mark, 4 try again later.
 
-When Mark answers yes to a question the looper asked, a session runs this command on the branch the
-note names.
+When Mark answers a question the looper asked, a session runs this command on the branch the note
+names, with his answer: `--approved "yes, drop those tests"`. That settles the question. The tests, the
+client-data check and the review still run.
 
 **Practice run.** A change to the looper's own code also has to pass one full window in the sandbox
 project (SLT) with the new code: a small task is coded, reviewed and ticked off. It takes a few

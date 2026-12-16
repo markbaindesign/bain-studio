@@ -147,7 +147,8 @@ def test_no_verdict_merges_nothing(repo):
 
 @pytest.mark.parametrize("path", [
     "studio/hooks/pre-commit", ".claude/settings.json", "studio/bot_worktree.py", "CLAUDE.md",
-    "studio/scripts/auto_review.py", "studio/scripts/looper_runner.py", ".gitattributes", "docs/.gitattributes"])
+    "studio/scripts/auto_review.py", "studio/scripts/looper_runner.py", "studio/voice/tasks.py",
+    "studio/sync.py", "studio/asana_webhook.py", ".gitattributes", "docs/.gitattributes"])
 def test_a_bot_never_merges_a_change_to_its_own_limits(repo, path):
     name = repo.branch(files={path: "x\n"})
     assert decide(repo, name).kind == ar.ASK
@@ -160,6 +161,17 @@ def test_deleted_tests_client_data_and_other_repos_go_to_mark(repo, monkeypatch,
     monkeypatch.setattr(ar.bot_worktree, "client_data_hits", lambda *a, **k: ["Acme"])
     assert decide(repo, name).kind == ar.ASK
     assert ar.evaluate(tmp_path / "client-site", "x", "BD-1", "", True).kind == ar.ASK
+
+
+def test_marks_yes_settles_his_question_and_nothing_else(repo, monkeypatch):
+    name = repo.branch("looper/2", delete=["test_f.py"])
+    yes = lambda: ar.evaluate(repo.root, name, "BD-1", "t", False, approved="yes, drop those tests")
+    assert yes().kind == ar.MERGE
+    assert "yes, drop those tests" in " ".join(json.loads((repo.tmp / "seen.json").read_text())["argv"])
+    repo.verdict(verdict="fix", findings=["broken"])
+    assert yes().kind == ar.FIX
+    monkeypatch.setattr(ar.bot_worktree, "client_data_hits", lambda *a, **k: ["Acme"])
+    assert yes().kind == ar.ASK
 
 
 def test_a_branch_cannot_choose_its_own_tests_and_no_suite_means_no_merge(repo):
@@ -212,6 +224,7 @@ def test_merges_when_develop_is_not_the_branch_checked_out(repo):
 
 def test_looper_changes_need_a_practice_run():
     assert ar.needs_practice(["docs/x.md", "studio/scripts/looper_logic.py"])
+    assert ar.needs_practice(["studio/asana_webhook.py"])
     assert not ar.needs_practice(["studio/registry.py"])
 
 

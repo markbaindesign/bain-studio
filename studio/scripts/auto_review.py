@@ -53,11 +53,13 @@ PUBLIC_REPOS = {"bain-studio", "bain-skills", "bain-tools"}
 # reviewed and tested like the rest, then Mark says yes or no.
 SAFEGUARDS = re.compile(
     r"^(\.claude/|studio/hooks/|(.*/)?\.gitattributes$|CLAUDE\.md$|"
-    r"studio/(bot_worktree|asana_webhook|asana_webhook_logic|test_suite)\.py$|"
+    r"studio/(bot_worktree|asana_webhook|asana_webhook_logic|test_suite|voice/tasks)\.py$|"
     r"studio/scripts/(auto_review|looper_runner|looper_logic|gen-denylist|ops-deploy)\.)")
 # A change here also needs a practice run in the sandbox project before it merges.
+# That runs the new code with the studio's credentials, so never for a bot's own
+# change: those go to Mark too.
 LOOPER_PATHS = re.compile(
-    r"^studio/(bot_worktree|asana_webhook_logic|test_suite|sync)\.py$|"
+    r"^studio/(bot_worktree|asana_webhook|asana_webhook_logic|test_suite|sync)\.py$|"
     r"^studio/scripts/(auto_review|looper_runner|looper_logic)\.py$")
 TEST_PATHS = re.compile(r"(^|/)(tests?/|test_[^/]*\.py$|[^/]*\.(test|spec)\.[jt]sx?$|[^/]*Test\.php$)")
 
@@ -69,7 +71,7 @@ LOG_DIR = Path.home() / "logs"
 
 MERGE, FIX, ASK, LATER = "merge", "fix", "ask", "later"
 
-PROMPT = """You are the reviewer for a change another session wrote. Your verdict decides whether it merges, unattended, into the branch everyone builds on. Form your own view from the code.
+PROMPT = """You are the reviewer for a change another session wrote. Your verdict decides whether it merges, unattended, into the branch everyone builds on. Form your own view from the code.{approved}
 
 The folder you are in is the project as it would be after the merge. Read CLAUDE.md first for its conventions, and docs/adr/ where a decision is relevant. The change itself is in {packet}/change.diff, and the task it was written for is in {packet}/task.md. The test suite has already run on this exact code: {tests}.
 
@@ -157,10 +159,12 @@ def build_merge(root: Path, sha: str, message: str, tmp: Path) -> str:
         _git(root, "worktree", "remove", "--force", str(wt))
 
 
-def review(tree: Path, packet: Path, sha: str, tests: str, root: Path, log: Path) -> tuple:
+def review(tree: Path, packet: Path, sha: str, tests: str, root: Path, log: Path,
+           approved: str = "") -> tuple:
     """(verdict dict or None, hit the usage limit). The session can read `tree`
     and `packet` and do nothing else."""
-    argv = [CLAUDE_BIN, "-p", PROMPT.format(packet=packet, tests=tests, sha=sha),
+    told = (f" Mark has already decided this about it, so do not ask again: {approved!r}." if approved else "")
+    argv = [CLAUDE_BIN, "-p", PROMPT.format(packet=packet, tests=tests, sha=sha, approved=told),
             "--model", REVIEW_MODEL, "--restricted", "--strict-mcp-config",
             "--tools", "Read,Glob,Grep", "--add-dir", str(packet),
             "--disallowedTools", *bot_worktree.secret_read_denies(root), "Read(~/.ssh/**)"]
@@ -179,9 +183,14 @@ def review(tree: Path, packet: Path, sha: str, tests: str, root: Path, log: Path
     return verdict, verdict is None and code != 0 and hit_usage_limit(text[-4000:])
 
 
-def evaluate(root: Path, branch: str, lid: str, task_text: str, bot_written: bool) -> Decision:
+def evaluate(root: Path, branch: str, lid: str, task_text: str, bot_written: bool,
+             approved: str = "") -> Decision:
     """Decide what happens to `branch`. Changes nothing but leaves the tested merge
-    commit in the repository, unreferenced, for merge() to use."""
+    commit in the repository, unreferenced, for merge() to use.
+
+    `approved` is Mark's answer to a question an earlier review asked. It settles
+    that question; the tests, the client-data check and the review still apply.
+    The looper never passes it."""
     root = Path(root)
     if not eligible(root):
         return Decision(ASK, "this repository is not one that merges without you")
@@ -228,7 +237,7 @@ def evaluate(root: Path, branch: str, lid: str, task_text: str, bot_written: boo
         test_suite.export_commit(root, commit, tmp / "review")
         log = LOG_DIR / f"auto-review-{datetime.datetime.now():%Y%m%d-%H%M%S}-{lid}.log"
         verdict, limited = review(tmp / "review", packet, sha,
-                                  f"{tests.passed} tests passed and none failed", root, log)
+                                  f"{tests.passed} tests passed and none failed", root, log, approved)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
         _git(root, "worktree", "prune")
@@ -244,10 +253,12 @@ def evaluate(root: Path, branch: str, lid: str, task_text: str, bot_written: boo
     if verdict["verdict"] == ASK:
         return Decision(ASK, str(verdict.get("question") or "").strip()
                         or "the reviewer needs a decision from you", **at)
-    if gone:
+    if gone and not approved:
         return Decision(ASK, "it deletes tests", **at)
     if bot_written and any(SAFEGUARDS.search(p) for p in paths):
         return Decision(ASK, "it changes the rules that keep the bots in check", **at)
+    if bot_written and needs_practice(paths):
+        return Decision(ASK, "it changes how the bots run, so it needs a practice run first", **at)
     return Decision(MERGE, "reviewed by a separate session", commit=commit, **at)
 
 
@@ -345,6 +356,8 @@ def main() -> int:
     ap.add_argument("--task", required=True, help="the task's local ID or GID")
     ap.add_argument("--repo", default=".", help="any checkout of the repository (default: here)")
     ap.add_argument("--no-merge", action="store_true", help="review and test only")
+    ap.add_argument("--approved", default="", metavar="ANSWER",
+                    help="what Mark answered to this review's question, when he said yes")
     ap.add_argument("--keep-open", action="store_true", help="merge, but do not tick the task off")
     args = ap.parse_args()
 
@@ -354,7 +367,8 @@ def main() -> int:
     gid = sync.resolve_task_ref(args.task)
     if not gid:
         ap.error(f"cannot resolve {args.task!r} to a task")
-    d = evaluate(root, args.branch, args.task, task_text(gid), bot_written=False)
+    d = evaluate(root, args.branch, args.task, task_text(gid), bot_written=False,
+                 approved=args.approved)
     print(f"{d.kind}: {d.reason}" + (f"\n  {d.summary}" if d.summary else ""))
     for f in d.findings:
         print(f"- {f}")

@@ -415,6 +415,11 @@ def reviewed(env, monkeypatch):
     done = []
     monkeypatch.setattr(lr.sync, "complete_task", lambda gid, reason: done.append((gid, reason)))
     decisions, merged = [], []
+    board = {"task": {"completed": False, "assignee": {"gid": "9"}}, "stories": []}
+    monkeypatch.setattr(lr.sync, "BAINBOT_GID", "9")
+    monkeypatch.setattr(lr.listener, "TRIGGER_USERS", {"1"})
+    monkeypatch.setattr(lr.sync, "_get", lambda path, params=None: {
+        "data": board["stories"] if path.endswith("/stories") else board["task"]})
 
     def evaluate(root, branch, lid, text, bot_written):
         assert bot_written
@@ -424,7 +429,7 @@ def reviewed(env, monkeypatch):
     monkeypatch.setattr(ar, "merge", lambda root, branch, d: merged.append(branch) or "")
     for k, v in {"FAKE_WORK": "commit", "FAKE_OUTCOME": "COMPLETE", "FAKE_LID": "BD-7"}.items():
         monkeypatch.setenv(k, v)
-    return type("R", (), dict(lr=lr, ar=ar, calls=calls, done=done, decisions=decisions, merged=merged,
+    return type("R", (), dict(lr=lr, ar=ar, calls=calls, done=done, decisions=decisions, merged=merged, board=board,
                               argv=argv_file, git=staticmethod(git)))
 
 
@@ -505,3 +510,28 @@ def test_the_sandbox_reviews_but_never_merges(reviewed, monkeypatch):
     r.lr.work_task(task("BD-7"), "RUN")
     assert r.merged == [] and r.done and "practice run" in r.done[0][1]
     assert "looper/" not in r.git("branch")
+
+
+@pytest.mark.parametrize("change", [
+    dict(task={"completed": True, "assignee": {"gid": "9"}}),
+    dict(task={"completed": False, "assignee": None}),
+    dict(stories=[{"resource_subtype": "comment_added", "created_by": {"gid": "1"},
+                   "created_at": "2099-01-01T00:00:00.000Z", "text": "stop, do it differently"}])])
+def test_nothing_merges_over_a_newer_word_from_mark(reviewed, change):
+    r = reviewed
+    r.decisions += [(r.ar.LATER, "develop was busy")]
+    r.lr.work_task(task("BD-7"), "RUN")
+    r.board.update(change)
+    r.decisions += [(r.ar.MERGE, "ok")]
+    r.lr.finish_pending("RUN2")
+    assert r.merged == [] and r.done == [] and r.lr.read_pending() == {}
+    assert "Where: looper/RUN/BD-7" in r.calls["notes"][0][1] and "@mark" not in r.calls["notes"][0][1]
+
+
+def test_an_old_comment_does_not_stop_the_merge(reviewed):
+    r = reviewed
+    r.board["stories"] = [{"resource_subtype": "comment_added", "created_by": {"gid": "1"},
+                           "created_at": "2020-01-01T00:00:00.000Z", "text": "please do this"}]
+    r.decisions += [(r.ar.MERGE, "ok")]
+    r.lr.work_task(task("BD-7"), "RUN")
+    assert r.merged
