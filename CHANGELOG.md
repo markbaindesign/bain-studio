@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.28.0] - 2026-12-16
+
 ### Added
 - Theme review checklist 1.1.0: R9.2 has a `plugin-templates` sweep, which lists templates for a post type or taxonomy the theme doesn't register. REC-38 checks a dark scheme against a custom background colour, and TAG-43 says to measure wide and full alignment inside post content. Four more recommendations cover empty-state messages (REC-39), the capability checked before a core option is changed (REC-40), how far a filter on shared output reaches (REC-41) and an outdated "Tested up to" (REC-42). Open reviews need `tier2.py` and `checklist.py skeleton` run again, and the sweep count added by hand to an R9.2 row that already has a verdict.
 
