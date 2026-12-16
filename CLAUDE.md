@@ -183,7 +183,9 @@ stored in plaintext.
 
 ## Project inboxes
 
-Each project can receive messages from other agents via `.claude/inbox/`. Run `/check-inbox` at the start of any session to process pending messages. Messages are written by `studio/postman.py` and archived to `.claude/inbox/processed/` once read.
+Each project can receive messages from other agents via `.claude/inbox/`. Run `/check-inbox` at the start of any session to process pending messages. Messages are written by `studio/postman.py send`, and `postman.py archive` moves one to `processed/` only with an outcome (a task ID, done, or declined). Never move one by hand.
+
+Work for the studio from another project (a bug, a feature request, a decision) is not a message: `postman.py request` creates the BSTD task directly. See `docs/gods/hermes/postman.md`.
 
 ## Asana access rule
 

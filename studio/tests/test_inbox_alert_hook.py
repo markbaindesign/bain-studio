@@ -8,8 +8,9 @@ from pathlib import Path
 HOOK = Path(__file__).parent.parent.parent / ".claude" / "hooks" / "inbox-alert.py"
 
 
-def run_hook(cwd, event="UserPromptSubmit"):
+def run_hook(cwd, event="UserPromptSubmit", entrypoint="cli"):
     env = {k: v for k, v in os.environ.items() if k != "TMUX_PANE"}
+    env["CLAUDE_CODE_ENTRYPOINT"] = entrypoint
     r = subprocess.run(["python3", str(HOOK)], input=json.dumps({"hook_event_name": event, "cwd": str(cwd)}),
                        capture_output=True, text=True, timeout=10, env=env)
     assert r.returncode == 0, r.stderr
@@ -51,3 +52,8 @@ def test_silent_when_inbox_empty_or_only_processed(tmp_path):
 def test_stop_event_never_injects(tmp_path):
     (_inbox(tmp_path) / "msg-1.md").write_text("---\nsubject: x\n---\n")
     assert run_hook(tmp_path, "Stop") is None
+
+
+def test_headless_run_is_told_nothing(tmp_path):
+    (_inbox(tmp_path) / "msg-1.md").write_text("---\nsubject: x\n---\n")
+    assert run_hook(tmp_path, entrypoint="sdk-cli") is None

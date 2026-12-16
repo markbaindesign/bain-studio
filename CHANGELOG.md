@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `postman.py request`: a bug, feature request or decision from another project becomes a BSTD task when it is sent, instead of an inbox message. Decisions are assigned to Mark.
+- `postman.py archive`: a message leaves an inbox only with an outcome (a task ID, done, or declined). Automated runs cannot archive, and a message moved by hand is put back the next morning.
+
+### Changed
+- The 08:05 postman sweep posts one Slack digest: new requests, messages unread for over a day, and messages put back. It posts nothing when there is nothing to say. Normal messages were being dropped by the Slack floor.
+- `/check-inbox` records an outcome for each message and turns anything not dealt with into a task.
+
+### Fixed
+- `postman.py send` delivers to the recipient in `--to`. `--to studio --project WPTR` went to WPTR's own inbox.
+- `postman.py send` no longer walks the whole dev tree or matches part of a project name, and refuses an unknown recipient (BSTD-846).
+
 ## [2.26.2] - 2026-12-15
 
 ### Changed
