@@ -2,7 +2,7 @@
 """Refuse a commit whose added lines carry client data, or that breaks the tests.
 
 Client data: see _client_guard.py. Tests: the suite named by BOT_TEST_COMMAND in
-CLAUDE.md runs on exactly what is staged (studio/test_suite.py), about 15 seconds.
+CLAUDE.md runs on exactly what is staged (studio/test_suite.py), in under a minute.
 BAIN_SKIP_TESTS=1 is the deliberate one-off.
 """
 import os
