@@ -1,6 +1,6 @@
 ---
 name: check-inbox
-description: "Read and process pending messages in the current project's .claude/inbox/, then archive them."
+description: "Read and act on pending messages in the current project's .claude/inbox/, then archive each with its outcome."
 allowed-tools: [Read, Bash, Edit]
 ---
 
@@ -22,8 +22,7 @@ Check both of these, relative to the current project root (the directory contain
 ls .claude/inbox/msg-*.md studio/inbox/msg-*.md 2>/dev/null
 ```
 
-Hermes' daily sweep posts each message to Slack and stamps it `notified_at`, but leaves it in
-the inbox — so a message with `notified_at` is still unread here. Only this skill archives.
+Hermes' morning digest lists every message unread for over a day until it is archived.
 
 If neither inbox has any `msg-*.md` files, report "Inbox empty." and stop.
 
@@ -48,26 +47,29 @@ Surface immediately and prominently. If it describes a broken build, failed depl
 **handoff:**
 The sending agent is passing work to this session. Read the body carefully — it will describe what was done, what is next, and any open questions. Treat it as a briefing for the current session.
 
-**event:**
-Informational. Note it in the session summary but no action required unless the body says otherwise.
+**event / report:**
+Informational. No action unless the body asks for something.
 
 **note:**
-Something another session wants Mark to know or decide — often a finding outside its own
-project. Summarise it and surface any suggested next step; don't act on it without Mark.
+Something another session wants Mark to know or decide. Summarise it and surface any suggested
+next step; don't act on it without Mark.
 
-**report:**
-A completed-work summary from another agent. File it mentally as context; no action required.
+Whatever its type, a message that asks for work or a decision and is not dealt with now becomes a
+task: `sync.py --create-task` (`--task-assignee me` when Mark has to decide). Telling Mark about
+it in a reply does not count as dealing with it.
 
-### 4. Archive processed messages
-
-Move each processed message into the `processed/` folder of the inbox it came from:
+### 4. Archive each message with its outcome
 
 ```bash
-for d in .claude/inbox studio/inbox; do
-  ls $d/msg-*.md >/dev/null 2>&1 || continue
-  mkdir -p $d/processed && mv $d/msg-*.md $d/processed/
-done
+P=/media/data/dev/bain-studio/studio/postman.py
+python3 $P archive MSG_ID --task BSTD-960            # a task now carries it
+python3 $P archive MSG_ID --done "what was done"     # finished, or information only: say so
+python3 $P archive MSG_ID --declined "why"           # only when Mark said no
 ```
+
+One message at a time, once its outcome is real. Never `mv` a message into `processed/`: the next
+morning's sweep puts back any message without an outcome and tells Mark. An automated run
+(`claude -p`, looper, evals) is refused; it leaves messages where they are.
 
 ### 5. Report
 
@@ -77,7 +79,7 @@ Output a summary:
 ## Inbox — {N} message(s)
 
 - [{priority}] {subject} (from: {from}, {sent_at})
-  {One line summary of action taken or noted}
+  {Outcome: task ID, what was done, or why declined}
 
 {If inbox was empty:}
 Inbox empty.
