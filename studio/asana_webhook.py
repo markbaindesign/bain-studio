@@ -461,11 +461,14 @@ def run_argv(prompt: str, model: str, root: Path, wt: Path, add_dirs: list, ro_d
 
 
 def launch_sandbox(proj, wt: Path, dropbox: str, cfg: str, path: str, prefix: str, name: str,
-                   extra_roots=()) -> tuple:
+                   extra_roots=(), sync_py: Path | None = None) -> tuple:
     """(--settings args, extra allow rules, prompt line) for one run. Code
     execution is offered only when the OS sandbox can start; failIfUnavailable
     then makes Claude Code refuse to run rather than fall back to running
-    unsandboxed, which it otherwise does silently (BSTD-896, ADR 025)."""
+    unsandboxed, which it otherwise does silently (BSTD-896, ADR 025).
+
+    The looper launches its runs through here too, with the sync.py they may call."""
+    sync_py = sync_py or SYNC_PY
     missing = sandbox_missing(lambda c: shutil.which(c, path=path))
     if missing:
         log(f"SANDBOX-OFF {prefix} {name}: missing {','.join(missing)}; run cannot execute code")
@@ -475,9 +478,9 @@ def launch_sandbox(proj, wt: Path, dropbox: str, cfg: str, path: str, prefix: st
     # The listener's own studio/.env (Asana, Harvest, Slack...) sits under no
     # project root when the listener runs from the ops checkout, so the secret
     # globs miss it: hide it by path, and the one beside the sync.py a run calls.
-    extra = [STATE, STUDIO_ENV, SYNC_PY.parent / ".env",
+    extra = [STATE, STUDIO_ENV, sync_py.parent / ".env",
              Path(cfg) / ".credentials.json" if cfg else ""]
-    settings = sandbox_settings([proj.root, wt, *extra_roots], [REGISTRY_DIR, dropbox], Path.home(), SYNC_PY,
+    settings = sandbox_settings([proj.root, wt, *extra_roots], [REGISTRY_DIR, dropbox], Path.home(), sync_py,
                                 extra_secrets=extra)
     return (["--settings", json.dumps(settings)], exec_allow_rules(test_cmd),
             EXEC_ON.format(test=f" and {test_cmd}" if test_cmd else ""))

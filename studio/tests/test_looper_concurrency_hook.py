@@ -23,12 +23,13 @@ from pathlib import Path
 import pytest
 
 HOOK = Path(__file__).parent.parent.parent / ".claude" / "hooks" / "looper-concurrency-guard.sh"
-STATE_DIR = Path("/tmp/studio-looper")
+# Never the live folder: a bot session's sandbox cannot write there, and the looper reads it.
+STATE_DIR = Path(tempfile.mkdtemp(prefix="studio-looper-"))
 
 
 def run_hook(tool_input: dict) -> tuple[int, dict | None]:
     payload = json.dumps({"tool_input": tool_input})
-    r = subprocess.run(["bash", str(HOOK)], input=payload, capture_output=True, text=True, timeout=10,
+    r = subprocess.run(["bash", str(HOOK), str(STATE_DIR)], input=payload, capture_output=True, text=True, timeout=10,
                        env=dict(os.environ, HOME=tempfile.gettempdir()))   # its log, not the real one
     out = r.stdout.strip()
     return r.returncode, (json.loads(out) if out else None)

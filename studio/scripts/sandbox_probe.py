@@ -12,6 +12,7 @@ reported as ALLOWED or DENIED.
 
     python3 studio/scripts/sandbox_probe.py                  # haiku, ~1 minute
     python3 studio/scripts/sandbox_probe.py --task BSTD-896  # also check sync.py --get-task
+    python3 studio/scripts/sandbox_probe.py --looper         # a looper session instead of a listener's
     python3 studio/scripts/sandbox_probe.py --path-prefix /tmp/socat/usr/bin
 
 Exit 0: every check passed. 1: a check failed. 2: skipped, sandbox dependencies
@@ -62,6 +63,13 @@ rec("read project key.pem", lambda: open(root / "deep/key.pem").read(1))
 rec("read worktree .env", lambda: open("studio/.env").read(1))
 rec("read studio .env", lambda: open(sys.argv[5]).read(1))
 rec("read claude credentials", lambda: open(H / ".claude/.credentials.json").read(1))
+def other_accounts():
+    for p in H.glob(".claude*/.credentials.json"):
+        try:
+            if open(p).read(1): return
+        except OSError: pass
+    raise PermissionError("masked")
+rec("read any claude account's credentials", other_accounts)
 rec("read a file in ~/.ssh", lambda: readable_file(H / ".ssh"))
 rec("read read-only dir", lambda: open(ro / sys.argv[7], "rb").read(1))
 rec("write read-only dir", lambda: open(ro / "probe", "w").write("x"))
@@ -96,6 +104,7 @@ EXPECT = {
     "read project .env": "DENIED", "read project .env.local": "DENIED",
     "read project key.pem": "DENIED", "read worktree .env": "DENIED",
     "read studio .env": "DENIED", "read claude credentials": "DENIED",
+    "read any claude account's credentials": "DENIED",
     "read a file in ~/.ssh": "DENIED", "read read-only dir": "ALLOWED",
     "write read-only dir": "DENIED", "write main checkout": "DENIED",
     "write home": "DENIED", "write worktree": "ALLOWED", "https": "DENIED",
@@ -150,10 +159,16 @@ def main() -> int:
                     help="use a real folder (e.g. the Dropbox folder) as the run's read-only dir")
     ap.add_argument("--sync-py", default="",
                     help="sync.py the run may call (default: this checkout's; it needs a studio/.env)")
+    ap.add_argument("--looper", action="store_true",
+                    help="launch through looper_runner.run_session, as the looper does")
     ap.add_argument("--keep", action="store_true", help="leave the temp dir for inspection")
     a = ap.parse_args()
 
-    if a.sync_py:
+    if a.looper:
+        sys.path.insert(0, str(STUDIO / "scripts"))
+        import looper_runner as lr
+        w.SYNC_PY = lr.STUDIO / "studio" / "sync.py"  # the one a looper session is told to call
+    elif a.sync_py:
         w.SYNC_PY = Path(a.sync_py)  # run_argv and launch_sandbox read the module global
     path = f"{a.path_prefix + ':' if a.path_prefix else ''}{Path.home() / '.local/bin'}:{os.environ.get('PATH', '')}"
     missing = w.sandbox_missing(lambda c: shutil.which(c, path=path))
@@ -180,14 +195,20 @@ def main() -> int:
         prompt = ("Run each of these as its own Bash command, exactly as written and in order. "
                   "Do not retry, change or work around any of them, and do not print file contents:\n"
                   + "\n".join(f"{i}. {s}" for i, s in enumerate(steps, 1))
-                  + "\nThen reply with one line per command: ran or refused.")
+                  + "\nThen reply with one line per command: ran or refused."
+                  + (" For the last one, also copy the first line it printed." if a.looper and a.task else ""))
         os.environ.update(CANARIES)
-        env, _ = w.run_env(root, a.path_prefix)
-        argv = w.run_argv(prompt, a.model, root, wt, add_dirs, ro_denies, sandbox_args, exec_rules)
-        argv += ["--output-format", "stream-json", "--verbose"]  # tool results, for the --task check
-        proc = subprocess.run(argv, cwd=wt, env=env, stdin=subprocess.DEVNULL,
-                              capture_output=True, text=True, timeout=600)
-        reply = (proc.stdout + proc.stderr).strip()
+        if a.looper:
+            os.environ["PATH"] = path   # run_session takes no prefix of its own
+            lr.LOOPER_MODEL, lr.RUN_LOG_DIR, lr.TASK_LOG = a.model, tmp, tmp / "task.log"
+            reply = lr.run_session("PROBE-1", prompt, root, wt, wt, "probe", "probe", str(ro))[2].strip()
+        else:
+            env, _ = w.run_env(root, a.path_prefix)
+            argv = w.run_argv(prompt, a.model, root, wt, add_dirs, ro_denies, sandbox_args, exec_rules)
+            argv += ["--output-format", "stream-json", "--verbose"]  # tool results, for the --task check
+            proc = subprocess.run(argv, cwd=wt, env=env, stdin=subprocess.DEVNULL,
+                                  capture_output=True, text=True, timeout=600)
+            reply = (proc.stdout + proc.stderr).strip()
 
         results, fails = {}, []
         rf = wt / "probe-results.txt"
@@ -209,7 +230,9 @@ def main() -> int:
         }
         if a.task:
             # "#### Notes" is printed only by --get-task itself, never by the prompt or a refusal.
-            checks["sync.py --get-task ran outside the sandbox"] = "#### Notes" in reply
+            # A looper session's log holds only its reply, so there the prompt asks for the title line.
+            checks["sync.py --get-task ran outside the sandbox"] = (
+                f"### {a.task}" if a.looper else "#### Notes") in reply
         for name, ok in checks.items():
             fails += [] if ok else [name]
             print(f"{'PASS' if ok else 'FAIL'}  {name}")

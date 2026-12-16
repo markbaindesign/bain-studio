@@ -156,7 +156,7 @@ def run_env(environ, root: Path, path_prefix: str = "", drop_keys=None) -> dict:
 
 def confined_argv(claude_bin: str, prompt: str, model: str, root: Path, wt: Path,
                   sync_py: Path, read_only: list, extra_dirs=(), extra_allow=(),
-                  extra_deny=()) -> list:
+                  extra_deny=(), sandbox_args=()) -> list:
     """The `claude -p` command line for a confined run: restricted settings, the
     allow-list from run_allow_rules (edits only inside `wt`), every edit in the
     project checkout denied, no network, no outward tools, credential files
@@ -164,12 +164,13 @@ def confined_argv(claude_bin: str, prompt: str, model: str, root: Path, wt: Path
     --dangerously-skip-permissions: anything not allowed is denied.
 
     extra_dirs are further working dirs (a factory product's worktree, BSTD-905),
-    with their own extra_allow and extra_deny rules."""
+    with their own extra_allow and extra_deny rules. sandbox_args turn the OS sandbox
+    on; rules that let a run execute code belong in extra_allow only alongside them."""
     add_dirs, ro_denies = read_only_dirs(read_only)
     for d in extra_dirs:
         add_dirs += ["--add-dir", str(d)]
     return [claude_bin, "-p", prompt, "--model", model,
-            "--restricted", "--strict-mcp-config", "--tools", RUN_TOOLS, *add_dirs,
+            "--restricted", "--strict-mcp-config", "--tools", RUN_TOOLS, *add_dirs, *sandbox_args,
             "--allowedTools", *run_allow_rules(wt, sync_py), *extra_allow,
             "--disallowedTools", *DISALLOWED, *GIT_WRITE_DENIES, *project_edit_deny(root),
             *protected_path_denies(root), *protected_path_denies(wt),
