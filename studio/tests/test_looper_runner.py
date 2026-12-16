@@ -645,3 +645,28 @@ def test_a_refusal_from_asana_is_not_retried(env, monkeypatch):
     with pytest.raises(RuntimeError):
         lr.asana_get("/tasks/1", {})
     assert len(tries) == 1
+
+
+def test_the_listener_keeps_off_a_task_whose_review_is_taken_up(reviewed, monkeypatch):
+    r = reviewed
+    r.decisions += [(r.ar.LATER, "busy")]
+    r.lr.work_task(task("BD-7"), "RUN")
+    before = r.lr.read_attempts()["1001"]
+    seen = []
+
+    def evaluate(*a, **k):
+        seen.append(r.lr.read_attempts()["1001"]["done"])
+        return r.ar.Decision(r.ar.MERGE, "ok")
+    monkeypatch.setattr(r.ar, "evaluate", evaluate)
+    r.lr.finish_pending("RUN2")
+    after = r.lr.read_attempts()["1001"]
+    assert seen == [False] and after["done"]
+    assert (after["at"], after["end"]) == (before["at"], before["end"])
+
+
+def test_a_repo_without_develop_hands_over_to_mark_as_before(reviewed):
+    r = reviewed
+    r.git("branch", "-m", "develop", "main")
+    r.lr.work_task(task("BD-7"), "RUN")
+    assert "post NO comment" not in r.argv.read_text()
+    assert not r.merged and r.calls["status"][-1] == ("BD-7", "Review")

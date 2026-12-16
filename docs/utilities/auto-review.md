@@ -27,7 +27,8 @@ to `main`. Policy: `git-flow.md` in the global rules. Decision: [ADR 009](../adr
    the merge would touch a file being edited in the checkout, nothing merges and it is tried again.
 5. **fix:** the coder gets the findings and one more try. After a second, Mark gets one question.
 6. **ask**, or any of these: Mark gets one question, and nothing merges.
-   - The repo is not on the list (`AUTO_REPOS`), or names no test suite.
+   - The repo names no test suite. (One not on `AUTO_REPOS`, or with no `develop` branch, is not
+     reviewed at all: its work goes to Mark as before.)
    - The branch deletes a test file or carries client data.
    - A bot changed what keeps the bots in check (`SAFEGUARDS`: the hooks, `.claude/`, `CLAUDE.md`,
      the confinement code, the looper, this script) or how they run (`LOOPER_PATHS`, `sync.py` among

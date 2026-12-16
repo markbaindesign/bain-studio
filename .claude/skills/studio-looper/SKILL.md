@@ -270,12 +270,17 @@ Reference only: this is `looper_runner.work_task`, not instructions for this ses
    the studio's `docs/`, the registry and the project's Dropbox folder readable but not writable. The
    project's `.envrc` `CLAUDE_CONFIG_DIR` is honoured, so a client on its own Claude account is
    billed there. The session reads the task, does the work, commits once, posts **one** `@mark`
-   `Review:` or `Blocked:` note through `sync.py --comment`, and ends with
+   `Review:` or `Blocked:` note (in the studio's own repos only when blocked, or when there was
+   nothing to commit) through `sync.py --comment`, and ends with
    `<promise>{TASK}_COMPLETE</promise>` or `<promise>{TASK}_BLOCKED</promise>`.
-6. Tidies the worktree: nothing committed or changed → worktree and branch removed. Commits → kept
+6. In the studio's own repos (`AUTO_REPOS` in `auto_review.py`), committed work goes to a separate
+   reviewer session and the tests. It is merged into `develop` and ticked off, sent back once for a
+   fix, or becomes one question to Mark: `/media/data/dev/bain-studio/docs/utilities/auto-review.md`.
+   Steps 7 and 8 are for every other project.
+7. Tidies the worktree: nothing committed or changed → worktree and branch removed. Commits → kept
    for Mark, and checked against the client-data denylist in a repo with the commit guard
    installed (runs commit with hooks off); a hit is a high-priority notification.
-7. Records the task as tried, and sets Looper Status to `Review` or `Blocked`. The note hands it to Mark. No promise at all →
+8. Records the task as tried, and sets Looper Status to `Review` or `Blocked`. The note hands it to Mark. No promise at all →
    Blocked, with the runner's own note pointing at the run log. A session stopped by the Max usage
    limit → back to `Queue`, and the window ends.
 
@@ -285,9 +290,9 @@ Task events go to `~/logs/task-looper.log`, window events to `~/logs/studio-loop
 
 ## Guard rails
 
-- Never mark a task DONE in Asana — the runner moves it to Review and the task stays
-  DevBot's; Mark's reply wakes the bot. Completing reviewed work is Mark's approval, and it is
-  his click.
+- Never mark a task DONE in Asana yourself. In the studio's own repos the runner ticks off what it
+  has had reviewed and merged. Everywhere else it moves the task to Review and the task stays
+  DevBot's; Mark's reply wakes the bot, and completing the work is his click.
 - **This session never works a task.** Working a task in an unconfined interactive session is
   exactly what the runner exists to prevent: the project checkout switched under Mark, his WIP in
   a looper commit, a failed switch-back leaving the folder on a looper branch.
@@ -295,7 +300,8 @@ Task events go to `~/logs/task-looper.log`, window events to `~/logs/studio-loop
   Progress note into either mirror for a looper task.
 - **`@mark` is the only thing Mark sees** (his inbox is filtered to *Mentioned*). Review and
   blocked notes only.
-- Looper branches are never pushed or merged. Review and merge are Mark's.
+- Looper branches are never pushed. Only `auto_review.py` merges one, and only into `develop` of the
+  studio's own repos. Everywhere else review and merge are Mark's.
 - Never start a second run against the same `{TARGET_PREFIX}`: Step 1a's guard and the runner's
   own lock both refuse. Use `--test` to try changes to the looper safely.
 - **Never run two sync.py invocations for the same project concurrently.** sync.py reads the mirror

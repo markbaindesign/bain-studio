@@ -783,9 +783,13 @@ def finish_pending(run_id: str) -> bool:
             continue
         task = BotTask(**p["task"])
         tlog("INFO", f"{task.local_id} review taken up again (try {p['tries'] + 1})")
-        if settle(task, Path(p["root"]), Path(p["wt"]), Path(p["workdir"]), p["branch"], p["name"],
-                  run_id, p["dropbox"], p["tries"], p.get("since", ""),
-                  p.get("fix_used", False)) == "usage-limit":
+        record_attempt(gid, False)      # the listener keeps off it, as during any run
+        outcome = settle(task, Path(p["root"]), Path(p["wt"]), Path(p["workdir"]), p["branch"],
+                         p["name"], run_id, p["dropbox"], p["tries"], p.get("since", ""),
+                         p.get("fix_used", False))
+        # Back to the run that did the work: a comment made since then is still unread.
+        record_attempt(gid, None)
+        if outcome == "usage-limit":
             return False
     return True
 

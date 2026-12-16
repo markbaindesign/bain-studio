@@ -507,10 +507,20 @@ def looper_attempt(gid: str) -> dict:
 def said_since(gid: str, at: str) -> bool:
     """Has Mark or PmBot commented on or assigned the task since `at`? True when
     Asana cannot say: a run too many is better than an answer too few."""
-    stories = sync.fetch_stories(gid)      # [] when Asana fails
-    return not stories or any(s.get("resource_subtype") in ("comment_added", "assigned")
-               and (s.get("created_by") or {}).get("gid") in TRIGGER_USERS
-               and (s.get("created_at") or "")[:19] > at[:19] for s in stories)
+    # Not sync.fetch_stories: it returns the oldest pages when a later one fails.
+    params = {"opt_fields": "resource_subtype,created_by.gid,created_at", "limit": 100}
+    try:
+        while True:
+            page = sync._get(f"/tasks/{gid}/stories", params)
+            if any(s.get("resource_subtype") in ("comment_added", "assigned")
+                   and (s.get("created_by") or {}).get("gid") in TRIGGER_USERS
+                   and (s.get("created_at") or "")[:19] > at[:19] for s in page.get("data") or []):
+                return True
+            if not page.get("next_page"):
+                return False
+            params = dict(params, offset=page["next_page"]["offset"])
+    except Exception:
+        return True
 
 
 class Worker:

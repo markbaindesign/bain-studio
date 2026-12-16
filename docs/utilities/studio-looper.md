@@ -2,14 +2,15 @@
 tags: [skill, tool]
 god: hermes
 invoke: /studio-looper
-description: Works every task assigned to DevBot, in any studio project, and hands completed work to Mark for review
+description: Works every task assigned to DevBot, in any studio project, and has completed work reviewed and merged, or hands it to Mark
 ---
 
 # studio-looper
 
 Works the tasks assigned to DevBot, whichever project they are in. **Assigning a task to DevBot is
-the whole instruction**: it needs no second project and no status. Completed work comes back as a
-`Review:` note, and Mark approves before marking it done.
+the whole instruction**: it needs no second project and no status. In the studio's own
+repos completed work is reviewed, tested and merged without Mark ([auto-review](auto-review.md)).
+Everywhere else it comes back as a `Review:` note, and he approves before marking it done.
 
 | How the task reaches the bot | When it starts |
 |---|---|

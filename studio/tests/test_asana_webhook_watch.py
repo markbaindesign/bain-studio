@@ -231,7 +231,7 @@ def test_listener_and_looper_never_work_one_task_together(hook, monkeypatch):
     monkeypatch.setattr(aw, "looper_attempt", lambda gid: attempt)
     monkeypatch.setattr(aw, "looper_running", lambda target="SL": True)
     monkeypatch.setattr(aw.Worker, "_launch", lambda self, prefix, gid: launched.append(gid))
-    monkeypatch.setattr(aw.sync, "fetch_stories", lambda gid: [comment])
+    monkeypatch.setattr(aw.sync, "_get", lambda path, params=None: {"data": [comment]})
     monkeypatch.setattr(aw, "TRIGGER_USERS", {MARK})
     comment = {"resource_subtype": "comment_added", "created_by": {"gid": MARK},
                "created_at": "2026-12-01T14:05:00.000Z"}
@@ -257,8 +257,18 @@ def test_listener_and_looper_never_work_one_task_together(hook, monkeypatch):
 
 
 def test_when_asana_cannot_say_the_held_task_is_answered(hook, monkeypatch):
-    monkeypatch.setattr(hook.sync, "fetch_stories", lambda gid: [])
+    old = {"resource_subtype": "comment_added", "created_by": {"gid": MARK},
+           "created_at": "2026-11-01T14:00:00.000Z"}
+
+    def second_page_fails(path, params=None):
+        if params.get("offset"):
+            raise TimeoutError
+        return {"data": [old], "next_page": {"offset": "x"}}
+    monkeypatch.setattr(hook, "TRIGGER_USERS", {MARK})
+    monkeypatch.setattr(hook.sync, "_get", second_page_fails)
     assert hook.said_since("T1", "2026-12-01T14:00:00Z")
+    monkeypatch.setattr(hook.sync, "_get", lambda path, params=None: {"data": [old]})
+    assert not hook.said_since("T1", "2026-12-01T14:00:00Z")
 
 
 def test_the_sandbox_lock_is_read_for_a_sandbox_task(hook, monkeypatch, tmp_path):

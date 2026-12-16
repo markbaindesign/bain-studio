@@ -106,7 +106,9 @@ class Decision(NamedTuple):
 
 
 def eligible(root: Path) -> bool:
-    return Path(root).name in AUTO_REPOS
+    """On the list, and with a develop branch to merge into."""
+    return Path(root).name in AUTO_REPOS and _git(
+        root, "rev-parse", "--verify", "--quiet", "refs/heads/develop").returncode == 0
 
 
 def _git(root: Path, *args) -> subprocess.CompletedProcess:
