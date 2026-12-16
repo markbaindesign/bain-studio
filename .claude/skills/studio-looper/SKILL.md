@@ -7,7 +7,7 @@ allowed-tools: [Bash, Read, Edit]
 # Studio Looper
 
 Works every open task assigned to DevBot, in any registered project. Assigning the task is the whole
-instruction: no second project, no status. Never marks tasks done — hands them to Mark with a note.
+instruction: no second project, no status. In the studio's own repos finished work is reviewed, tested and merged; elsewhere it goes to Mark with a note, never marked done.
 
 **This skill is a trigger for `studio/scripts/looper_runner.py`, which does the work.** For each
 task the runner makes a git worktree of its own, outside the project, on branch

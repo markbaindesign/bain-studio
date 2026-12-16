@@ -55,8 +55,8 @@ python3 studio/scripts/auto_review.py --branch feature/x --task BSTD-963 --no-me
 back with findings, 3 needs Mark, 4 try again later.
 
 When Mark answers a question the looper asked, a session runs this command on the branch the note
-names, with his answer: `--approved "yes, drop those tests"`. That settles the question. The tests, the
-client-data check and the review still run.
+names, with his answer: `--approved "yes, drop those tests"`. That settles the question, including a
+bot's change to its own limits. The tests, the client-data check and the review still run.
 
 **Practice run.** A change to the looper's own code also has to pass one full window in the sandbox
 project (SLT) with the new code: a small task is coded, reviewed and ticked off. It takes a few

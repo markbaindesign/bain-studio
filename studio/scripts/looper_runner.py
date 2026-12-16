@@ -783,6 +783,8 @@ def finish_pending(run_id: str) -> bool:
             continue
         task = BotTask(**p["task"])
         tlog("INFO", f"{task.local_id} review taken up again (try {p['tries'] + 1})")
+        if not (read_attempts().get(gid) or {}).get("done"):
+            record_attempt(gid, True)   # killed in the review: the coding itself was finished
         record_attempt(gid, False)      # the listener keeps off it, as during any run
         outcome = settle(task, Path(p["root"]), Path(p["wt"]), Path(p["workdir"]), p["branch"],
                          p["name"], run_id, p["dropbox"], p["tries"], p.get("since", ""),

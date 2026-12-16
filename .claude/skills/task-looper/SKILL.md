@@ -22,8 +22,10 @@ Do not run the old per-project loop. Instead:
 Why it was retired, and what replaced each behaviour, is recorded in
 `docs/adr/009-studio-looper-canonical.md`. Key differences to be aware of:
 
-- Work happens on a local `looper/{run_id}` branch, **never pushed, never merged**
+- Work happens on a local `looper/{run_id}` branch, **never pushed**
   (ADR 008's push-and-PR flow is superseded).
-- Completed tasks come back to Mark with a `Review:` note — never marked done.
+- In the studio's own repos, completed work is reviewed, tested, merged into `develop` and ticked off
+  without Mark (`/media/data/dev/bain-studio/docs/utilities/auto-review.md`). Elsewhere it comes back
+  to him with a `Review:` note, never merged or marked done.
 - Logging conventions from ADR 007 (`~/logs/task-looper.log`, sync.log format) are
   inherited unchanged by studio-looper.

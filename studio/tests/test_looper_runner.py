@@ -670,3 +670,15 @@ def test_a_repo_without_develop_hands_over_to_mark_as_before(reviewed):
     r.lr.work_task(task("BD-7"), "RUN")
     assert "post NO comment" not in r.argv.read_text()
     assert not r.merged and r.calls["status"][-1] == ("BD-7", "Review")
+
+
+def test_work_whose_review_was_killed_is_never_coded_again(reviewed, monkeypatch):
+    r = reviewed
+    real = r.ar.evaluate
+    monkeypatch.setattr(r.ar, "evaluate", lambda *a, **k: sys.exit(143))
+    with pytest.raises(SystemExit):
+        r.lr.work_task(task("BD-7"), "RUN")
+    monkeypatch.setattr(r.ar, "evaluate", real)
+    r.decisions += [(r.ar.LATER, "busy")]
+    r.lr.finish_pending("RUN2")
+    assert r.lr.read_attempts()["1001"]["done"] is True and list(r.lr.read_pending()) == ["1001"]

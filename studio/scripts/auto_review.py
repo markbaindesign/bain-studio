@@ -65,6 +65,7 @@ TEST_PATHS = re.compile(r"(^|/)(tests?/|test_[^/]*\.py$|[^/]*\.(test|spec)\.[jt]
 
 # Not the coder's model (opus): two models share fewer blind spots than one.
 REVIEW_MODEL = os.getenv("LOOPER_REVIEW_MODEL", "sonnet")
+BOT_BRANCHES = ("looper/", "bot/")
 REVIEW_TIMEOUT_S = 30 * 60
 CLAUDE_BIN = shutil.which("claude") or str(Path.home() / ".local/bin/claude")
 LOG_DIR = Path.home() / "logs"
@@ -257,9 +258,9 @@ def evaluate(root: Path, branch: str, lid: str, task_text: str, bot_written: boo
                         or "the reviewer needs a decision from you", **at)
     if gone and not approved:
         return Decision(ASK, "it deletes tests", **at)
-    if bot_written and any(SAFEGUARDS.search(p) for p in paths):
+    if bot_written and not approved and any(SAFEGUARDS.search(p) for p in paths):
         return Decision(ASK, "it changes the rules that keep the bots in check", **at)
-    if bot_written and needs_practice(paths):
+    if bot_written and not approved and needs_practice(paths):
         return Decision(ASK, "it changes how the bots run, so it needs a practice run first", **at)
     return Decision(MERGE, "reviewed by a separate session", commit=commit, **at)
 
@@ -292,13 +293,13 @@ def practice(root: Path, commit: str) -> str:
     given to the bot, coded, reviewed and ticked off. "" when it all worked.
 
     Runs the code outside the test sandbox, with the studio's own credentials,
-    because it needs Asana. So it is only for branches an interactive session
-    wrote; a bot's change to the looper goes to Mark before it gets here."""
+    because it needs Asana. So it is only for a branch an interactive session
+    wrote, or a bot's that Mark has said yes to."""
     import sync
     tmp = Path(tempfile.mkdtemp(prefix="looper-practice-"))
     wt = tmp / "bain-studio"
     _out(root, "worktree", "add", "--detach", str(wt), commit)
-    gid = ""
+    gid, done = "", False
     try:
         for name in (".env", "projects.json"):
             (wt / "studio" / name).symlink_to((root / "studio" / name).resolve())
@@ -321,10 +322,12 @@ def practice(root: Path, commit: str) -> str:
         if run.returncode != 0:
             return f"the runner failed: {(run.stdout + run.stderr)[-300:]}"
         done = sync._get(f"/tasks/{gid}", {"opt_fields": "completed"})["data"]["completed"]
-        if not done:    # a failed practice must not leave the bot a task to find tonight
-            sync._put(f"/tasks/{gid}", {"data": {"completed": True}})
         return "" if done else "the practice task was not finished (~/logs/task-looper.log)"
+    except subprocess.TimeoutExpired:
+        return "the practice run did not finish in time"
     finally:
+        if gid and not done:    # leave the bot no failed practice to find tonight
+            sync._put(f"/tasks/{gid}", {"data": {"completed": True}})
         _git(root, "worktree", "remove", "--force", str(wt))
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -369,7 +372,8 @@ def main() -> int:
     gid = sync.resolve_task_ref(args.task)
     if not gid:
         ap.error(f"cannot resolve {args.task!r} to a task")
-    d = evaluate(root, args.branch, args.task, task_text(gid), bot_written=False,
+    d = evaluate(root, args.branch, args.task, task_text(gid),
+                 bot_written=args.branch.startswith(BOT_BRANCHES),
                  approved=args.approved)
     print(f"{d.kind}: {d.reason}" + (f"\n  {d.summary}" if d.summary else ""))
     for f in d.findings:

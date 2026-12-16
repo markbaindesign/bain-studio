@@ -228,6 +228,46 @@ def test_looper_changes_need_a_practice_run():
     assert not ar.needs_practice(["studio/registry.py"])
 
 
+@pytest.mark.parametrize("branch,bot", [("looper/RUN/BD-1", True), ("bot/BD-1", True), ("feature/x", False)])
+def test_the_command_knows_a_bots_branch(repo, monkeypatch, branch, bot):
+    import sync
+    asked = []
+    monkeypatch.setattr(sync, "resolve_task_ref", lambda ref: "1")
+    monkeypatch.setattr(ar, "task_text", lambda gid: "t")
+    monkeypatch.setattr(ar, "evaluate", lambda *a, **k: asked.append(k["bot_written"]) or ar.Decision(ar.ASK, "?"))
+    monkeypatch.setattr(sys, "argv", ["x", "--branch", branch, "--task", "BD-1", "--repo", str(repo.root)])
+    assert ar.main() == 3 and asked == [bot]
+
+
+def test_marks_yes_lets_a_bots_change_to_its_limits_through(repo):
+    name = repo.branch(files={"studio/hooks/x": "x\n"})
+    assert ar.evaluate(repo.root, name, "BD-1", "t", True, approved="yes").kind == ar.MERGE
+
+
+@pytest.mark.parametrize("how", ["fails", "hangs"])
+def test_a_failed_practice_leaves_the_bot_no_task(repo, monkeypatch, how):
+    import sync
+    real, closed = subprocess.run, []
+
+    def run(argv, *a, **k):
+        if "studio/sync.py" in argv:
+            return subprocess.CompletedProcess(argv, 0, "Task created in Asana: 'x' (1234567890123)", "")
+        if "studio/scripts/looper_runner.py" in argv:
+            if how == "hangs":
+                raise subprocess.TimeoutExpired(argv, 1)
+            return subprocess.CompletedProcess(argv, 1, "", "boom")
+        return real(argv, *a, **k)
+    (repo.root / "studio").mkdir()
+    (repo.root / "studio" / "keep").write_text("x")
+    repo.git("add", "studio/keep")
+    repo.git("commit", "-qm", "studio")
+    monkeypatch.setattr(ar.subprocess, "run", run)
+    monkeypatch.setattr(sync, "_put", lambda path, body: closed.append((path, body["data"])))
+    assert ar.practice(repo.root, repo.git("rev-parse", "develop"))
+    assert closed == [("/tasks/1234567890123", {"completed": True})]
+    assert "looper-practice" not in repo.git("worktree", "list")
+
+
 def test_the_coders_own_notes_are_kept_from_the_reviewer(monkeypatch):
     import asana_webhook as listener
     import sync
