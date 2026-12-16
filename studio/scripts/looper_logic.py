@@ -181,6 +181,7 @@ class BotTask:
     priority: str = "none"
     due: str = ""
     created: str = ""
+    read_at: str = ""    # when its history was read, so a later listener run shows
 
 
 # A mention opens the plain text as a bare profile link ("https://app.asana.com/0/1/ Review: ...").
@@ -298,12 +299,13 @@ def thread_skip_reason(task: dict, stories: list, trigger_users: set, bot_gid: s
     if listener_queued:
         return "waiting its turn with the listener"
     # Said while the looper was working it, so its closing note is no answer.
-    if attempted and finished and attempted[:19] < human[:19] <= finished[:19] \
-            and listener_wake[:19] < human[:19]:
+    during = bool(attempted and finished and attempted[:19] < human[:19] <= finished[:19]
+                  and listener_wake[:19] < human[:19])
+    if during:
         handed = ""
     if handed >= given:
         return "handed back to Mark"
-    if field_value(task, "Looper Status").lower() in HANDED_OVER_STATUSES and last_bot and human <= last_bot:
+    if not during and field_value(task, "Looper Status").lower() in HANDED_OVER_STATUSES and last_bot and human <= last_bot:
         return "handed back to Mark"
     if attempted and attempted[:19] >= given[:19]:
         return "already tried"

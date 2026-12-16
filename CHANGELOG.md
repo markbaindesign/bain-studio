@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `auto_review.py`: a separate Claude session reviews finished internal work, the tests run on the merged result, and it merges into `develop` without Mark. The looper does this after each task in the studio's own repos.
+- Every commit runs the test suite, with no network, home folder or credentials in reach, and is refused when it fails. `BAIN_SKIP_TESTS=1` skips it once.
 - `looper_runner.py --list` prints the looper's queue, and why each of the bot's other tasks is left out.
 - `sync.py --create-task --task-assignee bot` gives a new task to DevBot.
 
@@ -16,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `sync.py --create-task` and `postman.py request` leave a task unassigned unless told otherwise. They assigned it to DevBot.
 
 ### Fixed
+- `sandbox_probe.py` reported that bot runs could list `~/.ssh`. The keys were hidden; what it saw was an empty folder.
 - A finished looper task's status is written straight to Asana. It was lost whenever the task had just changed there, and the task was worked again in the next window.
 
 ## [2.28.0] - 2026-12-16

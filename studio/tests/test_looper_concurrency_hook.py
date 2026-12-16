@@ -14,6 +14,8 @@ stdin — deterministic and free, no live claude invocation needed.
 
 from __future__ import annotations
 
+import tempfile
+import os
 import json
 import subprocess
 from pathlib import Path
@@ -26,7 +28,8 @@ STATE_DIR = Path("/tmp/studio-looper")
 
 def run_hook(tool_input: dict) -> tuple[int, dict | None]:
     payload = json.dumps({"tool_input": tool_input})
-    r = subprocess.run(["bash", str(HOOK)], input=payload, capture_output=True, text=True, timeout=10)
+    r = subprocess.run(["bash", str(HOOK)], input=payload, capture_output=True, text=True, timeout=10,
+                       env=dict(os.environ, HOME=tempfile.gettempdir()))   # its log, not the real one
     out = r.stdout.strip()
     return r.returncode, (json.loads(out) if out else None)
 

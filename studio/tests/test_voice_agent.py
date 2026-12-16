@@ -88,8 +88,11 @@ def test_previous_run_archived(tmp_path):
     assert len(list(tmp_path.glob("tasks-*.json"))) == 1
 
 
-def test_resolve_project_by_prefix():
+def test_resolve_project_by_prefix(tmp_path, monkeypatch):
+    reg = tmp_path / "registry.json"
+    reg.write_text(json.dumps({"bd": {"prefix": "BD", "name": "x", "path": "/repos/bd"}}))
+    monkeypatch.setenv("BAIN_REGISTRY", str(reg))
     assert tasks.resolve_project(None) == tasks.STUDIO_ROOT
-    assert tasks.resolve_project("bd") == Path("/media/data/dev/bain/www/bain.design")
+    assert tasks.resolve_project("bd") == Path("/repos/bd")
     with pytest.raises(ValueError):
         tasks.resolve_project("NOPE")

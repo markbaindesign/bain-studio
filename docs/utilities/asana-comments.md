@@ -281,11 +281,10 @@ test needs no name parsing and still matches a note posted without one exactly.
 
 ## Approval and rejection
 
-- **Approve:** Mark completes the task. The looper never marks a task done — that judgement
-  and that click are his.
-- **Reject:** he comments on the task and sets `Looper Status` back to `Queue`. The
-  duplicate-work guard in the looper skill already treats a comment dated after completion
-  as "re-work needed", and the next note posts fresh rather than editing.
+- **Approve:** Mark completes the task. In the studio's own repos the
+  looper's reviewed work merges and is ticked off without him: [auto-review](auto-review.md).
+- **Reject:** he comments on the task. The bot takes it up again, and the next note posts fresh
+  rather than editing.
 
 ## The two write paths
 

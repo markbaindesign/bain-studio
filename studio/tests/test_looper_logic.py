@@ -200,6 +200,7 @@ def test_a_comment_made_during_the_run_is_not_answered_by_its_closing_note():
     note = comment(BOT, "2026-12-15T10:20:00.000Z", "Review: look")
     run = dict(attempted="2026-12-15T10:00:00Z", finished="2026-12-15T10:21:00Z")
     assert thread([given, during, note], **run) == ""
+    assert thread([given, during, note], status="Review", **run) == ""
     assert thread([given, note], **run) == "handed back to Mark"
     assert thread([given, during, note], listener_wake="2026-12-15T10:11:00Z", **run) == "handed back to Mark"
 

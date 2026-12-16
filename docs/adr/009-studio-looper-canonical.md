@@ -96,6 +96,20 @@ sat with it, and an assignment meant nothing. Now:
 - More than 40 ready tasks (`LOOPER_MAX_QUEUE`) starts none and notifies Mark: that is a backlog
   assigned in bulk, not 40 requests.
 
+**2026-12-16 (BSTD-963): the studio's own code merges without Mark.** His decision: his reviews were
+the bottleneck. A separate session reviews the looper's finished work, the suite runs on the merged
+result, and a script merges it into `develop` and ticks the task off.
+
+- The reviewer never sees the coder's reasoning and runs on another model. It can only read.
+- The script decides, not the reviewer's words: its checks default to asking Mark.
+- A bot's change to its own limits always goes to him, reviewed and tested.
+- No pull requests: he works alone, and they would be one more inbox.
+- Nothing is pushed or released. The looper and listener run from the ops checkout, so a merge
+  reaches them only at a release. `sync.py` and the hooks are used from the development checkout, so a
+  merge reaches those at once.
+
+How it works: [auto-review](../utilities/auto-review.md).
+
 ## Consequences
 
 - One queue, one set of rules, one place to harden.

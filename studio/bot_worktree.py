@@ -95,13 +95,19 @@ def guard_hits(root: Path, base: str, branch: str) -> list:
     own repo legitimately names its client."""
     if not _git(root, "config", "core.hooksPath").stdout.strip():
         return []
+    return client_data_hits(root, base, branch)
+
+
+def client_data_hits(root: Path, base: str, branch: str, text: str = "") -> list:
+    """Client data in what `branch` adds to `base`, in its commit messages, or in
+    `text`. An unavailable denylist counts as a hit: unchecked is not passed."""
     terms = subprocess.run([sys.executable, str(DENYLIST_PY)], capture_output=True, text=True)
     if terms.returncode != 0:
         return ["(denylist unavailable: check the branch by hand)"]
     added = "\n".join(l[1:] for l in _git(root, "diff", f"{base}..{branch}").stdout.splitlines()
                       if l.startswith("+") and not l.startswith("+++"))
     msgs = _git(root, "log", "--format=%B", f"{base}..{branch}").stdout
-    return denylist_hits(added + "\n" + msgs, terms.stdout.splitlines())
+    return denylist_hits("\n".join((added, msgs, text)), terms.stdout.splitlines())
 
 
 def tidy_worktree(root: Path, wt: Path, branch: str) -> tuple:
