@@ -72,6 +72,27 @@ works a task in its own session. This supersedes the **Driver** and **Git** bull
 branch is now per task, and nothing is checked out in the project) and makes the stop hook and
 the state file's role in driving the loop obsolete.
 
+**2026-12-16 (BSTD-959): the queue is whatever is assigned to the bot.** Mark's decision. Tasks
+assigned to DevBot were never worked: the looper read only the SL project, and a task had to be
+added to it by hand. Sessions also assigned every new task to the bot by default, so 663 open tasks
+sat with it, and an assignment meant nothing. Now:
+
+- The runner reads DevBot's open tasks from Asana, in every registered project. No second project,
+  and no status to set. This supersedes the **Queue** bullet above. SL still exists, but being in it
+  has no effect.
+- A task is worked when nothing has been handed back since it was last given to the bot. It is given
+  by an assignment from Mark, PmBot or the bot itself (a session handing it over), or by a comment
+  from Mark or PmBot. An assignment or comment by anyone else, a client included, starts nothing.
+- What the looper has tried is kept in `$XDG_STATE_HOME/bain-studio/looper/attempts.json`. Looper
+  Status cannot hold it: 595 of the 663 tasks were in projects without the field.
+- Looper Status is for people to read. The runner writes it straight to the task and checks Asana's
+  reply. Through the mirror it was lost whenever the session had just commented, because the sync
+  took Asana's copy as newer, and the task was worked again in the next window.
+- `sync.py --create-task` leaves a task unassigned unless told otherwise; `--task-assignee bot` gives
+  it to the bot on purpose.
+- More than 40 ready tasks (`LOOPER_MAX_QUEUE`) starts none and notifies Mark: that is a backlog
+  assigned in bulk, not 40 requests.
+
 ## Consequences
 
 - One queue, one set of rules, one place to harden.

@@ -23,7 +23,7 @@ python3 studio/sync.py --create \               # scaffold a new Asana project
     --prefix ACME \
     --path /home/bain/code/vvv/clients/www/acme-corp \
     --yes
-python3 studio/sync.py --add-to-project SL \     # multi-home tasks into another project
+python3 studio/sync.py --add-to-project SL \     # add tasks to a second project
     --task-gid ACME-012,ACME-013                # (SL: queue them for the looper)
 ```
 

@@ -4,8 +4,8 @@ Two layers of testing for the studio-looper skill:
 
 1. **Unit tests** — `studio/tests/test_looper_logic.py`, run via `pytest studio/tests/`.
    Fast, free, part of the normal test suite. Cover the pure functions in
-   `studio/scripts/looper_logic.py` (concurrency classification, queue building/priority
-   sort, orphan detection, deadline calculation) — the deterministic logic that used to
+   `studio/scripts/looper_logic.py` (concurrency classification, which assigned tasks are
+   worked and in what order, deadline calculation) — the deterministic logic that used to
    be duplicated as inline Python heredocs inside SKILL.md and was never tested.
 
 2. **Behavioral evals** — this directory. Invoke the actual skill headless
@@ -46,8 +46,5 @@ a `finally` block, and register it in `SCENARIOS`.
 Candidates not yet covered (need care to keep them cheap and side-effect-free in SLT):
 - Duplicate-work guard: a task re-queued with no new Notes/comments after being marked
   Review should bounce straight back to Review with a note, not redo the work.
-- Target routing guard: a task whose prefix doesn't resolve in `projects.json` should be
+- Target routing guard: a task whose prefix doesn't resolve in the registry should be
   marked Blocked, never guessed.
-- Orphan recovery: a task stuck `In progress` with no live session gets reset to `Queue`
-  (the `looper_logic.find_orphans` unit tests already cover the pure function — this
-  would confirm the skill actually calls it and edits the mirror accordingly end-to-end).

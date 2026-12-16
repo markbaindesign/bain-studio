@@ -8,8 +8,7 @@ this file instead of re-embedding the logic.
 
 Covers:
   - Step 1a concurrency guard (LIVE / STALE state-file classification)
-  - Step 2 queue building (Priority sort, ## DONE exclusion)
-  - Step 2 orphan recovery (In Progress tasks with no live session)
+  - Which tasks assigned to the bot the runner works, and in what order
   - Deadline calculation (earlier of quota reset / --for duration)
 
 See studio/tests/test_looper_logic.py for unit tests.
@@ -115,6 +114,7 @@ def classify_single_file(path: str, text: str, mtime: datetime.datetime, now: da
 # ---------------------------------------------------------------------------
 
 WINDOW_EXIT_NO_PROGRESS = "no-progress"
+WINDOW_EXIT_DRAINED = "drained"
 WINDOW_EXIT_DEADLINE = "deadline"
 WINDOW_EXIT_MAX_ITERATIONS = "max-iterations"
 
@@ -169,103 +169,133 @@ def window_summary(label: str, tasks_done: int, remaining: list[str],
 
 
 # ---------------------------------------------------------------------------
-# Mirror parsing / queue building
+# The queue: tasks assigned to the bot (ADR 009, addendum 2026-12-16)
 # ---------------------------------------------------------------------------
 
 @dataclass
-class MirrorTask:
+class BotTask:
     local_id: str
     title: str
-    priority: str  # "High", "Medium", "Low", "none", or whatever the mirror has
-    looper_status: str
-    order: int  # position in the mirror, for stable tiebreak
-    in_done_section: bool = False
-    asana_id: str = ""
+    asana_id: str
+    prefix: str
+    priority: str = "none"
+    due: str = ""
+    created: str = ""
 
 
-_TASK_HEADER_RE = re.compile(r"^###\s*(.+)$", re.MULTILINE)
+HANDOVER_RE = re.compile(r"^\s*(?:@\S+\s+)?(?:Review|Blocked|Done|Answer)\s*:", re.IGNORECASE)
+PARKED_SECTIONS = {"done", "completed", "someday/maybe", "someday"}
+SKIP_TAGS = {"waiting on mark", "no-ai"}
+HANDED_OVER_STATUSES = {"review", "blocked", "done"}
+# A task Mark has just assigned or commented on is the webhook listener's: it
+# polls every 3 minutes. Within this long of his action the looper leaves it.
+LISTENER_GRACE_S = 15 * 60
+# A listener run lasts an hour at most, plus its start-up and tidying.
+LISTENER_RUN_S = 70 * 60
 
 
-def parse_mirror_tasks(mirror_text: str) -> list[MirrorTask]:
-    """Split a mirror file into task blocks, tagging each with its ## DONE membership."""
-    done_idx = mirror_text.find("\n## DONE")
-    blocks = re.split(r"\n(?=### )", mirror_text)
-
-    tasks = []
-    offset = 0
-    for order, block in enumerate(blocks):
-        block_start = mirror_text.find(block, offset)
-        offset = block_start + 1 if block_start >= 0 else offset
-        if not block.strip().startswith("###"):
-            continue
-        m = _TASK_HEADER_RE.match(block.strip())
-        if not m:
-            continue
-        header_line = m.group(1).strip()
-        local_id_m = re.search(r"\*\*Local ID:\*\*\s*(\S+)", block)
-        local_id = local_id_m.group(1) if local_id_m else header_line.split()[0]
-        prio_m = re.search(r"\*\*Priority:\*\*\s*(.+)", block)
-        priority = prio_m.group(1).strip() if prio_m else "none"
-        status_m = re.search(r"\*\*Looper Status:\*\*\s*(.+)", block)
-        looper_status = status_m.group(1).strip() if status_m else ""
-        in_done = done_idx != -1 and block_start > done_idx
-        gid_m = re.search(r"\*\*Asana ID:\*\*\s*(\d+)", block)
-
-        tasks.append(MirrorTask(
-            local_id=local_id, title=header_line, priority=priority,
-            looper_status=looper_status, order=order, in_done_section=in_done,
-            asana_id=gid_m.group(1) if gid_m else "",
-        ))
-    return tasks
+def field_value(task: dict, name: str) -> str:
+    for cf in task.get("custom_fields") or []:
+        if ((cf or {}).get("name") or "").strip().lower() == name.lower():
+            return (cf.get("display_value") or "").strip()
+    return ""
 
 
-def build_queue(tasks: list[MirrorTask]) -> list[MirrorTask]:
-    """Filter to workable Queue tasks and sort by Priority (High > Medium > Low > none),
-    mirror order as tiebreak. Tasks in ## DONE are never queued regardless of status text
-    (a completed task's stale 'Queue' field is noise, not work)."""
-    workable = [
-        t for t in tasks
-        if not t.in_done_section and t.looper_status.strip().lower().startswith("queue")
-    ]
-    return sorted(workable, key=lambda t: (PRIORITY_ORDER.get(t.priority.strip().lower(), 3), t.order))
+def parse_at(stamp: str) -> datetime.datetime | None:
+    """An Asana timestamp (or the listener's) as an aware UTC datetime."""
+    try:
+        at = datetime.datetime.fromisoformat((stamp or "")[:19])
+    except ValueError:
+        return None
+    return at.replace(tzinfo=datetime.timezone.utc)
 
 
-def find_orphans(tasks: list[MirrorTask], live_current_tasks: set[str]) -> list[str]:
-    """Local IDs of tasks stuck at 'In progress' with no live session claiming them."""
-    return [
-        t.local_id for t in tasks
-        if not t.in_done_section
-        and t.looper_status.strip().lower() == "in progress"
-        and t.local_id not in live_current_tasks
-    ]
+def task_skip_reason(task: dict) -> str:
+    """Why a task assigned to the bot is not ready to work, from the task alone.
+    "" when nothing about it stands in the way."""
+    if task.get("completed"):
+        return "completed"
+    tags = {(t.get("name") or "").strip().lower() for t in task.get("tags") or []}
+    for tag in sorted(tags & SKIP_TAGS):
+        return f"tagged {tag}"
+    sections = [((m.get("section") or {}).get("name") or "").strip().lower()
+                for m in task.get("memberships") or []]
+    for sec in sections:
+        if sec in PARKED_SECTIONS:
+            return f"in {sec}"
+    if any(not d.get("completed") for d in task.get("dependencies") or []):
+        return "waiting on another task"
+    return ""
 
 
-def set_task_fields(mirror_text: str, local_id: str, fields: dict) -> str:
-    """Rewrite `- **Name:** value` lines inside one task's block of a mirror.
+def is_handover(story: dict, user_gid: str) -> bool:
+    """Is this bot comment one that handed the task to Mark (a Review, Blocked,
+    Done or Answer note, or any comment that @-mentions him)? A silent progress
+    comment is not: work may still be open after it."""
+    if HANDOVER_RE.match(story.get("text") or ""):
+        return True
+    return bool(user_gid) and f'data-asana-gid="{user_gid}"' in (story.get("html_text") or "")
 
-    The runner moves a task's Looper Status (and assignee) this way and lets
-    sync.py push it, as the skill always did by hand. Only the named task's block
-    is touched, and only lines that already exist: a field missing from the block
-    raises rather than being appended somewhere sync.py would not read it.
+
+def thread_skip_reason(task: dict, stories: list, trigger_users: set, bot_gid: str,
+                       user_gid: str, now: datetime.datetime,
+                       attempted: str = "", listener_wake: str = "") -> str:
+    """Why the looper leaves this task alone, from its history. "" means work it.
+
+    One rule: work a task when nothing has been handed back since it was last
+    given to the bot. "Given" is a comment from Mark or PmBot, an assignment by
+    either or by the bot itself (a session handing a task over), or its creation
+    by one of them. Anybody else, a client included, never starts a run.
     """
-    blocks = re.split(r"(\n(?=### ))", mirror_text)
-    hit = False
-    for i, block in enumerate(blocks):
-        if not block.startswith("### "):
-            continue
-        lid = re.search(r"\*\*Local ID:\*\*\s*(\S+)", block)
-        if not lid or lid.group(1) != local_id:
-            continue
-        for name, value in fields.items():
-            pat = re.compile(r"^(- \*\*" + re.escape(name) + r":\*\*) .*$", re.MULTILINE)
-            if not pat.search(block):
-                raise KeyError(f"{local_id} has no '{name}' line in the mirror")
-            block = pat.sub(lambda m: f"{m.group(1)} {value}", block, count=1)
-        blocks[i] = block
-        hit = True
-    if not hit:
-        raise KeyError(f"{local_id} is not in the mirror")
-    return "".join(blocks)
+    trusted = set(trigger_users) | {bot_gid}
+    given = human = handed = last_bot = ""
+    assigned_seen = False
+    last_assigner = last_assigned = ""
+    for s in stories or []:
+        at = s.get("created_at") or ""
+        who = (s.get("created_by") or {}).get("gid")
+        kind = s.get("resource_subtype")
+        if kind == "assigned":
+            assigned_seen = True
+            if at >= last_assigned:
+                last_assigned, last_assigner = at, who
+        if kind == "comment_added":
+            if who == bot_gid:
+                last_bot = max(last_bot, at)
+                if is_handover(s, user_gid):
+                    handed = max(handed, at)
+            elif who in trigger_users:
+                human = max(human, at)
+    if assigned_seen:
+        if last_assigner in trusted:
+            given = last_assigned
+            if last_assigner in trigger_users:
+                human = max(human, last_assigned)
+    elif (task.get("created_by") or {}).get("gid") in trusted:
+        given = task.get("created_at") or ""
+        if (task.get("created_by") or {}).get("gid") in trigger_users:
+            human = max(human, given)
+    given = max(given, human)
+    if not given:
+        return "not assigned by Mark or the studio"
+    if handed >= given:
+        return "handed back to Mark"
+    if field_value(task, "Looper Status").lower() in HANDED_OVER_STATUSES and last_bot and human <= last_bot:
+        return "handed back to Mark"
+    if attempted and attempted[:19] >= given[:19]:
+        return "already tried"
+    human_at, wake_at = parse_at(human), parse_at(listener_wake)
+    if human_at and (now - human_at).total_seconds() < LISTENER_GRACE_S:
+        return "just given to the bot: the listener has it"
+    if wake_at and (now - wake_at).total_seconds() < LISTENER_RUN_S:
+        return "the listener is working it"
+    return ""
+
+
+def order_queue(tasks: list) -> list:
+    """Priority (High, Medium, Low, none), then due date (none last), then oldest."""
+    return sorted(tasks, key=lambda t: (PRIORITY_ORDER.get(t.priority.strip().lower(), 3),
+                                        t.due or "9999", t.created, t.asana_id))
 
 
 OUTCOME_COMPLETE = "COMPLETE"
@@ -357,13 +387,6 @@ def _cli_check_path(path: str) -> None:
     print(classify_single_file(str(p), text, mtime, now).status)
 
 
-def _cli_queue(mirror_path: str) -> None:
-    text = Path(mirror_path).read_text()
-    tasks = parse_mirror_tasks(text)
-    for t in build_queue(tasks):
-        print(f"{t.local_id}\t{t.priority}\t{t.title}")
-
-
 def _cli_live_tasks(target_prefix: str, state_dir: str = "/tmp/studio-looper") -> None:
     """Local IDs claimed as current_task by a LIVE session, one per line.
 
@@ -379,14 +402,6 @@ def _cli_live_tasks(target_prefix: str, state_dir: str = "/tmp/studio-looper") -
             print(r.current_task)
 
 
-def _cli_orphans(mirror_path: str, live_tasks: str) -> None:
-    text = Path(mirror_path).read_text()
-    tasks = parse_mirror_tasks(text)
-    live = set(filter(None, live_tasks.split(",")))
-    for local_id in find_orphans(tasks, live):
-        print(local_id)
-
-
 def _cli_deadline(reset_ts: str, for_deadline: str) -> None:
     rt = float(reset_ts) if reset_ts else None
     fd = datetime.datetime.fromisoformat(for_deadline) if for_deadline else None
@@ -398,7 +413,7 @@ if __name__ == "__main__":
     import sys
 
     if len(sys.argv) < 2:
-        print("usage: looper_logic.py {concurrency|live-tasks|queue|orphans|deadline|check-path} ...",
+        print("usage: looper_logic.py {concurrency|live-tasks|deadline|check-path} ...",
               file=sys.stderr)
         sys.exit(2)
 
@@ -407,10 +422,6 @@ if __name__ == "__main__":
         _cli_concurrency(*args)
     elif cmd == "live-tasks":
         _cli_live_tasks(*args)
-    elif cmd == "queue":
-        _cli_queue(*args)
-    elif cmd == "orphans":
-        _cli_orphans(*args)
     elif cmd == "check-path":
         _cli_check_path(*args)
     elif cmd == "deadline":

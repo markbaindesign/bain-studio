@@ -1,10 +1,16 @@
 import datetime
+
+import pytest
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "scripts"))
 
 from looper_logic import (
+    BotTask,
+    order_queue,
+    task_skip_reason,
+    thread_skip_reason,
     WINDOW_EXIT_DEADLINE,
     WINDOW_EXIT_MAX_ITERATIONS,
     WINDOW_EXIT_NO_PROGRESS,
@@ -12,12 +18,9 @@ from looper_logic import (
     _cli_live_tasks,
     classify_concurrency,
     classify_single_file,
-    build_queue,
     capped_deadline,
     compute_deadline,
-    find_orphans,
     max_plan_env,
-    parse_mirror_tasks,
     parse_state_frontmatter,
     window_summary,
 )
@@ -145,135 +148,100 @@ deadline: 2026-07-22T20:00:00
 
 
 # ---------------------------------------------------------------------------
-# parse_mirror_tasks / build_queue
+# Which assigned tasks the looper works
 # ---------------------------------------------------------------------------
 
-MIRROR = """\
-# Bot Asana Task Mirror
-Last synced: 2026-07-22
-
-## Studio Looper
-
-### SL-001 — Low priority task
-- **Local ID:** SL-001
-- **Priority:** Low
-- **Looper Status:** Queue
-
-### SL-002 — High priority task
-- **Local ID:** SL-002
-- **Priority:** High
-- **Looper Status:** Queue
-
-### SL-003 — Medium priority task, blocked
-- **Local ID:** SL-003
-- **Priority:** Medium
-- **Looper Status:** Blocked
-
-### SL-004 — No priority task
-- **Local ID:** SL-004
-- **Priority:** none
-- **Looper Status:** Queue
-
-### SL-005 — Another high priority task
-- **Local ID:** SL-005
-- **Priority:** High
-- **Looper Status:** Queue
-
-## DONE
-
-### SL-099 — Completed task with stale Queue status
-- **Local ID:** SL-099
-- **Priority:** High
-- **Looper Status:** Queue (completed, not workable)
-"""
+BOT, MARK, PM, CLIENT = "9", "1", "2", "7"
+NOW = datetime.datetime(2026, 12, 16, 2, 0, tzinfo=datetime.timezone.utc)
 
 
-def test_parse_mirror_tasks_extracts_all_tasks_and_done_flag():
-    tasks = parse_mirror_tasks(MIRROR)
-    ids = [t.local_id for t in tasks]
-    assert ids == ["SL-001", "SL-002", "SL-003", "SL-004", "SL-005", "SL-099"]
-    done_flags = {t.local_id: t.in_done_section for t in tasks}
-    assert done_flags["SL-005"] is False
-    assert done_flags["SL-099"] is True
+def comment(who, at, text="hello", html=""):
+    return {"resource_subtype": "comment_added", "created_by": {"gid": who},
+            "created_at": at, "text": text, "html_text": html}
 
 
-def test_build_queue_orders_by_priority_then_mirror_order():
-    tasks = parse_mirror_tasks(MIRROR)
-    queue = build_queue(tasks)
-    # High (SL-002, SL-005, mirror order) > Low (SL-001) > none (SL-004); SL-003 excluded (Blocked)
-    assert [t.local_id for t in queue] == ["SL-002", "SL-005", "SL-001", "SL-004"]
+def assigned(who, at):
+    return {"resource_subtype": "assigned", "created_by": {"gid": who}, "created_at": at}
 
 
-def test_build_queue_excludes_blocked_and_done_section():
-    tasks = parse_mirror_tasks(MIRROR)
-    queue_ids = {t.local_id for t in build_queue(tasks)}
-    assert "SL-003" not in queue_ids  # Blocked, not Queue
-    assert "SL-099" not in queue_ids  # in DONE despite "Queue" text
-    assert "SL-001" in queue_ids
+def thread(stories, creator=BOT, created="2026-12-01T09:00:00.000Z", status="", **kw):
+    t = {"created_by": {"gid": creator}, "created_at": created,
+         "custom_fields": [{"name": "Looper Status", "display_value": status}]}
+    return thread_skip_reason(t, stories, {MARK, PM}, BOT, MARK, NOW, **kw)
 
 
-def test_build_queue_low_priority_sorts_after_none_is_false():
-    tasks = parse_mirror_tasks(MIRROR)
-    queue = build_queue(tasks)
-    prios = [t.priority.lower() for t in queue]
-    # Low priority task IS queued too, just sorts after high, before none.
-    assert "low" in [t.priority.lower() for t in tasks if t.local_id == "SL-001"]
-    # SL-001 is Low and Queue - should be in queue at all
-    ids = [t.local_id for t in queue]
-    assert "SL-001" in ids
-    assert ids.index("SL-001") > ids.index("SL-002")  # Low sorts after High
-    assert ids.index("SL-004") > ids.index("SL-001")   # none sorts after Low
+def test_assigning_a_task_to_the_bot_is_enough():
+    assert thread([assigned(MARK, "2026-12-15T10:00:00.000Z")]) == ""
+    assert thread([assigned(BOT, "2026-12-15T10:00:00.000Z")]) == ""   # a session gave it over
+    assert thread([]) == ""                                            # created already assigned
 
 
-# ---------------------------------------------------------------------------
-# find_orphans
-# ---------------------------------------------------------------------------
-
-ORPHAN_MIRROR = """\
-# Bot Asana Task Mirror
-
-## Studio Looper
-
-### SL-010 — Stuck in progress, no live session
-- **Local ID:** SL-010
-- **Priority:** High
-- **Looper Status:** In progress
-
-### SL-011 — In progress, claimed by a live session
-- **Local ID:** SL-011
-- **Priority:** High
-- **Looper Status:** In progress
-
-### SL-012 — Just queued, not an orphan
-- **Local ID:** SL-012
-- **Priority:** High
-- **Looper Status:** Queue
-
-## DONE
-
-### SL-013 — Done section, stale in-progress text
-- **Local ID:** SL-013
-- **Priority:** High
-- **Looper Status:** In progress
-"""
+def test_a_client_never_starts_a_run():
+    assert thread([], creator=CLIENT) == "not assigned by Mark or the studio"
+    assert thread([assigned(CLIENT, "2026-12-15T10:00:00.000Z")]) == "not assigned by Mark or the studio"
+    given = assigned(MARK, "2026-12-10T10:00:00.000Z")
+    review = comment(BOT, "2026-12-11T10:00:00.000Z", "Review: look")
+    assert thread([given, review, comment(CLIENT, "2026-12-12T10:00:00.000Z")]) == "handed back to Mark"
 
 
-def test_find_orphans_flags_unclaimed_in_progress_only():
-    tasks = parse_mirror_tasks(ORPHAN_MIRROR)
-    orphans = find_orphans(tasks, live_current_tasks={"SL-011"})
-    assert orphans == ["SL-010"]
+@pytest.mark.parametrize("note", [
+    dict(text="Review: try it"), dict(text="Blocked: which one?"), dict(text="@Mark Done: live"),
+    dict(text="It is the second one.", html='<a data-asana-gid="1">@Mark</a> It is the second one.')])
+def test_a_handed_back_task_is_not_worked_again(note):
+    given = assigned(MARK, "2026-12-10T10:00:00.000Z")
+    back = comment(BOT, "2026-12-11T10:00:00.000Z", note["text"], note.get("html", ""))
+    assert thread([given, back]) == "handed back to Mark"
+    # Until Mark says something new, or gives it to the bot again.
+    assert thread([given, back, comment(MARK, "2026-12-12T10:00:00.000Z")]) == ""
+    assert thread([given, back, assigned(MARK, "2026-12-12T10:00:00.000Z")]) == ""
 
 
-def test_find_orphans_ignores_done_section():
-    tasks = parse_mirror_tasks(ORPHAN_MIRROR)
-    orphans = find_orphans(tasks, live_current_tasks=set())
-    assert "SL-013" not in orphans
+def test_a_silent_progress_comment_does_not_hand_a_task_back():
+    assert thread([assigned(MARK, "2026-12-10T10:00:00.000Z"),
+                   comment(BOT, "2026-12-11T10:00:00.000Z", "Half the pages are moved.")]) == ""
 
 
-def test_find_orphans_empty_when_all_claimed():
-    tasks = parse_mirror_tasks(ORPHAN_MIRROR)
-    orphans = find_orphans(tasks, live_current_tasks={"SL-010", "SL-011"})
-    assert orphans == []
+def test_a_status_mark_set_holds_after_the_bot_spoke():
+    s = [assigned(MARK, "2026-12-10T10:00:00.000Z"),
+         comment(BOT, "2026-12-11T10:00:00.000Z", "Moved the pages.")]
+    assert thread(s, status="Review") == "handed back to Mark"
+    assert thread(s, status="In progress") == ""   # a stranded run, not a finished one
+
+
+def test_a_tried_task_waits_for_something_new():
+    given = [assigned(MARK, "2026-12-10T10:00:00.000Z")]
+    assert thread(given, attempted="2026-12-11T02:00:00Z") == "already tried"
+    again = given + [comment(MARK, "2026-12-12T10:00:00.000Z")]
+    assert thread(again, attempted="2026-12-11T02:00:00Z") == ""
+
+
+def test_the_looper_leaves_the_listeners_work_to_it():
+    assert "listener" in thread([assigned(MARK, "2026-12-16T01:55:00.000Z")])
+    old = [assigned(MARK, "2026-12-15T10:00:00.000Z")]
+    assert "listener" in thread(old, listener_wake="2026-12-16T01:30:00Z")
+    # Woken, but it never answered: the looper picks it up.
+    assert thread(old, listener_wake="2026-12-15T10:01:00Z") == ""
+    # The listener ignores the bot's own assignments, so there is nothing to wait for.
+    assert thread([assigned(BOT, "2026-12-16T01:55:00.000Z")]) == ""
+
+
+@pytest.mark.parametrize("extra,reason", [
+    ({}, ""),
+    ({"completed": True}, "completed"),
+    ({"tags": [{"name": "Waiting on Mark"}]}, "tagged waiting on mark"),
+    ({"tags": [{"name": "no-ai"}]}, "tagged no-ai"),
+    ({"memberships": [{"section": {"name": "SOMEDAY/MAYBE"}}]}, "in someday/maybe"),
+    ({"dependencies": [{"completed": True}, {"completed": False}]}, "waiting on another task"),
+    ({"dependencies": [{"completed": True}]}, "")])
+def test_task_skip_reason(extra, reason):
+    assert task_skip_reason(dict({"name": "t"}, **extra)) == reason
+
+
+def test_queue_order_is_priority_then_due_then_oldest():
+    t = lambda lid, p="none", due="", created="2026-12-01": BotTask(lid, lid, lid, "BD", p, due, created)
+    q = [t("old"), t("due", due="2026-12-20"), t("new", created="2026-12-05"), t("low", "Low"),
+         t("high", "High")]
+    assert [x.local_id for x in order_queue(q)] == ["high", "low", "due", "old", "new"]
 
 
 # ---------------------------------------------------------------------------
