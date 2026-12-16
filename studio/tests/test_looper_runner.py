@@ -423,11 +423,10 @@ def reviewed(env, monkeypatch):
     monkeypatch.setattr(lr.sync, "_get", lambda path, params=None: {
         "data": board["stories"] if path.endswith("/stories") else board["task"]})
 
-    def evaluate(root, branch, lid, text, bot_written, approved=""):
+    def evaluate(root, branch, lid, text, bot_written, approved=None):
         assert bot_written
         approvals.append(approved)
-        kind, reason, *rest = decisions.pop(0)
-        return ar.Decision(kind, reason, *rest)
+        return ar.Decision(*decisions.pop(0))
     monkeypatch.setattr(ar, "evaluate", evaluate)
     monkeypatch.setattr(ar, "merge", lambda root, branch, d: merged.append(branch) or "")
     for k, v in {"FAKE_WORK": "commit", "FAKE_OUTCOME": "COMPLETE", "FAKE_LID": "BD-7"}.items():
@@ -474,9 +473,11 @@ def test_sent_back_twice_becomes_one_question(reviewed):
                                     "Is studio/x.py on feature/y right at https://example.com?"])
 def test_a_question_for_mark_always_fits_the_comment_rules(reviewed, reason):
     r = reviewed
-    r.decisions += [(r.ar.ASK, reason)]
+    kw = dict(question=reason) if reason.endswith("?") else {}
+    r.decisions += [r.ar.Decision(r.ar.ASK, reason, reasons=("it deletes tests", "it changes the rules that keep the bots in check"), **kw)]
     r.lr.work_task(task("BD-7"), "RUN")
     note = r.calls["notes"][0][1]
+    assert "keep the bots in check" in note         # whatever else is cut, he is told this
     assert r.lr.sync.validate_progress_note(note) == "" and not r.merged
 
 
@@ -693,7 +694,7 @@ def answer(text, who="1"):
 
 
 def ask(r, reason="it deletes tests", **kw):
-    r.decisions += [r.ar.Decision(r.ar.ASK, reason, **kw)]
+    r.decisions += [r.ar.Decision(r.ar.ASK, reason, **dict(dict(sha="abc", reasons=(reason,)), **kw))]
     r.lr.work_task(task("BD-7"), "RUN")
 
 
@@ -702,12 +703,13 @@ def test_marks_yes_merges_the_same_branch_without_coding_it_again(reviewed):
     ask(r)
     assert "answer yes" in r.calls["notes"][0][1]
     r.lr.finish_pending("RUN2")                     # no answer yet: nothing happens
-    assert r.approvals == [""] and list(r.lr.read_pending()) == ["1001"]
+    assert r.approvals == [None] and list(r.lr.read_pending()) == ["1001"]
     r.board["stories"] = [answer("yes")]
     r.argv.write_text("")
     r.decisions += [(r.ar.MERGE, "ok")]
     r.lr.finish_pending("RUN3")
-    assert r.merged == ["looper/RUN/BD-7"] and r.approvals[-1] == "yes" and r.done
+    assert r.merged == ["looper/RUN/BD-7"] and r.done
+    assert r.approvals[-1] == r.ar.Approval("yes", "", "abc", ("it deletes tests",))
     assert r.argv.read_text() == "" and r.lr.read_pending() == {}
 
 
@@ -765,3 +767,19 @@ def test_the_queue_leaves_out_work_whose_review_is_not_finished(asana, monkeypat
     board["tasks"] = [asana_task("1")]
     lr.set_pending("1", {"target": "SL"})
     assert lr.bot_queue() == ([], [("BD-1", "its review is not finished")])
+
+
+@pytest.mark.parametrize("status,kept", [(404, []), (500, ["1001"])])
+def test_one_unreadable_task_does_not_stop_the_window(reviewed, monkeypatch, status, kept):
+    from types import SimpleNamespace as NS
+    r = reviewed
+    ask(r)
+
+    def get(path, params=None):
+        e = RuntimeError(str(status))
+        e.response = NS(status_code=status)
+        raise e
+    monkeypatch.setattr(r.lr.sync, "_get", get)
+    monkeypatch.setattr(r.lr.time, "sleep", lambda s: None)
+    assert r.lr.finish_pending("RUN2") is True
+    assert list(r.lr.read_pending()) == kept and r.merged == []

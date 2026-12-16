@@ -95,6 +95,14 @@ End your reply with exactly one line, the JSON on a single line:
 """
 
 
+class Approval(NamedTuple):
+    """Mark's yes: to these reasons, about this commit, and nothing else."""
+    words: str
+    question: str = ""
+    sha: str = ""            # "" from the command line: whatever is there now
+    reasons: tuple = ("*",)  # ("*",) likewise: a session has shown him the work
+
+
 class Decision(NamedTuple):
     kind: str                # MERGE, FIX, ASK or LATER
     reason: str              # one plain line: why
@@ -105,6 +113,8 @@ class Decision(NamedTuple):
     passed: int = 0          # tests that passed
     paths: tuple = ()
     mergeable: bool = True   # would Mark's yes be enough to merge it?
+    question: str = ""       # the reviewer's question, when ASK
+    reasons: tuple = ()      # what this script needs his yes for, when ASK
 
 
 def eligible(root: Path) -> bool:
@@ -164,10 +174,14 @@ def build_merge(root: Path, sha: str, message: str, tmp: Path) -> str:
 
 
 def review(tree: Path, packet: Path, sha: str, tests: str, root: Path, log: Path,
-           approved: str = "") -> tuple:
+           approved: Approval | None = None) -> tuple:
     """(verdict dict or None, hit the usage limit). The session can read `tree`
     and `packet` and do nothing else."""
-    told = (f" Mark has already decided this about it, so do not ask again: {approved!r}." if approved else "")
+    told = ""
+    if approved:
+        asked = approved.question or " and ".join(r for r in approved.reasons if r != "*")
+        told = (f" Mark was asked about it ({asked!r}) and" if asked else " Mark") + \
+               f" answered {approved.words!r}. That is settled, so do not ask it again."
     argv = [CLAUDE_BIN, "-p", PROMPT.format(packet=packet, tests=tests, sha=sha, approved=told),
             "--model", REVIEW_MODEL, "--restricted", "--strict-mcp-config",
             "--tools", "Read,Glob,Grep", "--add-dir", str(packet),
@@ -188,13 +202,13 @@ def review(tree: Path, packet: Path, sha: str, tests: str, root: Path, log: Path
 
 
 def evaluate(root: Path, branch: str, lid: str, task_text: str, bot_written: bool,
-             approved: str = "") -> Decision:
+             approved: Approval | None = None) -> Decision:
     """Decide what happens to `branch`. Changes nothing but leaves the tested merge
     commit in the repository, unreferenced, for merge() to use.
 
-    `approved` is Mark's answer to a question an earlier review asked. It settles
-    that question; the tests, the client-data check and the review still apply.
-    The looper never passes it."""
+    `approved` settles only what it names, on the commit he was asked about: one
+    more commit and it counts for nothing. The tests, the client-data check and the
+    review always apply."""
     root = Path(root)
     if not eligible(root):
         return Decision(ASK, "this repository is not one that merges without you")
@@ -209,6 +223,8 @@ def evaluate(root: Path, branch: str, lid: str, task_text: str, bot_written: boo
     paths = changed()
     gone = [p for p in changed("--diff-filter=D") if TEST_PATHS.search(p)]
     at = dict(sha=sha, paths=paths)
+    if approved and approved.sha not in ("", sha):
+        approved = None
 
     hits = (bot_worktree.client_data_hits(root, base, sha) if root.name in PUBLIC_REPOS
             else bot_worktree.guard_hits(root, base, sha))
@@ -258,15 +274,22 @@ def evaluate(root: Path, branch: str, lid: str, task_text: str, bot_written: boo
     at["summary"] = str(verdict.get("summary") or "").strip()
     if verdict["verdict"] == FIX:
         return Decision(FIX, "the reviewer found something to fix", tuple(verdict["findings"]), **at)
+    # All at once, so his one answer is about everything that needs it.
+    reasons = []
+    if gone:
+        reasons.append("it deletes tests")
+    if bot_written and any(SAFEGUARDS.search(p) for p in paths):
+        reasons.append("it changes the rules that keep the bots in check")
+    elif bot_written and needs_practice(paths):
+        reasons.append("it changes how the bots run")
+    settled = approved.reasons if approved else ()
+    reasons = tuple(r for r in reasons if "*" not in settled and r not in settled)
+    question = ""
     if verdict["verdict"] == ASK:
-        return Decision(ASK, str(verdict.get("question") or "").strip()
-                        or "the reviewer needs a decision from you", **at)
-    if gone and not approved:
-        return Decision(ASK, "it deletes tests", **at)
-    if bot_written and not approved and any(SAFEGUARDS.search(p) for p in paths):
-        return Decision(ASK, "it changes the rules that keep the bots in check", **at)
-    if bot_written and not approved and needs_practice(paths):
-        return Decision(ASK, "it changes how the bots run, so it needs a practice run first", **at)
+        question = (str(verdict.get("question") or "").strip()
+                    or "Is this what you want? The reviewer was not sure.")
+    if question or reasons:
+        return Decision(ASK, question or " and ".join(reasons), question=question, reasons=reasons, **at)
     return Decision(MERGE, "reviewed by a separate session", commit=commit, **at)
 
 
@@ -379,7 +402,7 @@ def main() -> int:
         ap.error(f"cannot resolve {args.task!r} to a task")
     d = evaluate(root, args.branch, args.task, task_text(gid),
                  bot_written=args.branch.startswith(BOT_BRANCHES),
-                 approved=args.approved)
+                 approved=Approval(args.approved) if args.approved else None)
     print(f"{d.kind}: {d.reason}" + (f"\n  {d.summary}" if d.summary else ""))
     for f in d.findings:
         print(f"- {f}")

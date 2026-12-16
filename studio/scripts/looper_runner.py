@@ -631,13 +631,14 @@ def set_pending(gid: str, entry: dict | None) -> None:
 
 def settle(task, root: Path, wt: Path, workdir: Path, branch: str, name: str, run_id: str,
            dropbox: str, tries: int = 0, since: str = "",
-           fix_used: bool = False, approved: str = "") -> str:
+           fix_used: bool = False,
+           approved=None) -> str:
     """Have finished work reviewed, and act on the decision. The coder gets one
     chance to fix what comes back. Mark hears only what needs him.
 
     `since` is when the coding started. Anything Mark said after that outranks the
-    work, so nothing merges over it. `approved` is his yes to a question an earlier
-    review asked, and then `since` is when he said it."""
+    work, so nothing merges over it. `approved` is his yes (auto_review.Approval) to what
+    an earlier review asked, and then `since` is when he said it."""
     lid = task.local_id
     d = None
     # Written first and removed only once there is an outcome, so a run stopped
@@ -674,7 +675,8 @@ def settle(task, root: Path, wt: Path, workdir: Path, branch: str, name: str, ru
                 break
             fix_used = entry["fix_used"] = True
             set_pending(task.asana_id, entry)
-        if d.kind == auto_review.MERGE and approved and auto_review.needs_practice(d.paths):
+        # Reached only with his yes: evaluate() asks before a bot's looper change merges.
+        if d.kind == auto_review.MERGE and TARGET != "SLT" and auto_review.needs_practice(d.paths):
             bad = auto_review.practice(root, d.commit)
             if bad:
                 d = auto_review.Decision(auto_review.FIX, "the practice run failed", (bad,))
@@ -772,20 +774,23 @@ def ask_mark(task, d, entry: dict) -> str:
         ask, why = "ask a session to finish the review of this work", "The automatic review kept failing"
     elif not question:
         ask, why = "look at this work with a session, then merge it or close it", f"It cannot merge itself: {d.reason}"
-    elif d.reason.endswith("?"):
-        ask, why = d.reason, f"Answer yes to merge it, or no. {d.summary}"
+    elif d.question:
+        ask, why = d.question, "Answer yes to merge it, or no"
     else:
-        ask, why = "answer yes to merge this work, or no", f"It needs you because {d.reason}"
-    note = f"@mark Review: {ask} || {why}"
+        ask, why = "answer yes to merge this work, or no", d.summary
+    needs = f"It needs your yes because {' and '.join(d.reasons)}" if question and d.reasons else ""
+    note = " || ".join(b for b in (f"@mark Review: {ask}", why, needs) if b)
     if sync.validate_progress_note(note):   # the reviewer's wording broke a comment rule
         note = ("@mark Review: " + ("answer yes to merge this work, or no" if question else
                                     "look at this work with a session") +
-                " || The reviewer has a question; a session can show it in full")
+                " || The reviewer's wording did not fit here; a session can show it in full"
+                + (f" || {needs}" if needs else ""))
         tlog("INFO", f"{task.local_id} question: {d.reason}")
     if TARGET == "SLT":
         note = note.replace("@mark ", "", 1)
     for f in d.findings:
         tlog("INFO", f"{task.local_id} finding: {f[:1500]}")
+    entry = dict(entry, approved=None, ask={"question": d.question, "sha": d.sha, "reasons": d.reasons})
     say(task, entry, f"{note} || Where: {entry['branch']} · ~/logs/task-looper.log", asked=question)
     set_status(task, "Review")
     return OUTCOME_COMPLETE
@@ -819,9 +824,19 @@ def finish_pending(run_id: str) -> bool:
         if p.get("note"):
             say(task, p, p["note"], asked=p.get("question", False))
             continue
-        approved, tries, since = p.get("approved", ""), p["tries"], p.get("since", "")
+        approved, tries, since = p.get("approved"), p["tries"], p.get("since", "")
+        approved = auto_review.Approval(*approved) if approved else None
         if p.get("asked"):
-            answer, at = marks_answer(gid, p["asked"])
+            try:
+                answer, at = marks_answer(gid, p["asked"])
+            except Exception as e:
+                # One unreadable task must not stop the rest of the queue.
+                if getattr(getattr(e, "response", None), "status_code", None) in (403, 404):
+                    drop_pending(gid)
+                    notify(f"{task.local_id} is gone from Asana with finished work waiting for your "
+                           f"answer. It is kept on {p['branch']}.")
+                tlog("WARNING", f"{task.local_id} could not read the answer: {e}")
+                continue
             if answer == "":
                 continue
             tlog("INFO", f"{task.local_id} Mark's answer: {answer}")
@@ -833,7 +848,10 @@ def finish_pending(run_id: str) -> bool:
             if answer == "other":
                 drop_pending(gid)   # new instructions, for the listener or the queue
                 continue
-            approved, tries, since = "yes", 0, at
+            asked = p.get("ask") or {}
+            approved = auto_review.Approval("yes", asked.get("question", ""), asked.get("sha") or "unknown",
+                                            tuple(asked.get("reasons") or ()))
+            tries, since = 0, at
         tlog("INFO", f"{task.local_id} review taken up again (try {tries + 1})")
         if not (read_attempts().get(gid) or {}).get("done"):
             record_attempt(gid, True)   # killed in the review: the coding itself was finished

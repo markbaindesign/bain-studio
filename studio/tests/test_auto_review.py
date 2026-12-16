@@ -137,7 +137,8 @@ def test_findings_go_back_and_a_question_goes_to_mark(repo):
     repo.verdict(verdict="fix", findings=["f.txt: wrong when empty"])
     assert decide(repo, name)[:3] == (ar.FIX, "the reviewer found something to fix", ("f.txt: wrong when empty",))
     repo.verdict(verdict="ask", question="Should this send email?")
-    assert decide(repo, name)[:2] == (ar.ASK, "Should this send email?")
+    d = decide(repo, name)
+    assert (d.kind, d.question, d.reasons) == (ar.ASK, "Should this send email?", ())
 
 
 def test_no_verdict_merges_nothing(repo):
@@ -166,7 +167,7 @@ def test_deleted_tests_client_data_and_other_repos_go_to_mark(repo, monkeypatch,
 
 def test_marks_yes_settles_his_question_and_nothing_else(repo, monkeypatch):
     name = repo.branch("looper/2", delete=["test_f.py"])
-    yes = lambda: ar.evaluate(repo.root, name, "BD-1", "t", False, approved="yes, drop those tests")
+    yes = lambda: ar.evaluate(repo.root, name, "BD-1", "t", False, approved=ar.Approval("yes, drop those tests"))
     assert yes().kind == ar.MERGE
     assert "yes, drop those tests" in " ".join(json.loads((repo.tmp / "seen.json").read_text())["argv"])
     repo.verdict(verdict="fix", findings=["broken"])
@@ -242,7 +243,7 @@ def test_the_command_knows_a_bots_branch(repo, monkeypatch, branch, bot):
 
 def test_marks_yes_lets_a_bots_change_to_its_limits_through(repo):
     name = repo.branch(files={"studio/hooks/x": "x\n"})
-    assert ar.evaluate(repo.root, name, "BD-1", "t", True, approved="yes").kind == ar.MERGE
+    assert ar.evaluate(repo.root, name, "BD-1", "t", True, approved=ar.Approval("yes")).kind == ar.MERGE
 
 
 @pytest.mark.parametrize("how", ["fails", "hangs"])
@@ -280,3 +281,19 @@ def test_the_coders_own_notes_are_kept_from_the_reviewer(monkeypatch):
     text = ar.task_text("5")
     assert "the brief" in text and "use blue" in text
     assert "perfect" not in text and "use red" not in text
+
+
+def test_a_yes_settles_only_what_was_asked_about_that_commit(repo):
+    name = repo.branch(files={"studio/hooks/x": "x\n"}, delete=["test_f.py"])
+    repo.verdict(verdict="ask", question="Should this send email?")
+    d = decide(repo, name)
+    assert d.question and d.reasons == ("it deletes tests", "it changes the rules that keep the bots in check")
+    repo.verdict()
+    again = lambda **kw: ar.evaluate(repo.root, name, "BD-1", "t", True,
+                                     approved=ar.Approval("yes", d.question, **dict(dict(sha=d.sha, reasons=d.reasons), **kw)))
+    assert again().kind == ar.MERGE
+    assert "Should this send email?" in " ".join(json.loads((repo.tmp / "seen.json").read_text())["argv"])
+    assert again(reasons=()).kind == ar.ASK                         # a yes to the email is no yes to the hooks
+    assert again(reasons=("it deletes tests",)).reasons == ("it changes the rules that keep the bots in check",)
+    repo.git("commit", "-q", "--allow-empty", "-m", "more", cwd=repo.tmp / "looper-1")
+    assert again().kind == ar.ASK                                   # code he was not asked about

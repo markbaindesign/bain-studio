@@ -56,8 +56,8 @@ python3 studio/scripts/auto_review.py --branch feature/x --task BSTD-963 --no-me
 back with findings, 3 needs Mark, 4 try again later.
 
 **Mark's answer.** When the looper asks him to merge something, a bare "yes" or "no" on the task is
-enough: the next window tests and reviews the same branch again, and merges it. Anything longer is
-taken as new instructions. A session can do the same at once with the branch the note names and his
+enough: the next window tests and reviews the same branch again, and merges it. His yes covers what the note asked, on the commit it was
+about, and nothing added later. Anything longer is taken as new instructions. A session can do the same at once with the branch the note names and his
 answer: `--approved "yes, drop those tests"`. That settles the question, including a
 bot's change to its own limits. The tests, the client-data check and the review still run.
 
