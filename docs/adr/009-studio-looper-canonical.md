@@ -82,7 +82,9 @@ sat with it, and an assignment meant nothing. Now:
   has no effect.
 - A task is worked when nothing has been handed back since it was last given to the bot. It is given
   by an assignment from Mark, PmBot or the bot itself (a session handing it over), or by a comment
-  from Mark or PmBot. An assignment or comment by anyone else, a client included, starts nothing.
+  from Mark or PmBot. An assignment or comment by anyone else, a client included, starts nothing,
+  and a comment made before such an assignment does not vouch for it.
+- The listener and the looper never work one task at once: each can see what the other holds.
 - What the looper has tried is kept in `$XDG_STATE_HOME/bain-studio/looper/attempts.json`. Looper
   Status cannot hold it: 595 of the 663 tasks were in projects without the field.
 - Looper Status is for people to read. The runner writes it straight to the task and checks Asana's
@@ -98,5 +100,5 @@ sat with it, and an assignment meant nothing. Now:
 
 - One queue, one set of rules, one place to harden.
 - `/task-looper` still resolves but only redirects - muscle memory gets a pointer, not a run.
-- Per-project targeted runs are expressed by queueing only that project's tasks in SL,
+- Per-project targeted runs are expressed by assigning only that project's tasks to the bot,
   not by a separate skill.

@@ -252,7 +252,9 @@ def asana(env, monkeypatch):
     monkeypatch.setattr(lr.sync, "SHARED_FIELD_GID", "lid_f")
     monkeypatch.setattr(lr, "USER_GID", "1")
     monkeypatch.setattr(lr.listener, "TRIGGER_USERS", {"1"})
+    monkeypatch.setattr(lr.listener, "STATE", env[5])
     monkeypatch.setattr(lr.listener, "HISTORY", env[5] / "history.json")
+    monkeypatch.setattr(lr.listener, "PENDING", env[5] / "pending.json")
     monkeypatch.setattr(lr.listener, "project_map", lambda: {
         p: NS(gid=g, ids_file=env[5] / "none.json")
         for p, g in {"BD": "P1", "SL": "Q", "SLT": "T"}.items()})
@@ -346,6 +348,38 @@ def test_a_backlog_assigned_to_the_bot_starts_nothing(env, monkeypatch):
     monkeypatch.setattr(lr, "notify", lambda msg, priority="normal": sent.append(priority))
     lr.run_window("test")
     assert worked == [] and sent == ["high"]
+
+
+def test_a_backlog_given_to_the_bot_mid_window_stops_it(env, monkeypatch):
+    lr = env[0]
+    reads = [[task("BD-1", "1")], [task(f"BD-{i}", str(i)) for i in range(2, lr.MAX_QUEUE + 4)]]
+    worked = window(lr, monkeypatch, [])
+    monkeypatch.setattr(lr, "bot_queue", lambda: (reads.pop(0), []))
+    monkeypatch.setattr(lr, "work_task", lambda t, r: worked.append(t.local_id) or "COMPLETE")
+    lr.run_window("test")
+    assert worked == ["BD-1"]
+
+
+def test_one_slow_answer_from_asana_does_not_end_the_window(env, monkeypatch):
+    lr = env[0]
+    answers = [TimeoutError("slow"), {"data": []}]
+
+    def get(path, params=None):
+        a = answers.pop(0)
+        if isinstance(a, Exception):
+            raise a
+        return a
+    monkeypatch.setattr(lr.sync, "_get", get)
+    monkeypatch.setattr(lr.time, "sleep", lambda s: None)
+    assert lr.assigned_tasks() == []
+
+
+def test_the_sandbox_runner_does_not_bury_the_other_queues_live_task(env, monkeypatch):
+    lr = env[0]
+    lr.record_attempt("1001", False)
+    lr.record_attempt("1001", False)
+    monkeypatch.setattr(lr, "TARGET", "SLT")
+    assert lr.dead_runs(lr.read_attempts()) == []
 
 
 def test_worktree_starts_from_a_named_branch(tmp_path):

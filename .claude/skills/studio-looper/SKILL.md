@@ -259,7 +259,7 @@ Reference only: this is `looper_runner.work_task`, not instructions for this ses
    already worked this window is not taken again.
 2. Records the task as started, and sets Looper Status to `In progress` where the project has it.
 3. Resolves the home project from the task's prefix **through the registry only**. No registered
-   repository (an SL-native task, an unregistered project) → Blocked with its own note.
+   repository (a project registered without one) → Blocked with its own note.
 4. Makes a worktree at `~/.local/share/bain-bot-worktrees/{PREFIX}/looper-{run}-{TASK}` on branch
    `looper/{run}/{TASK}`, from `develop` (or `main`). One branch per task: git checks a branch out
    in one worktree only, and the tidy step counts the branch's own commits.

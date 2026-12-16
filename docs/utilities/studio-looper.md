@@ -81,17 +81,22 @@ task. Both windows run on the Max login (`max_plan_env`), never the API key.
 | Tagged "Waiting on Mark" or `no-ai` | the tag goes |
 | Waiting on an open dependency | that task is completed |
 | In DONE or SOMEDAY/MAYBE | it is moved |
-| Given to the bot by Mark in the last 15 minutes, or woken by the listener in the last 70 | the listener has had its turn |
+| Given to the bot by Mark in the last 15 minutes, woken by the listener in the last 70, or waiting for a free slot with it | the listener has had its turn |
 | Assigned by anyone but Mark, PmBot or the bot, with no comment from Mark or PmBot since | Mark or PmBot comments or assigns it |
 | Not in a registered project, or a subtask with no project | never |
 
 A task in a registered project with no repository of its own gets a `Blocked:` note saying so.
 
-**Backlog limit.** Over 40 ready tasks (`LOOPER_MAX_QUEUE` in `studio/.env`), the window starts none
-and notifies at high priority.
+**Backlog limit.** Over 40 ready tasks (`LOOPER_MAX_QUEUE` in `studio/.env`), the window starts no
+more, whether they were there at the start or arrived during it, and notifies at high priority.
 
 **State.** `$XDG_STATE_HOME/bain-studio/looper/attempts.json` holds each task's last start and whether
 it finished. A run that died is taken again once; after a second, the task gets a `Blocked:` note.
+
+**Beside the listener.** The two never work one task at once. The listener writes the tasks waiting
+for a free slot to `pending.json` in its state folder, and the looper leaves them alone. While the
+looper works a task, the listener holds anything new on it until the run ends, then answers it. With
+the listener down, the looper takes such a comment in its next window.
 
 The note's template, the `@mark` mention that reaches his filtered inbox, and the
 one-task-one-comment rule are in [asana-comments](asana-comments.md).

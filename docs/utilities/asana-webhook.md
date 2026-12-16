@@ -286,6 +286,7 @@ State lives outside the repo, under `$XDG_STATE_HOME/bain-studio/asana-webhook/`
 | `inbox.json` | whether the inbox poll is on, and when it last ran |
 | `secrets.json` (0600) | per-project webhook secret and webhook GID |
 | `history.json` | per-task run timestamps (rate cap) and last wake time (sweep) |
+| `pending.json` | tasks waiting for a free slot, which the looper leaves alone |
 | `queue/` | events waiting for the worker |
 
 ## Troubleshooting

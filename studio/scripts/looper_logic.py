@@ -245,14 +245,20 @@ def is_handover(story: dict, user_gid: str) -> bool:
 
 def thread_skip_reason(task: dict, stories: list, trigger_users: set, bot_gid: str,
                        user_gid: str, now: datetime.datetime,
-                       attempted: str = "", listener_wake: str = "") -> str:
+                       attempted: str = "", listener_wake: str = "",
+                       finished: str = "", listener_queued: bool = False) -> str:
     """Why the looper leaves this task alone, from its history. "" means work it.
 
     One rule: work a task when nothing has been handed back since it was last
     given to the bot. "Given" is a comment from Mark or PmBot, an assignment by
     either or by the bot itself (a session handing a task over), or its creation
     by one of them. Anybody else, a client included, never starts a run. A note
-    from PmBot that is addressed to Mark is a handover, not an instruction.
+    from PmBot that is addressed to Mark is a handover, not an instruction. Once
+    somebody else assigns the task, only a comment made after that counts: an
+    older one was about something else.
+
+    attempted/finished: the looper's last run on it. listener_wake: when the
+    listener last started a run on it; listener_queued: it is waiting to.
     """
     trusted = set(trigger_users) | {bot_gid}
     given = human = handed = last_bot = ""
@@ -284,9 +290,17 @@ def thread_skip_reason(task: dict, stories: list, trigger_users: set, bot_gid: s
         given = task.get("created_at") or ""
         if (task.get("created_by") or {}).get("gid") in trigger_users:
             human = max(human, given)
+    if assigned_seen and last_assigner not in trusted and human <= last_assigned:
+        human = ""
     given = max(given, human)
     if not given:
         return "not assigned by Mark or the studio"
+    if listener_queued:
+        return "waiting its turn with the listener"
+    # Said while the looper was working it, so its closing note is no answer.
+    if attempted and finished and attempted[:19] < human[:19] <= finished[:19] \
+            and listener_wake[:19] < human[:19]:
+        handed = ""
     if handed >= given:
         return "handed back to Mark"
     if field_value(task, "Looper Status").lower() in HANDED_OVER_STATUSES and last_bot and human <= last_bot:

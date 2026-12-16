@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import fcntl
 import json
 import os
 import shutil
@@ -116,8 +117,6 @@ LOCK_DIR = Path("/tmp/studio-looper")
 LOCK = LOCK_DIR / "runner.lock"
 TARGETS = ("SL", "SLT")  # SL: every project's bot tasks. SLT: the sandbox project's only.
 MAX_QUEUE = int(os.getenv("LOOPER_MAX_QUEUE", "40"))
-ATTEMPTS = (Path(os.getenv("XDG_STATE_HOME", Path.home() / ".local/state"))
-            / "bain-studio" / "looper" / "attempts.json")
 TARGET = "SL"
 TASK_TIMEOUT_S = 60 * 60
 USER_GID = os.getenv("ASANA_USER_GID", "")
@@ -208,6 +207,8 @@ import bot_worktree  # noqa: E402
 import sync  # noqa: E402
 from asana_webhook_logic import dropbox_folder, hit_usage_limit, home_prefix  # noqa: E402
 
+ATTEMPTS = listener.LOOPER_ATTEMPTS     # the listener reads it, to keep off a task being worked
+
 TASK_FIELDS = ("name,completed,created_at,created_by.gid,due_on,tags.name,"
                "memberships.project.gid,memberships.section.name,"
                "dependencies.completed,custom_fields.gid,custom_fields.name,"
@@ -234,25 +235,48 @@ def record_attempt(gid: str, done: bool | None) -> None:
 
     This is the only state every task has: most projects carry no Looper Status
     field. A start with no finish is a run that died, and the task is taken again
-    once; see dead_runs for the second time."""
-    data = read_attempts()
-    if done is None:
-        data.pop(gid, None)
-    else:
-        entry = data.setdefault(gid, {"starts": 0})
-        if not done:
-            entry["starts"] = 1 if entry.get("done") else entry["starts"] + 1
-            entry["at"] = utc_now().strftime("%Y-%m-%dT%H:%M:%SZ")
-        entry["done"] = done
+    once; see dead_runs for the second time. Locked: the sandbox runner writes
+    the same file and may run at the same time."""
     ATTEMPTS.parent.mkdir(parents=True, exist_ok=True)
-    tmp = ATTEMPTS.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=1))
-    tmp.replace(ATTEMPTS)
+    stamp = utc_now().strftime("%Y-%m-%dT%H:%M:%SZ")
+    with ATTEMPTS.with_suffix(".lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        data = read_attempts()
+        if done is None:
+            data.pop(gid, None)
+        else:
+            entry = data.setdefault(gid, {"starts": 0})
+            if done:
+                entry["end"] = stamp
+            else:
+                entry["starts"] = 1 if entry.get("done") else entry["starts"] + 1
+                entry["at"] = stamp
+                entry["target"] = TARGET
+            entry["done"] = done
+        tmp = ATTEMPTS.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, indent=1))
+        tmp.replace(ATTEMPTS)
 
 
 def dead_runs(attempts: dict) -> list:
-    """GIDs of tasks whose run died twice without finishing."""
-    return [g for g, e in attempts.items() if not e.get("done") and e.get("starts", 0) >= 2]
+    """GIDs of tasks whose run died twice without finishing. Only this queue's:
+    the other runner may be working one of its own right now."""
+    return [g for g, e in attempts.items() if not e.get("done") and e.get("starts", 0) >= 2
+            and e.get("target", TARGET) == TARGET]
+
+
+def asana_get(path: str, params: dict) -> dict:
+    """sync._get, tried again when Asana is slow or rate-limits. The queue is read
+    before every task, with a call per task, so one timeout would otherwise end a
+    window that still has work."""
+    for wait in (5, 20, 60, None):
+        try:
+            return sync._get(path, params)
+        except Exception as e:
+            if wait is None:
+                raise
+            log(f"Asana read failed ({type(e).__name__}); trying again in {wait}s")
+            time.sleep(wait)
 
 
 def assigned_tasks() -> list:
@@ -263,7 +287,7 @@ def assigned_tasks() -> list:
                   "completed_since": "now", "limit": 100, "opt_fields": TASK_FIELDS}
         if offset:
             params["offset"] = offset
-        page = sync._get("/tasks", params)
+        page = asana_get("/tasks", params)
         out += page.get("data") or []
         offset = (page.get("next_page") or {}).get("offset")
         if not offset:
@@ -277,7 +301,8 @@ def bot_queue() -> tuple[list, list]:
         raise RuntimeError("no registered projects found: the queue would look empty when it is not")
     prefix_of_gid = {p.gid: prefix for prefix, p in projects.items()}
     wanted = {"SLT"} if TARGET == "SLT" else set(projects) - listener.QUEUES
-    tried = {g: e.get("at", "") for g, e in read_attempts().items() if e.get("done")}
+    tried = {g: e for g, e in read_attempts().items() if e.get("done")}
+    waiting = listener.queued_tasks()
     woken = listener._locked_json(listener.HISTORY)
     now = utc_now()
     ready, skipped = [], []
@@ -301,18 +326,19 @@ def bot_queue() -> tuple[list, list]:
         # note, so the task is never left with the bot and no word said.
         reason = task_skip_reason(t)
         if not reason:
-            stories = sync._get(f"/tasks/{t['gid']}/stories",
+            stories = asana_get(f"/tasks/{t['gid']}/stories",
                                 {"opt_fields": STORY_FIELDS, "limit": 100})
             rows = stories.get("data") or []
             while stories.get("next_page"):
-                stories = sync._get(f"/tasks/{t['gid']}/stories",
+                stories = asana_get(f"/tasks/{t['gid']}/stories",
                                     {"opt_fields": STORY_FIELDS, "limit": 100,
                                      "offset": stories["next_page"]["offset"]})
                 rows += stories.get("data") or []
             reason = thread_skip_reason(
                 t, rows, listener.TRIGGER_USERS, sync.BAINBOT_GID, USER_GID, now,
-                tried.get(t["gid"], ""),
-                (woken.get(t["gid"]) or {}).get("last_wake", ""))
+                (tried.get(t["gid"]) or {}).get("at", ""),
+                (woken.get(t["gid"]) or {}).get("last_wake", ""),
+                (tried.get(t["gid"]) or {}).get("end", ""), t["gid"] in waiting)
         if reason:
             skipped.append((lid, reason))
             continue
@@ -537,11 +563,21 @@ def usage_pct() -> float | None:
         return None
 
 
+def too_many(label: str, queue: list) -> bool:
+    """Is this a backlog rather than that many requests? Says so when it is."""
+    if len(queue) <= MAX_QUEUE:
+        return False
+    log(f"window {label}: {len(queue)} tasks are ready, over the {MAX_QUEUE} limit — starting none")
+    notify(f"Looper stopped: {len(queue)} tasks are assigned to DevBot and ready, over "
+           f"the limit of {MAX_QUEUE}. Unassign the ones you do not want worked.", priority="high")
+    return True
+
+
 def run_window(label: str, max_minutes: int | None = None,
                until: datetime.datetime | None = None,
                stop_at_pct: float | None = None) -> None:
     for gid in dead_runs(read_attempts()):
-        # The runner holds the lock, so nothing else is working it.
+        # This runner holds its queue's lock, so nothing else is working it.
         post_note(gid, "@mark Blocked: the looper's run on this task died twice without a result || "
                        "Need: check the logs, then comment here to try again || "
                        "Where: ~/logs/studio-looper.log")
@@ -552,10 +588,7 @@ def run_window(label: str, max_minutes: int | None = None,
         log(f"window {label}: nothing for the bot to work ({len(skipped)} assigned task(s) not "
             f"its turn) — no session launched")
         return
-    if len(queue) > MAX_QUEUE:
-        log(f"window {label}: {len(queue)} tasks are ready, over the {MAX_QUEUE} limit — starting none")
-        notify(f"Looper did not start: {len(queue)} tasks are assigned to DevBot and ready, over "
-               f"the limit of {MAX_QUEUE}. Unassign the ones you do not want worked.", priority="high")
+    if too_many(label, queue):
         return
     clear_orphan_state()
 
@@ -583,6 +616,8 @@ def run_window(label: str, max_minutes: int | None = None,
             # Read again before each task: Mark may have unassigned, commented on or
             # finished one while the last was being worked.
             queue = [t for t in bot_queue()[0] if t.asana_id not in seen]
+            if too_many(label, queue):
+                return
         if not queue:
             exit_reason = WINDOW_EXIT_DRAINED
             break
