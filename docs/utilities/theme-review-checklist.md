@@ -66,6 +66,24 @@ how R9.9 (the Theme URI page must be about the free theme) and R9.15 (promotiona
 makes a screenshot an advertisement) are checked, and REC-37, a non-blocking suggestion to
 keep registered trademarks out of theme names, which the team discussed without deciding.
 
+**Changed in 1.1.0** (BSTD-958), from what a key reviewer raised on a theme we had approved,
+and a miss on one of our own:
+
+- R9.2 (code not intended for the free version) says what to look for, and has a sweep.
+  `plugin-templates` lists the `single-`, `archive-` and `taxonomy-` templates for a post type
+  or taxonomy that neither core nor the theme registers. It does not find other code that
+  needs the author's plugin; that part is still read by hand.
+  A hit fails when it serves the paid version or a plugin that isn't hosted on WordPress.org.
+  One for a free companion plugin hosted there passes, because post types belong in a plugin.
+- REC-38, non-blocking: a classic theme with a dark scheme and `custom-background` stays
+  readable in the dark scheme with a light background colour set. Recommendations take no
+  sweep, so the row says how to tell whether it applies.
+- TAG-43 (`wide-blocks`) is measured inside post content.
+
+Notes written with an earlier version need `tier2.py` and then `skeleton` run again. An R9.2
+row that already has a verdict is kept as it was, so add `plugin-templates=n` to it by hand; the
+gate fails the row until then.
+
 ## Usage
 
 ```bash

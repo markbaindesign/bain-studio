@@ -1,5 +1,5 @@
 {
- "version": "1.0.2",
+ "version": "1.1.0",
  "handbook_read": "2026-11-30",
  "about": "The studio's fixed reading of the WordPress.org Theme Handbook, one item per requirement. Reviews use this file, never the live pages. IDs are never renumbered or reused; a retired item keeps its ID with \"retired\": true. Bump version on any change.",
  "sources": {
@@ -641,7 +641,9 @@
    "section": "9 Files",
    "text": "Remove code not intended for the free version of the theme.",
    "applies": "all",
-   "quote": "Remove code not intended for the free version of the theme."
+   "quote": "Remove code not intended for the free version of the theme.",
+   "sweep": "plugin-templates",
+   "how": "List every template, style block and option that does nothing without another plugin or the paid version: a template for a post type or taxonomy the theme doesn't register, a call to a function the theme doesn't define, styles for markup the theme never prints. Find out what each one serves. If it serves the paid or full version, or a plugin that isn't hosted on WordPress.org (R6.1), it is code not intended for the free version and fails; a function_exists() or class_exists() check around it doesn't settle it. If it serves a free plugin hosted there (the author's companion plugin, WooCommerce), it passes: answer the hit with the plugin's WordPress.org address. The sweep finds the templates only, so look for the rest by reading the guards and the stylesheet."
   },
   {
    "id": "R9.3",
@@ -2068,7 +2070,8 @@
    "section": "Theme tags",
    "text": "wide-blocks: Must support both .alignwide and .alignfull classes",
    "applies": "tag:wide-blocks",
-   "quote": "Must support both .alignwide and .alignf"
+   "quote": "Must support both .alignwide and .alignf",
+   "how": "Measure it inside post content: at 1440px, open a unit test post that has both (1784, 1783) and check that .alignwide and .alignfull are each wider than a paragraph. Wide or full blocks in a template, outside post content, prove nothing."
   },
   {
    "id": "A11Y-1",
@@ -2678,6 +2681,16 @@
    "applies": "all",
    "quote": "Almost all of the attendees were agreed not to have Trademark in the theme name.",
    "how": "Suggest it to the author; it never blocks. The team discussed it on 13 May 2025 but reached no decision, and no later decision was published. A trademark use that breaks R7.4 itself still blocks."
+  },
+  {
+   "id": "REC-38",
+   "kind": "recommendation",
+   "origin": "team",
+   "source": "team",
+   "section": "Team",
+   "text": "The dark scheme stays readable with a custom background colour.",
+   "applies": "classic",
+   "how": "Applies when the theme has both add_theme_support( 'custom-background' ) and a dark scheme (data-scheme, prefers-color-scheme or a dark class in its CSS); n/a otherwise. Set a light background colour in the Customizer, switch to the dark scheme and read the text. Core prints the colour on body.custom-background, which beats a body rule that uses the scheme's CSS variable. A key reviewer raised it as a recommendation, so it never blocks."
   }
  ]
 }

@@ -340,3 +340,36 @@ def test_remote_resources_allow_google_fonts_only():
 def test_images_screenshot_hits_by_key():
     res = tier2.check_images(files(BLOCK, **{"screenshot.png": png(1300, 900)}))
     assert len(res["by_key"]["screenshot-size"]) == 1 and len(res["by_key"]["screenshot-ratio"]) == 1
+
+
+def _plugin_hits(base, **edits):
+    return [f.split()[0] for f in tier2.check_plugin_templates(files(base, **edits))["findings"]]
+
+
+def test_plugin_templates_finds_types_the_theme_does_not_register():
+    assert _plugin_hits(CLASSIC, **{
+        "single-lr_project.php": "<?php", "archive-lr_project.php": "<?php",
+        "taxonomy-lr_kind.php": "<?php", "single.php": "<?php", "archive.php": "<?php",
+    }) == ["archive-lr_project.php", "single-lr_project.php", "taxonomy-lr_kind.php"]
+    assert _plugin_hits(BLOCK, **{"templates/single-lr_project.html": "x"}) == ["templates/single-lr_project.html"]
+
+
+def test_plugin_templates_leaves_core_and_registered_types_alone():
+    assert _plugin_hits(CLASSIC, **{
+        "single-post.php": "<?php", "single-post-hello.php": "<?php", "single-attachment.php": "<?php",
+        "taxonomy-post_format-post-format-aside.php": "<?php",
+        "single-lr_book.php": "<?php", "taxonomy-lr_shelf-top.php": "<?php",
+        "inc/types.php": "<?php register_post_type( 'lr_book', $a ); register_taxonomy( \"lr_shelf\", 'lr_book' );",
+    }) == []
+
+
+def test_plugin_templates_a_function_exists_check_does_not_hide_a_hit():
+    src = "<?php if ( function_exists( 'lr_project_grid' ) ) { lr_project_grid(); }"
+    assert _plugin_hits(CLASSIC, **{"archive-lr_project.php": src}) == ["archive-lr_project.php"]
+
+
+def test_plugin_templates_skips_templates_the_user_picks_and_patterns():
+    assert _plugin_hits(CLASSIC, **{"single-wide.php": "<?php\n/*\n * Template Name: Wide\n */"}) == []
+    assert _plugin_hits(BLOCK, **{
+        "theme.json": json.dumps({"customTemplates": [{"name": "single-cover", "title": "Cover"}]}),
+        "templates/single-cover.html": "x", "patterns/single-header.php": "x"}) == []

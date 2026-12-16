@@ -25,8 +25,8 @@ def test_item_counts_are_pinned():
     # A deliberate change to the checklist updates these and bumps its version.
     req = cl.live(DATA, "requirement")
     rec = cl.live(DATA, "recommendation")
-    assert (len(req), len(rec)) == (212, 37)
-    assert DATA["version"] == "1.0.2"
+    assert (len(req), len(rec)) == (212, 38)
+    assert DATA["version"] == "1.1.0"
 
 
 def test_every_required_page_section_has_items():
@@ -55,6 +55,11 @@ def test_draft_page_items_are_marked_and_never_required():
 def test_gettext_item_is_swept():
     r81 = [i for i in DATA["items"] if i["id"] == "R8.1"][0]
     assert r81["sweep"] == "untranslated-text"
+
+
+def test_free_version_item_is_swept_and_says_a_guard_does_not_settle_it():
+    r92 = [i for i in DATA["items"] if i["id"] == "R9.2"][0]
+    assert r92["sweep"] == "plugin-templates" and "function_exists()" in r92["how"]
 
 
 def test_prefix_is_four_letters():
