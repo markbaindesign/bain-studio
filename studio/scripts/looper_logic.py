@@ -182,6 +182,7 @@ class BotTask:
     due: str = ""
     created: str = ""
     public: bool = False  # its text is for the public: the copywriter edits it
+    kind: str = ""       # code, document or both, from sorting
     read_at: str = ""    # when its history was read, so a later listener run shows
 
 
@@ -194,9 +195,9 @@ HANDED_OVER_STATUSES = {"review", "blocked", "done"}
 # A task Mark has just assigned or commented on is the webhook listener's: it
 # polls every 3 minutes. Within this long of his action the looper leaves it.
 LISTENER_GRACE_S = 15 * 60
-# A listener run lasts an hour at most, then a quarter for the copywriter, plus its
-# start-up and tidying.
-LISTENER_RUN_S = 85 * 60
+# A listener run lasts an hour at most, after five minutes of sorting and before a
+# quarter for the copywriter, plus its start-up and tidying.
+LISTENER_RUN_S = 90 * 60
 
 
 def field_value(task: dict, name: str) -> str:

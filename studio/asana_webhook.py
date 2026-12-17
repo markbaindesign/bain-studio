@@ -42,6 +42,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
@@ -54,6 +55,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import sync  # noqa: E402  (loads studio/.env, Asana helpers, project discovery)
 import bot_copywriter  # noqa: E402
 import bot_documents  # noqa: E402
+import bot_sorting  # noqa: E402
 import bot_worktree  # noqa: E402
 from bot_worktree import DISALLOWED, GIT_WRITE_DENIES, REGISTRY_DIR, RUN_TOOLS, WORKTREES  # noqa: E402
 from dotenv import dotenv_values  # noqa: E402
@@ -727,6 +729,77 @@ class Worker:
                     f"{MAX_RUNS_PER_TASK_PER_HOUR} runs in an hour. Possible comment loop.", prefix)
             return
 
+        self._sort(prefix, gid)
+
+    def _sort(self, prefix: str, gid: str) -> None:
+        """Decide who does the task, then start it or pass it on. The session that
+        decides runs like any other: it takes a slot, and _reap comes back to it.
+        When it fails nothing starts, and the looper takes the task in a later window.
+
+        A mention on a task somebody else has is only a question to the bot, so
+        that one is answered without sorting."""
+        proj = project_map()[prefix]
+        snap = bot_sorting.snapshot(gid, sync._get, TRIGGER_USERS, BOT_GID, sync.USER_GID or "")
+        if snap.assignee != BOT_GID:
+            return self._start(prefix, gid)
+        v = bot_sorting.settled(gid, snap)
+        if v:
+            return self._sorted(prefix, gid, v)
+        env = run_env(proj.root)[0]
+        env["BAIN_BOT_RUN"] = "1"
+        RUNS.mkdir(parents=True, exist_ok=True)
+        name = run_name(gid, local_ids(proj))
+        run_log = RUNS / f"{prefix}-{name}-{datetime.datetime.now():%Y%m%d-%H%M%S}-sorting.log"
+        empty = tempfile.mkdtemp(prefix="sorting-")
+        out = run_log.open("w")
+        try:
+            proc = subprocess.Popen(bot_sorting.argv(CLAUDE_BIN, gid, snap), cwd=empty, env=env,
+                                    stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                                    start_new_session=True)
+        except OSError:
+            out.close()
+            shutil.rmtree(empty, ignore_errors=True)
+            raise
+        self.running[gid] = {"proc": proc, "started": time.time(), "out": out, "log": run_log, "prefix": prefix,
+                             "name": name, "sort": snap, "empty": empty, "limit": bot_sorting.TIMEOUT_S}
+        log(f"SORTING {prefix} {name} pid={proc.pid} log={run_log.name}")
+
+    def _sort_ended(self, gid: str, r: dict, code: int) -> None:
+        """The sorting session is over: go on with its verdict, or leave the task."""
+        prefix = r["prefix"]
+        shutil.rmtree(r["empty"], ignore_errors=True)
+        output = _tail(r["log"], 20_000)
+        v = bot_sorting.decide(gid, r["sort"], code, output)
+        if v:
+            return self._sorted(prefix, gid, v)
+        limit = code != 0 and hit_usage_limit(output[-4000:])
+        log(f"UNSORTED {prefix} {gid} code={code}{' usage limit' if limit else ''}: left for the looper")
+        _notify(f"{r['name']} could not be sorted{' (the Max usage limit)' if limit else ''}, so the bot did "
+                f"not start it. The looper tries again in a later window.", prefix)
+
+    def _sorted(self, prefix: str, gid: str, v) -> None:
+        log(f"SORTED {prefix} {gid} {v.who} result={v.kind} public={v.public}: {v.reason}")
+        if v.who == bot_sorting.CODE:
+            return self._start(prefix, gid, v)
+
+        def post(text: str) -> bool:
+            done = subprocess.run([sys.executable, str(SYNC_PY), "--comment", "--task-gid", gid,
+                                   "--comment-text", text], capture_output=True, text=True, timeout=300)
+            if done.returncode != 0:
+                log(f"SORTED {prefix} {gid} note REFUSED {(done.stdout + done.stderr)[-300:]}")
+            return done.returncode == 0
+
+        def hand_back() -> None:
+            try:
+                sync.assign_to_mark(gid)
+            except Exception as ex:
+                log(f"SORTED {prefix} {gid} not assigned to Mark: {ex!r}")
+
+        if not bot_sorting.tell(gid, v, sync.validate_progress_note, post, hand_back):
+            _notify(f"A {prefix} task is not for the bot, but its note could not be posted ({gid}). "
+                    f"The looper tries again in a later window.", prefix)
+
+    def _start(self, prefix: str, gid: str, sorted_as=None) -> None:
         proj = project_map()[prefix]
         name = run_name(gid, local_ids(proj))
         start = task_start_branch(gid)
@@ -754,13 +827,14 @@ class Worker:
         sandbox_args, exec_rules, exec_note = launch_sandbox(proj, wt, dropbox, cfg, env["PATH"],
                                                              prefix, name, extra_roots)
         handover = bot_documents.prepare(wt)
-        public = bot_copywriter.wanted(task)
+        public = bot_copywriter.wanted(task) or bool(sorted_as and sorted_as.public)
         doc_dirs, doc_allow = bot_documents.access(handover)
         add_dirs += doc_dirs
         prompt = AGENT_PROMPT.format(prefix=prefix, gid=gid, lid=name, name=title, worktree=wt,
                                      branch=branch, root=proj.root, sync=SYNC_PY,
                                      registry=REGISTRY_DIR, dropbox=dropbox or "none",
                                      exec_note=exec_note, documents=bot_documents.rules(handover, dropbox)
+                                     + bot_sorting.hint(sorted_as.kind if sorted_as else "")
                                      + (bot_copywriter.rules(handover) if public else ""))
         product_allow, product_deny = [], []
         if product:
@@ -802,6 +876,14 @@ class Worker:
             if code is None:
                 continue
             r["out"].close()
+            if r.get("sort"):
+                del self.running[gid]
+                try:
+                    self._sort_ended(gid, r, code)
+                except Exception as ex:
+                    log(f"LAUNCH {prefix} {gid} failed after sorting: {ex!r}")
+                    _notify(f"Could not start the bot on a {prefix} task: {ex}", prefix)
+                continue
             if r.get("copy"):       # the copywriter ended, not the run: the run's work goes on whatever happened
                 try:
                     r["edited"] = bot_copywriter.finish(r.pop("copy"), code, _tail(r["log"]), r["name"])

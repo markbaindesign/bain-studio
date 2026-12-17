@@ -521,15 +521,19 @@ def clear_action_pending(task_gid: str) -> None:
 
 def action_marker_stale(task: dict, stories: list, user_gid: str, bot_gids: set) -> bool:
     """Has the action behind a "Waiting on Mark" tag been taken? True when the
-    task is completed, or Mark has commented since the bot's last comment."""
+    task is completed, or Mark has commented since the bot's last comment, or has
+    given the task back to a bot since."""
     if task.get("completed"):
         return True
     last_bot = last_mark = ""
+    with_bot = (task.get("assignee") or {}).get("gid") in bot_gids
     for st in stories or []:
-        if st.get("resource_subtype") != "comment_added":
-            continue
         who = (st.get("created_by") or {}).get("gid")
         at = st.get("created_at") or ""
+        if with_bot and st.get("resource_subtype") == "assigned" and who == user_gid:
+            last_mark = max(last_mark, at)
+        if st.get("resource_subtype") != "comment_added":
+            continue
         if who in bot_gids:
             last_bot = max(last_bot, at)
         elif who == user_gid:
@@ -547,7 +551,7 @@ def sweep_action_markers(dry_run=False) -> int:
     bots = {g for g in (BAINBOT_GID, os.getenv("ASANA_PMBOT_GID", "")) if g}
     cleared = 0
     try:
-        tasks = _get(f"/tags/{tag}/tasks", {"opt_fields": "name,completed", "limit": 100}).get("data") or []
+        tasks = _get(f"/tags/{tag}/tasks", {"opt_fields": "name,completed,assignee.gid", "limit": 100}).get("data") or []
     except Exception as e:
         log.warning(f"  Could not list '{ACTION_TAG_NAME}' tasks ({e})")
         return 0
@@ -2955,6 +2959,18 @@ def update_task(task_gid: str, name: str = None, notes: str = None,
 
     _put(f"/tasks/{task_gid}", {"data": data})
     log.info(f"  Task {task_gid} updated: {', '.join(sorted(data))}")
+
+
+def assign_to_mark(task_gid: str) -> bool:
+    """Give a bot's task to Mark. False, and nothing changed, when it is not the bot's
+    any more: somebody else has it by now. Raises when Asana refuses."""
+    if not USER_GID or not BAINBOT_GID:
+        return False
+    task = _get(f"/tasks/{task_gid}", {"opt_fields": "assignee.gid,completed"})["data"]
+    if task.get("completed") or (task.get("assignee") or {}).get("gid") != BAINBOT_GID:
+        return False
+    _put(f"/tasks/{task_gid}", {"data": {"assignee": USER_GID}})
+    return True
 
 
 def set_looper_status(task_gid: str, status: str) -> bool:

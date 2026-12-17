@@ -54,6 +54,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import NamedTuple
@@ -210,6 +211,7 @@ import auto_review  # noqa: E402
 import asana_webhook as listener  # noqa: E402  (its project map, history and trigger users)
 import bot_copywriter  # noqa: E402
 import bot_documents  # noqa: E402
+import bot_sorting  # noqa: E402
 import bot_worktree  # noqa: E402
 import sync  # noqa: E402
 from asana_webhook_logic import dropbox_folder, hit_usage_limit, home_prefix, yes_or_no  # noqa: E402
@@ -342,8 +344,11 @@ def bot_queue() -> tuple[list, list]:
         # note, so the task is never left with the bot and no word said.
         reason = "its review is not finished" if t["gid"] in held else task_skip_reason(t)
         if not reason:
+            stories = stories_of(t["gid"])
+            reason = bot_sorting.held(t["gid"], bot_sorting.last_word(stories, listener.TRIGGER_USERS))
+        if not reason:
             reason = thread_skip_reason(
-                t, stories_of(t["gid"]), listener.TRIGGER_USERS, sync.BAINBOT_GID, USER_GID, now,
+                t, stories, listener.TRIGGER_USERS, sync.BAINBOT_GID, USER_GID, now,
                 (tried.get(t["gid"]) or {}).get("at", ""),
                 (woken.get(t["gid"]) or {}).get("last_wake", ""),
                 (tried.get(t["gid"]) or {}).get("end", ""), t["gid"] in waiting)
@@ -516,6 +521,76 @@ def listener_took(task) -> bool:
             or bool(task.read_at) and woken.get("last_wake", "") >= task.read_at)
 
 
+def sort_task(task) -> str:
+    """Decide who does a task before any work starts. "" when it is the coding bot's.
+    Otherwise it was "passed on" (and Mark or the task told), left to the "listener",
+    or not sorted: "unsorted", or "usage-limit". Those last keep no record at all, so
+    the next window takes the task again."""
+    record_attempt(task.asana_id, False)    # the listener keeps off it, as during any run
+    outcome = "unsorted"
+    try:
+        outcome = _sort_task(task)
+    finally:
+        record_attempt(task.asana_id, True if outcome == "passed on" else None)
+    return outcome
+
+
+def _sort_task(task) -> str:
+    lid, gid = task.local_id, task.asana_id
+    try:
+        snap = bot_sorting.snapshot(gid, asana_get, listener.TRIGGER_USERS, sync.BAINBOT_GID, USER_GID)
+        v = bot_sorting.settled(gid, snap)
+        if v is None:
+            root = listener.project_map()[task.prefix].root
+            log_file = RUN_LOG_DIR / f"studio-looper-sort-{datetime.datetime.now():%Y%m%d-%H%M%S}-{lid}.log"
+            env = max_plan_env(listener.run_env(root)[0], BAIN_BOT_RUN="1")
+            with tempfile.TemporaryDirectory(prefix="sorting-") as empty:
+                code = run_logged(bot_sorting.argv(CLAUDE_BIN, gid, snap), Path(empty), env, log_file,
+                                  bot_sorting.TIMEOUT_S, lid)
+            output = log_file.read_text(errors="replace")
+            v = bot_sorting.decide(gid, snap, code, output)
+            if v is None:
+                limit = code != 0 and hit_usage_limit(output[-4000:])
+                tlog("WARNING", f"{lid} not sorted (exit {code}{', usage limit' if limit else ''}) — "
+                                f"waits for the next window — {log_file.name}")
+                if limit:
+                    return "usage-limit"
+                notify(f"{lid} could not be sorted, so it was not started: {task.title}. "
+                       f"The next window tries again.")
+                return "unsorted"
+        tlog("INFO", f"{lid} sorted: {v.who}, result {v.kind}, public {v.public} — {v.reason}")
+        if v.who == bot_sorting.CODE:
+            task.kind, task.public = v.kind, task.public or v.public
+            return ""
+        if listener_took(task):     # somebody commented meanwhile: it sorts that
+            tlog("INFO", f"{lid} left to the listener, which took it meanwhile")
+            return "listener"
+        again = bool(v.told)
+        told = bot_sorting.tell(gid, v, sync.validate_progress_note, lambda text: post_note(gid, text),
+                                lambda: hand_to_mark(task), mention=TARGET != "SLT")
+        if not told:
+            return "unsorted"
+    except Exception as e:
+        tlog("WARNING", f"{lid} not sorted: {e!r}")
+        notify(f"{lid} could not be sorted, so it was not started: {task.title}. The next window tries again.")
+        return "unsorted"
+    if v.who != bot_sorting.RESEARCH and not again:
+        set_status(task, "Blocked")
+        notify(f"{lid} needs you: {task.title}. {v.question or v.reason}", priority="high")
+    return "passed on"
+
+
+def hand_to_mark(task) -> None:
+    """The note is already posted, so a refusal here only leaves the task assigned
+    to the bot, which counts as handed back all the same."""
+    if TARGET == "SLT":
+        return
+    try:
+        sync.assign_to_mark(task.asana_id)
+    except Exception as e:
+        tlog("WARNING", f"{task.local_id} not assigned to Mark: {e}")
+
+
 def work_task(task, run_id: str) -> str:
     """Work one task and record that the looper has finished with it."""
     record_attempt(task.asana_id, False)    # from here the listener keeps off it
@@ -559,6 +634,7 @@ def run_task(task, run_id: str) -> str:
                                 studio=STUDIO, registry=bot_worktree.REGISTRY_DIR,
                                 dropbox=dropbox or "none",
                                 documents=bot_documents.rules(handover, dropbox)
+                                + bot_sorting.hint(task.kind)
                                 + (bot_copywriter.rules(handover) if task.public else ""),
                                 handover=HANDOVER_REVIEWED if auto_review.eligible(root) else HANDOVER)
     before = bot_copywriter.head(wt)
@@ -1068,11 +1144,11 @@ def run_window(label: str, max_minutes: int | None = None,
         task = queue[0]
         seen.add(task.asana_id)
         log(f"window {label}: task {i} — {task.local_id}")
-        outcome = work_task(task, run_id)
+        outcome = sort_task(task) or work_task(task, run_id)
         if outcome == "usage-limit":
             exit_reason = WINDOW_EXIT_DEADLINE
             break
-        if outcome in (OUTCOME_COMPLETE, OUTCOME_BLOCKED):
+        if outcome in (OUTCOME_COMPLETE, OUTCOME_BLOCKED, "passed on"):
             tasks_done += 1
 
     left = [] if exit_reason == WINDOW_EXIT_DRAINED else [t.local_id for t in bot_queue()[0]]

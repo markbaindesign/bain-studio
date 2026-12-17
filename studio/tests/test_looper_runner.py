@@ -85,6 +85,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(lr, "ATTEMPTS", tmp_path / "state" / "attempts.json")
     monkeypatch.setattr(lr, "post_note", lambda gid, text: calls["notes"].append((gid, text)) or True)
     monkeypatch.setattr(lr, "notify", lambda msg, priority="normal": None)
+    monkeypatch.setattr(lr, "sort_task", lambda t: "")      # test_bot_sorting.py has the real one
     (tmp_path / "logs").mkdir()
     return lr, root, git, argv_file, calls, tmp_path
 
