@@ -193,6 +193,20 @@ def test_the_note_says_where_the_document_really_is(box):
         "@mark Review: read the report || Where: /d/Bot drafts/r.md · bot/BD-7"
 
 
+@pytest.mark.parametrize("count", [1, 3, 5, 20])
+@pytest.mark.parametrize("width", [20, 40, 60])
+def test_the_branch_is_named_however_many_documents_there_are(count, width):
+    """A reply on the task continues from it, so it may not be what gets left out."""
+    from asana_webhook_logic import continued_branch
+    branch = "looper/20261217-0100/KF-WEB-123"
+    folder = "/media/data/Dropbox/Work/Projects/An Invented Client With Quite A Long Name/Bot drafts"
+    s = bd.Saved(files=tuple(f"{folder}/{'x' * width}-{i}.md" for i in range(count)))
+    note = bd.comment(s, sync.validate_progress_note, branch, "~/logs/task-looper.log")
+    assert sync.validate_progress_note(note) == "" and bd.DRAFTS in note
+    assert continued_branch([{"resource_subtype": "comment_added", "created_by": {"gid": "9"}, "text": note}],
+                            "9") == branch
+
+
 def test_the_prompt_says_when_there_is_no_dropbox_folder(tmp_path):
     assert "no Dropbox folder" in bd.rules(tmp_path, "")
     assert str(Path("/d") / bd.DRAFTS) in bd.rules(tmp_path, "/d")

@@ -94,7 +94,7 @@ def task_is_for_bot(task: dict, bot_gid: str) -> bool:
     return (task.get("assignee") or {}).get("gid") == bot_gid
 
 
-CONTINUE_BRANCH_RE = re.compile(r"\b((?:looper|bot)/[\w.-]+)")
+CONTINUE_BRANCH_RE = re.compile(r"\b((?:looper|bot)/[\w.-]+(?:/[\w.-]+)?)")
 
 
 def continued_branch(stories: list, bot_gid: str) -> str:
@@ -535,7 +535,8 @@ def read_only_dirs(dirs: list) -> tuple:
     folder outside the worktree must be added to be read at all; adding it also
     opens it to edits, which the Edit deny closes. Credential files stay denied.
     Mark's call, 2026-11-17: the bot may read the registry and the project's
-    Dropbox, but a Dropbox write has no branch to review, so it asks instead."""
+    Dropbox, but a Dropbox write has no branch to review. It hands its document
+    over instead, and the runner or the listener saves it as a new file (bot_documents.py)."""
     add, deny = [], []
     for d in dirs:
         if not d:

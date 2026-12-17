@@ -206,21 +206,21 @@ def save(folder: Path, dropbox: str, lid: str) -> Saved:
 
 
 def where(saved: Saved, *also: str) -> str:
-    """The Where: line: the documents, then whatever of `also` still fits."""
+    """The Where: line: the documents, then `also`. The first of `also`, the branch,
+    always goes in: a reply on the task continues from the branch its note names. The
+    documents are named as fully as the room left allows, then the rest of `also`."""
+    also = [a for a in also if a]
     if saved.problem or not saved.files:
-        first = saved.folder
-    elif len(saved.files) == 1:
-        first = saved.files[0]
+        ways = [saved.folder]
     else:
-        names = ", ".join(Path(f).name for f in saved.files)
-        parent = str(Path(saved.files[0]).parent)
-        first = f"{parent}: {names}"
-        if len(first) > WHERE_MAX:
-            first = f"{parent} ({len(saved.files)} files)"
-    line = first
-    for a in also:
-        if a and len(f"{line} · {a}") <= WHERE_MAX:
-            line = f"{line} · {a}" if line else a
+        parent, names = str(Path(saved.files[0]).parent), [Path(f).name for f in saved.files]
+        ways = [saved.files[0], f"{DRAFTS}/{names[0]}"] if len(names) == 1 else [
+            f"{parent}: {', '.join(names)}", f"{parent} ({len(names)} files)", f"{DRAFTS} ({len(names)} files)"]
+    join = lambda *parts: " · ".join(x for x in parts if x)
+    line = next((l for l in (join(w, *also[:1]) for w in ways) if len(l) <= WHERE_MAX), join(ways[-1], *also[:1]))
+    for a in also[1:]:
+        if len(join(line, a)) <= WHERE_MAX:
+            line = join(line, a)
     return line
 
 
