@@ -7,7 +7,7 @@ description: Plan, partly built. Only code goes in a repo and every other result
 # ADR 027 — Sort, rate and route the bots' work
 
 Date: 2026-12-16, amended 2026-12-17 (where results go)
-Status: Accepted. Stage 1, "Where a result goes" and section 3 are built (BSTD-975, BSTD-978, BSTD-977, BSTD-974); the rest is not.
+Status: Accepted. Stage 1, "Where a result goes" and section 3 are built (BSTD-975, BSTD-978, BSTD-977, BSTD-974), and section 5 without the agent's own Asana user and the check of its sources (BSTD-972); the rest is not.
 Related: [ADR 009](009-studio-looper-canonical.md), [ADR 017](017-per-client-looper-queues.md),
 [ADR 022](022-asana-tasks-carry-their-own-context.md), [ADR 025](025-asana-webhooks-wake-project-agents.md)
 
@@ -101,8 +101,10 @@ In the sandbox listener sessions already use. Everything below is safer to build
 
 - Web search and page reading only. It sees the task, and no code, Dropbox, registry or credentials. A
   web page can carry instructions aimed at an AI, so what reads the web must hold nothing worth taking.
+- It runs in the looper's windows only. The listener leaves a research task for them.
 - **Search queries leave the studio.** Client names and personal details are taken out of the brief
-  before the session starts. A task that cannot be researched without them goes back to Mark.
+  before the session starts, by a session with no tools that rewrites the task, then by a script that
+  removes every name and domain in the registry. A task that cannot be researched without them goes back to Mark.
 - A script saves its document, in a folder the coding bots cannot read, because everything it wrote is
   untrusted. Coding bots read their project's Dropbox folder, and for some projects that covers most of
   the studio's files, so the folder needs an explicit deny.

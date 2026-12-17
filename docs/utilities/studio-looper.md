@@ -60,7 +60,8 @@ task. Both windows run on the Max login (`max_plan_env`), never the API key.
    its turn (next section).
 2. It takes the top one: Priority, then due date, then oldest. The queue is read again before each
    task, so unassigning one during a window takes it out.
-3. It has the task [sorted](#who-does-the-task). Only the coding bot's own work goes on.
+3. It has the task [sorted](#who-does-the-task). The coding bot's work goes on below; research goes to
+   the [research agent](bot-research.md), in the same window and under the same limits.
 4. It resolves the task's home project through the registry, makes a git
    worktree for it outside the project, and starts a **confined** `claude -p` session there
    (below). The session does the work, commits code once on the task's branch, hands over any
@@ -82,7 +83,7 @@ listener and the nightly sweep go through the same step.
 | Sorted as | What it covers | What happens |
 |---|---|---|
 | Coding bot | code, documents written from files it can read (an audit, page text), and questions or corrections about its own work | it starts, as before |
-| Research | anything that needs the web | one silent note; held until the research agent exists (BSTD-972) |
+| Research | anything that needs the web | the [research agent](bot-research.md) does it in the looper's windows. Sorted by the listener, it gets one silent note saying so |
 | Mark | money, client emails, decisions, live sites and hosting, design | a `Blocked:` note with the reason, and the task is assigned to him |
 | Unclear | it cannot tell who, and one answer would settle it | one question in a `Blocked:` note; his comment sorts it |
 
@@ -109,7 +110,6 @@ listener and the nightly sweep go through the same step.
 | Handed back: a `Review:`, `Blocked:`, `Done:` or `Answer:` note, or any bot comment mentioning Mark, PmBot's included | Mark or PmBot comments, or it is assigned to the bot again |
 | Already tried by the looper | the same |
 | Tagged "Waiting on Mark" or `no-ai` | the tag goes |
-| Sorted as research, with its note posted | Mark or PmBot comments, or the research agent exists (BSTD-972) |
 | Waiting on an open dependency | that task is completed |
 | In DONE or SOMEDAY/MAYBE | it is moved |
 | Given to the bot by Mark in the last 15 minutes, woken by the listener in the last 90, or waiting for a free slot with it | the listener has had its turn |
@@ -398,6 +398,7 @@ targeted single-project run, assign only that project's tasks to DevBot.
 - `.claude/skills/studio-looper/SKILL.md` — skill definition (a trigger for the runner)
 - `studio/scripts/looper_runner.py` — the runner: queue, worktree, confined session, status
 - `studio/bot_worktree.py` — worktrees and the confined command line, shared with the webhook
+- `studio/bot_research.py` — research tasks, see [bot-research](bot-research.md)
 - `studio/bot_sorting.py` — who does a task, shared with the webhook
 - `studio/bot_copywriter.py` — the copywriter's pass over public text, shared with the webhook
 - `studio/bot_documents.py` — the documents a session hands over, shared with the webhook

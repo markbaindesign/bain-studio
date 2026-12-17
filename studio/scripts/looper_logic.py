@@ -182,6 +182,7 @@ class BotTask:
     due: str = ""
     created: str = ""
     public: bool = False  # its text is for the public: the copywriter edits it
+    who: str = "code"    # or research, from sorting
     kind: str = ""       # code, document or both, from sorting
     read_at: str = ""    # when its history was read, so a later listener run shows
 

@@ -4,7 +4,7 @@ The bot used to start every task assigned to it, web research, money and client 
 included. Now a short session with no tools reads the task first and says who does it:
 
   code      the coding bot: code, documents from files it can read, questions about either
-  research  needs the web: held, with one silent note, until that agent exists (BSTD-972)
+  research  needs the web: the research agent, in the looper's windows (bot_research.py)
   mark      money, client emails, decisions, live sites, design: back to him with the reason
   unclear   one question to him, and his answer settles it
 
@@ -181,15 +181,6 @@ def save(gid: str, v: Verdict) -> Verdict:
     return v
 
 
-def held(gid: str, word: str) -> str:
-    """Why a task stays out of the queue although nobody was asked anything: "" or
-    the reason. `word` is last_word() of the thread as it is now."""
-    v = recall(gid)
-    if v and v.who == RESEARCH and v.told and word[:19] <= v.word[:19]:
-        return "waiting for the research agent"
-    return ""
-
-
 def settled(gid: str, snap: Snapshot) -> Verdict | None:
     """The answer that needs no session, or None when the task must be sorted.
 
@@ -258,7 +249,7 @@ def note(v: Verdict, validate) -> str:
     question are a model's words about untrusted text, so one that sync.py would
     refuse gives way to a fixed line. Only Mark's own two reach his inbox."""
     if v.who == RESEARCH:
-        text = "On hold for the research agent, which does not exist yet: this needs the web"
+        text = "This needs the web, so the research agent takes it in the looper's next window"
         more = f"{text} || {v.reason[:1].upper()}{v.reason[1:]}"
         return text if validate(more) else more
     if v.who == UNCLEAR:

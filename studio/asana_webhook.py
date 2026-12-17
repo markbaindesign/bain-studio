@@ -467,7 +467,8 @@ def run_argv(prompt: str, model: str, root: Path, wt: Path, add_dirs: list, ro_d
             "--allowedTools", *run_allow_rules(wt, SYNC_PY), *exec_rules, *extra_allow,
             "--disallowedTools", *DISALLOWED, *GIT_WRITE_DENIES, *project_edit_deny(root),
             *protected_path_denies(root), *protected_path_denies(wt),
-            *secret_read_denies(root), *secret_read_denies(wt), *ro_denies, *extra_deny]
+            *secret_read_denies(root), *secret_read_denies(wt), *bot_worktree.research_denies(),
+            *ro_denies, *extra_deny]
 
 
 def launch_sandbox(proj, wt: Path, dropbox: str, cfg: str, path: str, prefix: str, name: str,
@@ -489,7 +490,9 @@ def launch_sandbox(proj, wt: Path, dropbox: str, cfg: str, path: str, prefix: st
     # project root when the listener runs from the ops checkout, so the secret
     # globs miss it: hide it by path, and the one beside the sync.py a run calls.
     extra = [STATE, STUDIO_ENV, sync_py.parent / ".env",
-             Path(cfg) / ".credentials.json" if cfg else ""]
+             Path(cfg) / ".credentials.json" if cfg else "",
+             # A script the run writes must not read what came from the web either.
+             bot_worktree.research_dir(), bot_worktree.research_dir().resolve()]
     settings = sandbox_settings([proj.root, wt, *extra_roots], [REGISTRY_DIR, dropbox], Path.home(), sync_py,
                                 extra_secrets=extra)
     return (["--settings", json.dumps(settings)], exec_allow_rules(test_cmd),
