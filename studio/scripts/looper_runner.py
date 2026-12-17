@@ -641,9 +641,19 @@ def run_logged(argv: list, cwd: Path, env: dict, log_file: Path, timeout: int, l
 
 def copy_edit(lid: str, root: Path, wt: Path, before: str, handover: Path, name: str):
     """Have the copywriter edit the public text a session wrote. None when it wrote none."""
-    job = bot_copywriter.prepare(wt, before, handover)
-    if job is None:
-        return None
+    job = None
+    try:
+        job = bot_copywriter.prepare(wt, before, handover)
+        return run_copywriter(lid, root, wt, name, job) if job else None
+    except Exception as e:      # whatever it is, the text itself still has to reach Mark
+        tlog("WARNING", f"{lid} copywriter failed: {e!r}")
+        return bot_copywriter.Edited(bot_copywriter.UNEDITED, detail=repr(e))
+    finally:
+        if job:
+            shutil.rmtree(job.folder, ignore_errors=True)
+
+
+def run_copywriter(lid: str, root: Path, wt: Path, name: str, job):
     code, output = 1, ""
     if not job.problem:
         log_file = RUN_LOG_DIR / f"studio-looper-copy-{datetime.datetime.now():%Y%m%d-%H%M%S}-{name}.log"
@@ -828,8 +838,8 @@ def stand_aside(task, entry: dict) -> str:
     down by the next window, which starts again from develop."""
     branch = entry["branch"]
     tlog("INFO", f"{task.local_id} changed in Asana since the work began — not merged, kept on {branch}")
-    say(task, entry, "The work so far is kept and not merged: the task changed meanwhile || "
-                     f"Where: {places(entry, branch)}")
+    note = with_copywriter(entry, "The work so far is kept and not merged: the task changed meanwhile")
+    say(task, entry, f"{note} || Where: {places(entry, branch)}")
     return OUTCOME_COMPLETE
 
 
@@ -837,6 +847,12 @@ def places(entry: dict, *rest: str) -> str:
     """A review note's Where: line, with any documents the session handed over."""
     docs = entry.get("documents")
     return bot_documents.where(bot_documents.Saved(*docs) if docs else bot_documents.Saved(), *rest)
+
+
+def with_copywriter(entry: dict, note: str) -> str:
+    """A note about the code, saying too whether its public text was edited."""
+    docs = entry.get("documents")
+    return bot_copywriter.add_to(note, bot_documents.Saved(*docs), sync.validate_progress_note) if docs else note
 
 
 def finish_merged(task, root: Path, wt: Path, branch: str, d, entry: dict) -> str:
@@ -894,6 +910,7 @@ def ask_mark(task, d, entry: dict) -> str:
     if entry.get("documents") and bot_documents.Saved(*entry["documents"]).problem:
         more = f"{note} || A document is written too, but not saved to Dropbox: it is in the folder below"
         note = note if sync.validate_progress_note(more) else more
+    note = with_copywriter(entry, note)
     if TARGET == "SLT":
         note = note.replace("@mark ", "", 1)
     for f in d.findings:

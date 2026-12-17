@@ -51,6 +51,7 @@ class Saved(NamedTuple):
     note: str = ""         # the session's own note, "" when it left none
     folder: str = ""       # the hand-over folder, where anything unsaved still is
     edit: str = ""         # what the copywriter did, when the text is for the public
+    claims: tuple = ()     # what the copywriter wants Mark to check
     approve: bool = False  # Mark approves something here even when no file was saved
 
     @property

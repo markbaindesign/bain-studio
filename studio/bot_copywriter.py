@@ -40,6 +40,7 @@ CODE_TYPES = DOC_TYPES | {".htm", ".php", ".json", ".js", ".jsx", ".ts", ".tsx",
 # Read by whoever works on the code, never by a visitor.
 INTERNAL = re.compile(r"(^|/)(docs?/|tests?/|\.|CLAUDE\.md$|CHANGELOG|package(-lock)?\.json$|composer\.json$|"
                       r"asana-[^/]*$)", re.IGNORECASE)
+TESTS = re.compile(r"(^|/)(__tests__/|test_[^/]*$|[^/]*[._-](test|spec)s?\.[^/]*$|[^/]*Test\.php$)")
 MAX_FILES = 20
 MAX_BYTES = 200 * 1024
 MAX_CLAIMS = 3
@@ -105,7 +106,8 @@ def changed_texts(wt: Path, since: str) -> list:
         return []
     names = bot_worktree._git(wt, "diff", "--name-only", "--no-renames", "--diff-filter=AM", "-z",
                               since, "HEAD").stdout.split("\0")
-    return [n for n in names if n and Path(n).suffix.lower() in CODE_TYPES and not INTERNAL.search(n)]
+    return [n for n in names if n and Path(n).suffix.lower() in CODE_TYPES
+            and not INTERNAL.search(n) and not TESTS.search(n)]
 
 
 def _inside(wt: Path, name: str) -> bool:
@@ -125,6 +127,9 @@ def prepare(wt: Path, since: str, handover: Path) -> Job | None:
     try:
         if len(docs) + len(code) > MAX_FILES:
             raise ValueError(f"{len(docs) + len(code)} files, more than {MAX_FILES}")
+        # An edit is committed file by file, and would take the session's loose ends along.
+        if code and bot_worktree._git(wt, "status", "--porcelain", "--", *code).stdout.strip():
+            raise ValueError("the session left uncommitted changes in a text")
         (folder / "rules").mkdir()
         shutil.copyfile(VOICE, folder / "rules" / "brand-voice.md")
         shutil.copyfile(WORDS, folder / "rules" / "word-choice.md")
@@ -259,4 +264,18 @@ def note(text: str, edited: Edited, validate) -> str:
 def apply(saved, edited: Edited, validate):
     """What was handed over (bot_documents.Saved), with its note saying what the
     copywriter did. `approve` keeps the task open for Mark, whatever else happens."""
-    return saved._replace(note=note(saved.note, edited, validate), edit=edited.status, approve=True)
+    return saved._replace(note=note(saved.note, edited, validate), edit=edited.status, claims=edited.claims,
+                          approve=True)
+
+
+def add_to(text: str, saved, validate) -> str:
+    """A note about something else (a question on the code), with what the copywriter
+    did and as many of the claims as still fit. Unchanged when there was no copywriter."""
+    if not saved.edit:
+        return text
+    for n in range(len(saved.claims), -1, -1):
+        checks = ["Check:", *[f"{i}. {c}" for i, c in enumerate(saved.claims[:n], 1)]] if n else []
+        more = " || ".join([text, saved.edit, *checks])
+        if not validate(more):
+            return more
+    return text

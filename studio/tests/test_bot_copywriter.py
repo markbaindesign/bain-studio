@@ -74,6 +74,28 @@ def test_it_gets_copies_of_the_text_and_the_rules_and_nothing_else(wt):
     bc.finish(job, wt, 1, "", "BD-7")
 
 
+@pytest.mark.parametrize("name,text", [
+    ("src/Hero.tsx", True), ("latest.php", True), ("contest.html", True), ("src/Hero.test.tsx", False),
+    ("x.spec.ts", False), ("__tests__/x.js", False), ("tests/page.html", False), ("inc/HeroTest.php", False),
+    ("test_page.html", False)])
+def test_a_test_is_not_public_text(wt, name, text):
+    since = bc.head(wt)
+    (wt / name).parent.mkdir(parents=True, exist_ok=True)
+    (wt / name).write_text("x")
+    git(wt, "add", "-A")
+    git(wt, "commit", "-qm", "x")
+    assert bc.changed_texts(wt, since) == ([name] if text else [])
+
+
+def test_changes_the_session_left_uncommitted_are_not_swept_in(wt):
+    since = commit(wt, page_html="committed")
+    (wt / "page.html").write_text("a loose end")
+    before = bc.head(wt)
+    job = bc.prepare(wt, since, bd.prepare(wt))
+    assert bc.finish(job, wt, 0, DONE, "BD-7").status == bc.UNEDITED
+    assert bc.head(wt) == before and (wt / "page.html").read_text() == "a loose end"
+
+
 def test_only_this_sessions_text_is_edited(wt):
     commit(wt, earlier_html="from an earlier run")
     assert bc.prepare(wt, bc.head(wt), bd.prepare(wt)) is None
@@ -239,6 +261,41 @@ def test_page_text_in_the_code_is_edited_before_the_review_and_stays_with_mark(p
     r.lr.work_task(public_task(), "RUN")
     assert seen == ["in our voice"] and r.merged and not r.done
     assert len(r.calls["notes"]) == 1 and bc.EDITED in r.calls["notes"][0][1]
+
+
+@pytest.mark.parametrize("fails,status", [("", bc.EDITED), ("1", bc.UNEDITED)])
+@pytest.mark.parametrize("kind", ["ask", "fix", "overtaken"])
+def test_a_note_about_the_code_still_says_whether_the_text_was_edited(public, monkeypatch, kind, fails, status):
+    r = public
+    monkeypatch.setenv("FAKE_DOC", "")
+    monkeypatch.setenv("FAKE_COPY_FAILS", fails)
+    if kind == "ask":
+        r.decisions += [(r.ar.ASK, "it deletes tests", (), "s", "", "", 1, (), True, "", ("it deletes tests",))]
+    elif kind == "fix":
+        r.decisions += [(r.ar.FIX, "bad", ("x",)), (r.ar.FIX, "bad", ("x",))]
+    else:
+        r.decisions += [(r.ar.MERGE, "ok")]
+        r.board["task"]["completed"] = True
+    r.lr.work_task(public_task(), "RUN")
+    (_, n), = r.calls["notes"]
+    assert status in n and check(n) == "" and not r.merged
+    assert ("Is it open on Mondays?" in n) == (not fails)
+
+
+@pytest.mark.parametrize("broken", ["prepare", "argv"])
+def test_a_crash_in_the_step_never_costs_the_document(public, monkeypatch, broken):
+    r = public
+    monkeypatch.setenv("FAKE_WORK", "")
+    folders = []
+    real = bc.prepare
+
+    def boom(*a, **k):
+        raise RuntimeError("boom")
+    monkeypatch.setattr(bc, "prepare", lambda *a: folders.append(real(*a)) or folders[-1])
+    monkeypatch.setattr(bc, broken, boom)
+    assert r.lr.work_task(public_task(), "RUN") == "COMPLETE"
+    assert (r.dropbox / bd.DRAFTS / SAVED).read_text() == "the text" and bc.UNEDITED in r.calls["notes"][0][1]
+    assert not any(Path(j.folder).exists() for j in folders)
 
 
 def test_a_task_without_the_tag_never_meets_the_copywriter(public, monkeypatch):

@@ -803,7 +803,10 @@ class Worker:
                 continue
             r["out"].close()
             if r.get("copy"):       # the copywriter ended, not the run: the run's work goes on whatever happened
-                r["edited"] = bot_copywriter.finish(r.pop("copy"), r["wt"], code, _tail(r["log"]), r["name"])
+                try:
+                    r["edited"] = bot_copywriter.finish(r.pop("copy"), r["wt"], code, _tail(r["log"]), r["name"])
+                except Exception as ex:
+                    r["edited"] = bot_copywriter.Edited(bot_copywriter.UNEDITED, detail=repr(ex))
                 log(f"COPYWRITER {prefix} {gid} {r['edited'].status}: {r['edited'].detail or 'ok'}")
                 code = 0
             elif code == 0 and r.get("public") and self._copywriter(gid, r):
@@ -843,6 +846,7 @@ class Worker:
         """Start the copywriter on the public text a run wrote. True while its session
         runs: the entry stays in self.running with that session in it, and _reap comes
         back to it. Never waits here, where every other task would wait too."""
+        job = None
         try:
             job = bot_copywriter.prepare(r["wt"], r["before"], r["handover"])
             if job is None:
@@ -866,6 +870,8 @@ class Worker:
             r["edited"] = bot_copywriter.finish(job, r["wt"], 1, "", r["name"])
         except Exception as ex:
             r["edited"] = bot_copywriter.Edited(bot_copywriter.UNEDITED, detail=repr(ex))
+            if job:
+                shutil.rmtree(job.folder, ignore_errors=True)
         log(f"COPYWRITER {r['prefix']} {gid} not started: {r['edited'].detail}")
         return False
 
