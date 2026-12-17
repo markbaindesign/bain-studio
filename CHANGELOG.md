@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- A bot session that joined `sync.py` to another command got a traceback about its log file, and could give up on the task without a word in Asana. `sync.py` now says to run the command by itself, and the session's instructions say so first.
+- The `session-status` tests read a running clock, so one failed whenever the full suite took over 60 seconds to reach it. That could hold back any automatic merge.
+
 ## [2.30.0] - 2026-12-16
 
 ### Changed

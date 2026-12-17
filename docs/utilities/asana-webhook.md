@@ -179,7 +179,10 @@ When `bwrap` and `socat` are installed, runs may also run `python3`, `pytest` an
 project's test command (a `BOT_TEST_COMMAND: make test` line in its `CLAUDE.md`). Those run in
 Claude Code's OS sandbox: no network, writes only in the run's worktree, and credential files
 (`SECRET_FILES`, `~/.ssh`, `~/.claude/.credentials.json`, the listener's state dir) unreadable.
-git and the two `sync.py` calls run outside it, still held to the rules above. The run's
+git and the two `sync.py` calls run outside it, still held to the rules above. That holds only for a
+command run by itself: joined to another kind of command (`cat CLAUDE.md; python3 …/sync.py …`) it
+stays inside, where Asana is out of reach. The prompt says so, and `sync.py` says so when it cannot
+open its log. The run's
 environment never carries the listener's `studio/.env` keys (`run_env()`), sandbox or not. The sandbox is
 fail-closed (`failIfUnavailable`): if it cannot start, the run does not start either.
 

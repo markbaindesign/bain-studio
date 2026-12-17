@@ -871,6 +871,10 @@ def _mention_count(note: str) -> int:
 # Logging
 # ---------------------------------------------------------------------------
 
+SANDBOX_HINT = ("In a bot session this means the command ran inside the sandbox, where Asana is out of "
+                "reach. Run the sync.py command again by itself, joined to nothing else.")
+
+
 def _setup_logging() -> logging.Logger:
     logger = logging.getLogger("sync")
     logger.setLevel(logging.DEBUG)
@@ -880,12 +884,19 @@ def _setup_logging() -> logging.Logger:
     logger.addHandler(ch)
 
     # SYNC_LOG redirects the file log; the test suite points it at a temp file.
-    fh = RotatingFileHandler(
-        os.getenv("SYNC_LOG") or STUDIO_DIR / "sync.log",
-        maxBytes=5 * 1024 * 1024,
-        backupCount=3,
-        encoding="utf-8",
-    )
+    try:
+        fh = RotatingFileHandler(
+            os.getenv("SYNC_LOG") or STUDIO_DIR / "sync.log",
+            maxBytes=5 * 1024 * 1024,
+            backupCount=3,
+            encoding="utf-8",
+        )
+    except OSError as e:
+        # A bot session that joins this command to another runs it inside its
+        # sandbox, where the log is read-only. The traceback read as a broken
+        # script, and the session gave up on its task.
+        print(f"sync.py: no file log ({e}).\n{SANDBOX_HINT}", file=sys.stderr)
+        return logger
     fh.setFormatter(logging.Formatter(
         "%(asctime)s %(levelname)-5s %(message)s",
         datefmt="%Y-%m-%d %H:%M:%S",
