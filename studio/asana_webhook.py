@@ -781,6 +781,11 @@ class Worker:
         log(f"SORTED {prefix} {gid} {v.who} result={v.kind} public={v.public}: {v.reason}")
         if v.who == bot_sorting.CODE:
             return self._start(prefix, gid, v)
+        if gid in self.pending:
+            # Somebody spoke while it was being sorted. Handing it over now would leave
+            # that for a run on a task no longer the bot's, which is never sorted.
+            log(f"SORTED {prefix} {gid} not passed on yet: there is a newer comment to sort")
+            return None
 
         def post(text: str) -> bool:
             done = subprocess.run([sys.executable, str(SYNC_PY), "--comment", "--task-gid", gid,

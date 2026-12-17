@@ -77,6 +77,7 @@ class Snapshot(NamedTuple):
     """The task as it stood when it was sorted."""
     text: str
     word: str = ""          # when Mark or PmBot last commented
+    marks_word: str = ""    # when Mark himself last did
     assigned: str = ""      # when Mark himself last assigned it
     assignee: str = ""
 
@@ -143,7 +144,7 @@ def snapshot(gid: str, get, trigger_users: set, bot_gid: str, user_gid: str) -> 
                       "Comments, oldest first:", *(reversed(comments) if comments else ["(none)"])])
     assigned = max((s.get("created_at") or "" for s in stories if s.get("resource_subtype") == "assigned"
                     and (s.get("created_by") or {}).get("gid") == user_gid), default="")
-    return Snapshot(text.replace("\0", ""), last_word(stories, trigger_users), assigned,
+    return Snapshot(text.replace("\0", ""), last_word(stories, trigger_users), last_word(stories, {user_gid}), assigned,
                     (t.get("assignee") or {}).get("gid") or "")
 
 
@@ -239,9 +240,12 @@ def decide(gid: str, snap: Snapshot, code: int, output: str) -> Verdict | None:
     before = recall(gid)
     if before and before.told:
         if v.who == UNCLEAR and before.who == UNCLEAR:
-            # He has answered once. The coding bot reads the whole thread, and can
-            # ask something sharper than who should do it.
-            v = v._replace(who=CODE, question="")
+            if snap.marks_word[:19] > before.told[:19]:
+                # He has answered once. The coding bot reads the whole thread, and can
+                # ask something sharper than who should do it.
+                v = v._replace(who=CODE, question="")
+            else:       # only PmBot spoke: the question to Mark still stands
+                v = v._replace(question=before.question, told=before.told)
         if v.who == RESEARCH and before.who == RESEARCH:
             v = v._replace(told=before.told)    # already said, and still true
     return save(gid, v._replace(word=snap.word))

@@ -202,6 +202,15 @@ def test_one_question_and_his_answer_sorts_it(looper, board):
     assert "Is this a page or a plugin?" in looper.sorts[1] and "Mark: a page" in looper.sorts[1]
 
 
+def test_pmbot_does_not_answer_the_question_for_mark(looper, board):
+    unclear = line(who="unclear", question="Is this a page or a plugin?")
+    looper(unclear)
+    board.comment(PM, "moved to the new section")
+    assert looper() == (2, 0, 1)                # still Mark's to answer, and asked once
+    board.give(MARK)
+    assert looper() == (2, 1, 1)
+
+
 @pytest.mark.parametrize("text,code", [("nothing useful", 0), (line(), 1), (line(who="what"), 0)])
 def test_a_failed_sort_starts_nothing_and_the_next_window_tries_again(looper, board, text, code):
     for n in (1, 2, 3):
@@ -382,6 +391,18 @@ def test_the_listener_honours_an_answer_and_a_task_given_back(listener, board):
     assert listener(line(who="mark")) == (2, 0, 2)
     board.give(MARK)
     assert listener() == (2, 1, 2)
+
+
+@pytest.mark.parametrize("who", ["mark", "unclear", "research"])
+def test_a_comment_during_the_sort_is_sorted_before_anything_is_passed_on(listener, board, who):
+    w = listener.worker
+    w.pending["1001"] = {"prefix": "BD", "last": 0}
+    board.comment(MARK, "wait, only the template needs changing")
+    board.stories[-1], late = board.stories[0], board.stories[-1]       # not in what the session read
+    assert listener(line(who=who, question="Which?")) == (1, 0, 0) and board.assignee == BOT
+    board.stories[-1] = late
+    del w.pending["1001"]                       # the next launch
+    assert listener(line()) == (2, 1, 0)
 
 
 def test_a_mention_on_somebody_elses_task_is_answered_without_sorting(listener, board):
