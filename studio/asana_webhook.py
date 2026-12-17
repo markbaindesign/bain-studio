@@ -52,6 +52,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import sync  # noqa: E402  (loads studio/.env, Asana helpers, project discovery)
+import bot_copywriter  # noqa: E402
 import bot_documents  # noqa: E402
 import bot_worktree  # noqa: E402
 from bot_worktree import DISALLOWED, GIT_WRITE_DENIES, REGISTRY_DIR, RUN_TOOLS, WORKTREES  # noqa: E402
@@ -734,7 +735,7 @@ class Worker:
             log(f"CONTINUE {prefix} {name} from {start}")
         try:
             task = sync._get(f"/tasks/{gid}", {
-                "opt_fields": "name,custom_fields.name,custom_fields.display_value"})["data"]
+                "opt_fields": "name,tags.name,custom_fields.name,custom_fields.display_value"})["data"]
             title = task.get("name") or "(name unavailable)"
         except Exception:
             task, title = {}, "(name unavailable)"
@@ -753,12 +754,14 @@ class Worker:
         sandbox_args, exec_rules, exec_note = launch_sandbox(proj, wt, dropbox, cfg, env["PATH"],
                                                              prefix, name, extra_roots)
         handover = bot_documents.prepare(wt)
+        public = bot_copywriter.wanted(task)
         doc_dirs, doc_allow = bot_documents.access(handover)
         add_dirs += doc_dirs
         prompt = AGENT_PROMPT.format(prefix=prefix, gid=gid, lid=name, name=title, worktree=wt,
                                      branch=branch, root=proj.root, sync=SYNC_PY,
                                      registry=REGISTRY_DIR, dropbox=dropbox or "none",
-                                     exec_note=exec_note, documents=bot_documents.rules(handover, dropbox))
+                                     exec_note=exec_note, documents=bot_documents.rules(handover, dropbox)
+                                     + (bot_copywriter.rules(handover) if public else ""))
         product_allow, product_deny = [], []
         if product:
             prompt += PRODUCT_PROMPT.format(product=product.codename, product_worktree=pwt,
@@ -782,7 +785,8 @@ class Worker:
         self.running[gid] = {"proc": proc, "started": time.time(), "out": out, "log": run_log,
                              "prefix": prefix, "wt": wt, "branch": branch, "proj": proj,
                              "product": product, "pwt": pwt, "name": name,
-                             "handover": handover, "dropbox": dropbox}
+                             "handover": handover, "dropbox": dropbox, "public": public,
+                             "before": [(t, bot_copywriter.head(t)) for t in (wt, pwt) if t], "limit": RUN_TIMEOUT_S}
         log(f"LAUNCH {prefix} {name} pid={proc.pid} branch={branch} model={MODEL} "
             f"config={cfg or 'default'} sandbox={'on' if sandbox_args else 'off'} log={run_log.name}"
             + (f" product={product.codename} product_wt={pwt}" if product else ""))
@@ -791,13 +795,22 @@ class Worker:
         for gid, r in list(self.running.items()):
             proc, prefix = r["proc"], r["prefix"]
             code = proc.poll()
-            if code is None and time.time() - r["started"] > RUN_TIMEOUT_S:
-                log(f"TIMEOUT {prefix} {gid} pid={proc.pid} terminated after {RUN_TIMEOUT_S // 60}m")
+            if code is None and time.time() - r["started"] > r.get("limit", RUN_TIMEOUT_S):
+                log(f"TIMEOUT {prefix} {gid} pid={proc.pid} terminated after {r.get('limit', RUN_TIMEOUT_S) // 60}m")
                 _notify(f"A {prefix} bot run timed out and was stopped ({gid}).", prefix)
                 code = _stop_group(proc)
             if code is None:
                 continue
             r["out"].close()
+            if r.get("copy"):       # the copywriter ended, not the run: the run's work goes on whatever happened
+                try:
+                    r["edited"] = bot_copywriter.finish(r.pop("copy"), code, _tail(r["log"]), r["name"])
+                except Exception as ex:
+                    r["edited"] = bot_copywriter.Edited(bot_copywriter.UNEDITED, detail=repr(ex))
+                log(f"COPYWRITER {prefix} {gid} {r['edited'].status}: {r['edited'].detail or 'ok'}")
+                code = 0
+            elif code == 0 and r.get("public") and self._copywriter(gid, r):
+                continue
             mins = (time.time() - r["started"]) / 60
             if code != 0 and hit_usage_limit(_tail(r["log"])):
                 log(f"USAGE-LIMIT {prefix} {gid} pid={proc.pid} after {mins:.1f}m")
@@ -829,9 +842,44 @@ class Worker:
             del self.running[gid]
 
 
+    def _copywriter(self, gid: str, r: dict) -> bool:
+        """Start the copywriter on the public text a run wrote. True while its session
+        runs: the entry stays in self.running with that session in it, and _reap comes
+        back to it. Never waits here, where every other task would wait too."""
+        job = None
+        try:
+            job = bot_copywriter.prepare(r["before"], r["handover"])
+            if job is None:
+                return False
+            if not job.problem:
+                env = run_env(r["proj"].root)[0]
+                env["BAIN_BOT_RUN"] = "1"
+                run_log = r["log"].with_name(r["log"].stem + "-copywriter.log")
+                out = run_log.open("w")
+                try:
+                    proc = subprocess.Popen(bot_copywriter.argv(CLAUDE_BIN, job), cwd=job.folder, env=env,
+                                            stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                                            start_new_session=True)
+                except OSError:
+                    out.close()
+                    raise
+                r.update(proc=proc, started=time.time(), out=out, log=run_log, copy=job,
+                         limit=bot_copywriter.TIMEOUT_S)
+                log(f"COPYWRITER {r['prefix']} {gid} pid={proc.pid} texts={len(job.texts)} log={run_log.name}")
+                return True
+            r["edited"] = bot_copywriter.finish(job, 1, "", r["name"])
+        except Exception as ex:
+            r["edited"] = bot_copywriter.Edited(bot_copywriter.UNEDITED, detail=repr(ex))
+            if job:
+                shutil.rmtree(job.folder, ignore_errors=True)
+        log(f"COPYWRITER {r['prefix']} {gid} not started: {r['edited'].detail}")
+        return False
+
     def _documents(self, gid: str, r: dict) -> None:
         """Save what the run handed over to Dropbox, then post its note."""
         saved = bot_documents.save(r["handover"], r["dropbox"], r["name"])
+        if r.get("edited"):
+            saved = bot_copywriter.apply(saved, r["edited"], sync.validate_progress_note)
         if not saved.any:
             return
         branch = r["branch"] if r["wt"].exists() else ""     # tidied away when it held no work

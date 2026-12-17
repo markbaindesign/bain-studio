@@ -7,7 +7,7 @@ description: Plan, partly built. Only code goes in a repo and every other result
 # ADR 027 — Sort, rate and route the bots' work
 
 Date: 2026-12-16, amended 2026-12-17 (where results go)
-Status: Accepted. Stage 1 and "Where a result goes" are built (BSTD-975, BSTD-978); the rest is not.
+Status: Accepted. Stage 1 and "Where a result goes" are built (BSTD-975, BSTD-978, BSTD-977); the rest is not.
 Related: [ADR 009](009-studio-looper-canonical.md), [ADR 017](017-per-client-looper-queues.md),
 [ADR 022](022-asana-tasks-carry-their-own-context.md), [ADR 025](025-asana-webhooks-wake-project-agents.md)
 
@@ -42,7 +42,7 @@ may not, on client and internal projects alike.
 - **Revisions:** Mark comments, and the bot saves a new version beside the old one, so his own edits are
   never lost. Ticking the task off is approval.
 - **The copywriter edits anything the public will read** before Mark sees it (BSTD-977), in a code task
-  too.
+  too. It works on copies of the text and of the voice document, with no access to anything else.
 - **Design** mockups live in Dropbox, and an approved design becomes a coding task. For now design is done
   in a session with Mark: a bot's run has no browser and cannot see what it made.
 - The "Where:" of a task whose result is a document never names a repo path.

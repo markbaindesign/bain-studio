@@ -50,6 +50,9 @@ class Saved(NamedTuple):
     need: str = ""         # what Mark does about it
     note: str = ""         # the session's own note, "" when it left none
     folder: str = ""       # the hand-over folder, where anything unsaved still is
+    edit: str = ""         # what the copywriter did, when the text is for the public
+    claims: tuple = ()     # what the copywriter wants Mark to check
+    approve: bool = False  # Mark approves something here even when no file was saved
 
     @property
     def any(self) -> bool:
@@ -224,6 +227,19 @@ def where(saved: Saved, *also: str) -> str:
     return line
 
 
+def with_edit(text: str, saved, validate) -> str:
+    """A note that is not the session's own, with what the copywriter
+    did and as many of the claims as still fit. Unchanged when there was no copywriter."""
+    if not saved.edit:
+        return text
+    for n in range(len(saved.claims), -1, -1):
+        checks = ["Check:", *[f"{i}. {c}" for i, c in enumerate(saved.claims[:n], 1)]] if n else []
+        more = " || ".join([text, saved.edit, *checks])
+        if not validate(more):
+            return more
+    return text
+
+
 def comment(saved: Saved, validate, *also: str) -> str:
     """The one comment for a session that handed something over. `validate` is
     sync.validate_progress_note: a note it would refuse is replaced by a plain one,
@@ -232,11 +248,15 @@ def comment(saved: Saved, validate, *also: str) -> str:
     tail = f" || Where: {place}" if place else ""
     if saved.problem:
         code = " || The task's code is finished too, and waits unmerged on its branch" if any(also) else ""
-        return f"@mark Blocked: {saved.problem} || {saved.need[:1].upper()}{saved.need[1:]}{code}{tail}"
+        text = f"@mark Blocked: {saved.problem} || {saved.need[:1].upper()}{saved.need[1:]}{code}"
+        return with_edit(text, saved, validate) + tail
     if saved.note and not validate(saved.note + tail):
         return saved.note + tail
+    if saved.edit and not saved.files:
+        return f"@mark Review: read the text, then comment with changes or tick this off || {saved.edit}{tail}"
     if not saved.files:
         return f"@mark Review: say what you need here || The bot finished, but its note could not be posted{tail}"
     many = len(saved.files) > 1
     return (f"@mark Review: read the document{'s' if many else ''}, then comment with changes or tick this off || "
-            f"{len(saved.files) if many else 'One'} new document{'s' if many else ''} saved in Dropbox{tail}")
+            f"{len(saved.files) if many else 'One'} new document{'s' if many else ''} saved in Dropbox"
+            f"{' || ' + saved.edit if saved.edit else ''}{tail}")
