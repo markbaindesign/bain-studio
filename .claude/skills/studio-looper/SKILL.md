@@ -258,7 +258,8 @@ Reference only: this is `looper_runner.work_task`, not instructions for this ses
 1. Reads the queue from Asana again and takes the top task (Priority, due date, then oldest). A task
    already worked this window is not taken again.
    A short session with no tools then sorts it (`studio/bot_sorting.py`). Only the coding bot's own
-   work goes on: Mark's goes back to him with the reason, research is held, an unclear one gets one
+   work goes on: Mark's goes back to him with the reason, research goes to the research agent
+   (`studio/bot_research.py`, web only, no repo), an unclear one gets one
    question, and a failed sort waits for the next window.
 2. Records the task as started, and sets Looper Status to `In progress` where the project has it.
 3. Resolves the home project from the task's prefix **through the registry only**. No registered

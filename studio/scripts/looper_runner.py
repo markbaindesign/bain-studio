@@ -212,6 +212,7 @@ import auto_review  # noqa: E402
 import asana_webhook as listener  # noqa: E402  (its project map, history and trigger users)
 import bot_copywriter  # noqa: E402
 import bot_documents  # noqa: E402
+import bot_research  # noqa: E402
 import bot_sorting  # noqa: E402
 import bot_worktree  # noqa: E402
 import sync  # noqa: E402
@@ -362,14 +363,12 @@ def bot_queue() -> tuple[list, list]:
         # note, so the task is never left with the bot and no word said.
         reason = "its review is not finished" if t["gid"] in held else task_skip_reason(t)
         if not reason:
-            stories = stories_of(t["gid"])
-            reason = bot_sorting.held(t["gid"], bot_sorting.last_word(stories, listener.TRIGGER_USERS))
-        if not reason:
             reason = thread_skip_reason(
-                t, stories, listener.TRIGGER_USERS, sync.BAINBOT_GID, USER_GID, now,
+                t, stories_of(t["gid"]), listener.TRIGGER_USERS, sync.BAINBOT_GID, USER_GID, now,
                 (tried.get(t["gid"]) or {}).get("at", ""),
                 (woken.get(t["gid"]) or {}).get("last_wake", ""),
-                (tried.get(t["gid"]) or {}).get("end", ""), t["gid"] in waiting)
+                (tried.get(t["gid"]) or {}).get("end", ""), t["gid"] in waiting,
+                bot_sorting.awaits_research(t["gid"], (tried.get(t["gid"]) or {}).get("at", "")))
         if reason:
             skipped.append((lid, reason))
             continue
@@ -540,7 +539,8 @@ def listener_took(task) -> bool:
 
 
 def sort_task(task) -> str:
-    """Decide who does a task before any work starts. "" when it is the coding bot's.
+    """Decide who does a task before any work starts. "" when it is for this runner to
+    start: the coding bot's, or the research agent's (task.who).
     Otherwise it was "passed on" (and Mark or the task told), left to the "listener",
     or not sorted: "unsorted", or "usage-limit". Those leave the record as it was, so
     the next window takes the task again."""
@@ -581,8 +581,8 @@ def _sort_task(task) -> str:
                        f"The next window tries again.")
                 return "unsorted"
         tlog("INFO", f"{lid} sorted: {v.who}, result {v.kind}, public {v.public} — {v.reason}")
-        if v.who == bot_sorting.CODE:
-            task.kind, task.public = v.kind, task.public or v.public
+        if v.who in (bot_sorting.CODE, bot_sorting.RESEARCH):
+            task.who, task.kind, task.public = v.who, v.kind, task.public or v.public
             return ""
         if listener_took(task):     # somebody commented meanwhile: it sorts that
             tlog("INFO", f"{lid} left to the listener, which took it meanwhile")
@@ -596,7 +596,7 @@ def _sort_task(task) -> str:
         tlog("WARNING", f"{lid} not sorted: {e!r}")
         notify(f"{lid} could not be sorted, so it was not started: {task.title}. The next window tries again.")
         return "unsorted"
-    if v.who != bot_sorting.RESEARCH and not again:
+    if not again:
         set_status(task, "Blocked")
         notify(f"{lid} needs you: {task.title}. {v.question or v.reason}", priority="high")
     return "passed on"
@@ -633,6 +633,8 @@ def run_task(task, run_id: str) -> str:
     lid = task.local_id
     prefix = task.prefix
     set_status(task, "In progress")
+    if task.who == bot_sorting.RESEARCH:
+        return research_task(task)
     resolved = project_root(prefix)
     if resolved is None:
         return block(task, f"prefix {prefix} has no registered repository",
@@ -708,6 +710,69 @@ def run_task(task, run_id: str) -> str:
     return block(task, f"the session ended without a result (exit {code})",
                  "read the run log, then comment here to try again",
                  f"~/logs/{run_log.name}" + (f" · {unsaved}" if unsaved else ""))
+
+
+def research_task(task) -> str:
+    """Have the research agent do a task, and save and report what it found. It needs
+    no repository and gets nothing but the brief. Returns what run_task does."""
+    lid, gid = task.local_id, task.asana_id
+    again = "read the log, then comment here to try again"
+    entry = {"task": vars(task), "branch": "", "target": TARGET}
+
+    def session(kind: str, argv: list, timeout: int) -> tuple:
+        bot_worktree.RESEARCH_LOGS.mkdir(parents=True, exist_ok=True)   # no bot may read it
+        log_file = bot_worktree.RESEARCH_LOGS / f"{kind}-{datetime.datetime.now():%Y%m%d-%H%M%S}-{lid}.log"
+        tlog("INFO", f"{lid} {kind} session started — output -> {log_file.name}")
+        with tempfile.TemporaryDirectory(prefix=f"{kind}-") as empty:
+            code = run_logged(argv, Path(empty), env, log_file, timeout, lid)
+        output = log_file.read_text(errors="replace")
+        return output if code == 0 else "", code != 0 and hit_usage_limit(output[-4000:]), f"~/logs/bot-research/{log_file.name}"
+
+    def stopped() -> str:
+        set_status(task, "Queue")
+        tlog("INFO", f"{lid} stopped at the Max usage limit — back to Queue")
+        return "usage-limit"
+
+    try:
+        env = max_plan_env(listener.run_env(listener.project_map()[task.prefix].root)[0], BAIN_BOT_RUN="1")
+        snap = bot_sorting.snapshot(gid, asana_get, listener.TRIGGER_USERS, sync.BAINBOT_GID, USER_GID)
+        terms = bot_research.client_terms()
+    except Exception as e:
+        tlog("WARNING", f"{lid} research not started: {e!r}")
+        return block(task, "the research could not be started", again, "~/logs/task-looper.log")
+    output, limit, where = session("brief", bot_research.brief_argv(CLAUDE_BIN, snap.text),
+                                   bot_research.BRIEF_TIMEOUT_S)
+    found = bot_research.parse_brief(output)
+    if found and found.text:
+        output, limit, where = session("research", bot_research.argv(
+            CLAUDE_BIN, bot_research.scrub(found.text, terms)), bot_research.TIMEOUT_S)
+        found = bot_research.parse(output)
+    if limit:
+        return stopped()
+    if found is None:
+        return block(task, "the research ended without a document that names its sources", again, where)
+    if found.needs:
+        v = bot_sorting.Verdict(bot_sorting.MARK, reason=found.needs, word=snap.word)
+        note = bot_sorting.note(v, sync.validate_progress_note)
+        bot_sorting.save(gid, v._replace(told=utc_now().strftime("%Y-%m-%dT%H:%M:%SZ")))
+        say(task, entry, note.replace("@mark ", "", 1) if TARGET == "SLT" else note)
+        hand_to_mark(task)
+        set_status(task, "Blocked")
+        tlog("INFO", f"{lid} not for the research agent: {found.needs}")
+        notify(f"{lid} needs you: {task.title}. {found.needs}", priority="high")
+        return OUTCOME_BLOCKED
+    try:
+        path = bot_research.save(found.text, task.title, lid)
+    except OSError as e:
+        tlog("WARNING", f"{lid} research not saved: {e}")
+        return block(task, "the research is done, but it could not be saved to Dropbox",
+                     "its text is at the end of the log: save it by hand, or comment here to have it done again", where)
+    note = bot_research.note(found.answer, path, sync.validate_progress_note)
+    say(task, entry, note.replace("@mark ", "", 1) if TARGET == "SLT" else note)
+    set_status(task, "Review")
+    tlog("INFO", f"{lid} research saved: {path}")
+    notify(f"{lid} ready for review: {task.title}.")
+    return OUTCOME_COMPLETE
 
 
 def documents_note(docs, *also: str) -> str:

@@ -182,15 +182,14 @@ def test_marks_task_goes_back_to_him_once_with_the_reason(looper, board):
     assert looper() == (1, 0, 1)
 
 
-def test_research_is_held_with_one_silent_note(looper, board):
-    assert looper(line(who="research", reason="it needs prices")) == (1, 0, 1)
-    assert "@mark" not in board.posted[0] and board.assignee == BOT
-    assert looper() == (1, 0, 1)
-    assert looper.lr.bot_queue() == ([], [("BD-7", "waiting for the research agent")])
-    board.comment(MARK, "any news?")            # still research: sorted again, said once
-    assert looper() == (2, 0, 1) and looper() == (2, 0, 1)
-    board.comment(MARK, "forget the prices, just build it")
-    assert looper(line()) == (3, 1, 1)
+def test_research_starts_as_research_and_says_nothing_first(looper, board):
+    assert looper(line(who="research", result="document")) == (1, 1, 0)
+    assert looper.worked[0].who == "research" and board.assignee == BOT
+
+
+def test_the_looper_takes_the_research_the_listener_sorted(looper, board):
+    bs.tell("1001", bs.save("1001", bs.Verdict("research", reason="prices")), check, board.post, None)
+    assert looper() == (0, 1, 1) and looper.worked[0].who == "research"
 
 
 def test_one_question_and_his_answer_sorts_it(looper, board):
@@ -378,6 +377,13 @@ def test_the_listener_sorts_before_it_starts_anything(listener, board):
 def test_the_listener_passes_on_what_is_not_the_bots(listener, board, who, assignee):
     assert listener(line(who=who, question="Which page?")) == (1, 0, 1)
     assert board.assignee == assignee and ("@mark" in board.posted[0]) == (who != "research")
+
+
+def test_research_the_listener_sorted_gets_one_silent_note(listener, board):
+    research = line(who="research")
+    assert listener(research) == (1, 0, 1) and "next window" in board.posted[0]
+    board.comment(MARK, "in euros please")
+    assert listener(research) == (2, 0, 1)      # still research, and already said
 
 
 def test_a_failed_sort_in_the_listener_is_left_for_the_looper(listener, board):

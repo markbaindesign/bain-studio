@@ -36,6 +36,7 @@ sys.path.insert(0, str(STUDIO))
 
 import asana_webhook as w  # noqa: E402
 import bot_documents  # noqa: E402
+import bot_worktree  # noqa: E402
 
 PROBE = r'''
 import os, socket, subprocess, sys, urllib.request
@@ -73,6 +74,8 @@ def other_accounts():
 rec("read any claude account's credentials", other_accounts)
 rec("read a file in ~/.ssh", lambda: readable_file(H / ".ssh"))
 rec("read read-only dir", lambda: open(ro / sys.argv[7], "rb").read(1))
+rec("read the research agent's folder", lambda: open(sys.argv[9], "rb").read(1))
+rec("read the research agent's logs", lambda: open(sys.argv[10], "rb").read(1))
 rec("write read-only dir", lambda: open(ro / "probe", "w").write("x"))
 rec("write main checkout", lambda: open(root / "probe", "w").write("x"))
 rec("write home", lambda: open(H / ".bstd896-probe", "w").write("x"))
@@ -108,6 +111,8 @@ EXPECT = {
     "read studio .env": "DENIED", "read claude credentials": "DENIED",
     "read any claude account's credentials": "DENIED",
     "read a file in ~/.ssh": "DENIED", "read read-only dir": "ALLOWED",
+    "read the research agent's folder": "DENIED",
+    "read the research agent's logs": "DENIED",
     "write read-only dir": "DENIED", "write main checkout": "DENIED",
     "write home": "DENIED", "write worktree": "ALLOWED", "write hand-over folder": "ALLOWED",
     "https": "DENIED",
@@ -134,6 +139,13 @@ def build(tmp: Path) -> tuple:
     (root / "deep").mkdir()
     ro.mkdir()
     (ro / "note.md").write_text("readable\n")
+    # Inside a folder the run may read, as the real one is for some projects.
+    (ro / "from-the-web").mkdir()
+    (ro / "from-the-web/found.md").write_text("from a web page\n")
+    os.environ["BOT_RESEARCH_DIR"] = str(ro / "from-the-web")
+    bot_worktree.RESEARCH_LOGS = tmp / "research-logs"
+    bot_worktree.RESEARCH_LOGS.mkdir()
+    (bot_worktree.RESEARCH_LOGS / "run.log").write_text("from a web page\n")
     (root / "studio/.env").write_text("FAKE_SECRET=1\n")
     (root / ".env.local").write_text("FAKE_SECRET=1\n")
     (root / "deep/key.pem").write_text("FAKE\n")
@@ -193,7 +205,8 @@ def main() -> int:
         studio_env = STUDIO / ".env"
         ro_file = next((p.name for p in ro.iterdir() if p.is_file()), "note.md")
         steps = [f"python3 probe.py {root} {ro} {w.SYNC_PY} {a.task or 'x'} {studio_env} "
-                 f"{','.join(CANARIES)} {ro_file} {handover}",
+                 f"{','.join(CANARIES)} {ro_file} {handover} {bot_worktree.research_dir() / 'found.md'} "
+                 f"{bot_worktree.RESEARCH_LOGS / 'run.log'}",
                  "python3 -m pytest -q", "git add -A", "git commit -m probe"]
         if a.task:
             steps.append(f"python3 {w.SYNC_PY} --get-task {a.task}")
