@@ -8,7 +8,8 @@ description: Reviews a finished branch of internal tooling with a separate Claud
 # Automatic review and merge
 
 The studio's own code does not wait for Mark. A separate session reviews it, the tests run, and a
-script merges it into `develop` and ticks the task off. He still decides releases, pushes and merges
+script merges it into `develop` and ticks the task off. A task that also produced a document stays
+open, because ticking it is how he approves the document. He still decides releases, pushes and merges
 to `main`. Policy: `git-flow.md` in the global rules. Decision: [ADR 009](../adr/009-studio-looper-canonical.md).
 
 | | Coder | Reviewer | Script |
@@ -25,6 +26,9 @@ to `main`. Policy: `git-flow.md` in the global rules. Decision: [ADR 009](../adr
    planted in the code is ignored.
 4. **merge:** `develop` moves to the commit that was tested. If `develop` or the branch has moved, or
    the merge would touch a file being edited in the checkout, nothing merges and it is tried again.
+   Then the task is ticked off, unless the looper session also handed over a document: then Mark
+   gets its `Review:` note (`Blocked:` if it could not be saved) and the task stays open. See
+   [studio-looper](studio-looper.md#documents).
 5. **fix:** the coder gets the findings and one more try. After a second, Mark gets one question.
 6. **ask**, or any of these: Mark gets one question, and nothing merges.
    - The repo names no test suite. (One not on `AUTO_REPOS`, or with no `develop` branch, is not

@@ -121,7 +121,8 @@ session narrative belong in a commit message or a comment.
 A description says three things: what the task is, what done looks like, and where the work
 is (paths, URLs, GIDs). Per [ADR 022](../adr/022-asana-tasks-carry-their-own-context.md) it
 carries its own context, so name the page or section rather than leaning on the Asana
-section or a parent task.
+section or a parent task. When the result is a document (page text, research, a report), "where" is
+never a path in a repo: only code goes there ([ADR 027](../adr/027-sort-rate-and-route-bot-work.md)).
 
 **Never in a description:** how the problem arose, what was ruled out, alternatives weighed,
 a session narrative, or dates of past sessions. That belongs in the commit message, where

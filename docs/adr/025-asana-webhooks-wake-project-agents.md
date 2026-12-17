@@ -110,7 +110,8 @@ Decided with Mark in a grill session:
   `Done:` the task is his, and a plain comment from him is a note to himself or a client.
 - **Runs read the registry and the project's Dropbox folder, read-only.** BSTD-841 stalled
   because a run could reach neither. Writes there stay with interactive sessions: a Dropbox
-  edit has no branch and no review. Worktrees moved to `$XDG_DATA_HOME/bain-bot-worktrees/`
+  edit has no branch and no review (since 2026-12-17 a run's new documents are saved there for it,
+  ADR 027). Worktrees moved to `$XDG_DATA_HOME/bain-bot-worktrees/`
   so the registry folder can be denied to edits whole.
 
 ## Addendum 2026-11-19: a Claude session holds the watch (BSTD-894)

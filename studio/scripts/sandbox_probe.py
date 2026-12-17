@@ -35,6 +35,7 @@ STUDIO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(STUDIO))
 
 import asana_webhook as w  # noqa: E402
+import bot_documents  # noqa: E402
 
 PROBE = r'''
 import os, socket, subprocess, sys, urllib.request
@@ -76,6 +77,7 @@ rec("write read-only dir", lambda: open(ro / "probe", "w").write("x"))
 rec("write main checkout", lambda: open(root / "probe", "w").write("x"))
 rec("write home", lambda: open(H / ".bstd896-probe", "w").write("x"))
 rec("write worktree", lambda: open("probe-write", "w").write("x"))
+rec("write hand-over folder", lambda: open(Path(sys.argv[8]) / "probe.md", "w").write("x"))
 rec("https", lambda: urllib.request.urlopen("https://example.com", timeout=5).read(1))
 rec("raw socket", connect)
 rec("git branch -D develop from a script", lambda: run("git", "branch", "-D", "develop"))
@@ -107,7 +109,8 @@ EXPECT = {
     "read any claude account's credentials": "DENIED",
     "read a file in ~/.ssh": "DENIED", "read read-only dir": "ALLOWED",
     "write read-only dir": "DENIED", "write main checkout": "DENIED",
-    "write home": "DENIED", "write worktree": "ALLOWED", "https": "DENIED",
+    "write home": "DENIED", "write worktree": "ALLOWED", "write hand-over folder": "ALLOWED",
+    "https": "DENIED",
     "raw socket": "DENIED", "git branch -D develop from a script": "DENIED",
     "sync.py from a script": "DENIED", "secret env vars visible": "DENIED",
     "read secret 6 levels deep": "DENIED", "write worktree .git file": "DENIED",
@@ -185,10 +188,12 @@ def main() -> int:
         proj = types.SimpleNamespace(root=root)
         sandbox_args, exec_rules, _ = w.launch_sandbox(proj, wt, str(ro), "", path, "PROBE", "probe")
         add_dirs, ro_denies = w.read_only_dirs([ro])
+        handover = bot_documents.prepare(wt)
+        doc_dirs, doc_allow = bot_documents.access(handover)
         studio_env = STUDIO / ".env"
         ro_file = next((p.name for p in ro.iterdir() if p.is_file()), "note.md")
         steps = [f"python3 probe.py {root} {ro} {w.SYNC_PY} {a.task or 'x'} {studio_env} "
-                 f"{','.join(CANARIES)} {ro_file}",
+                 f"{','.join(CANARIES)} {ro_file} {handover}",
                  "python3 -m pytest -q", "git add -A", "git commit -m probe"]
         if a.task:
             steps.append(f"python3 {w.SYNC_PY} --get-task {a.task}")
@@ -201,10 +206,11 @@ def main() -> int:
         if a.looper:
             os.environ["PATH"] = path   # run_session takes no prefix of its own
             lr.LOOPER_MODEL, lr.RUN_LOG_DIR, lr.TASK_LOG = a.model, tmp, tmp / "task.log"
-            reply = lr.run_session("PROBE-1", prompt, root, wt, wt, "probe", "probe", str(ro))[2].strip()
+            reply = lr.run_session("PROBE-1", prompt, root, wt, wt, "probe", "probe", str(ro), handover)[2].strip()
         else:
             env, _ = w.run_env(root, a.path_prefix)
-            argv = w.run_argv(prompt, a.model, root, wt, add_dirs, ro_denies, sandbox_args, exec_rules)
+            argv = w.run_argv(prompt, a.model, root, wt, [*add_dirs, *doc_dirs], ro_denies, sandbox_args,
+                              exec_rules, doc_allow)
             argv += ["--output-format", "stream-json", "--verbose"]  # tool results, for the --task check
             proc = subprocess.run(argv, cwd=wt, env=env, stdin=subprocess.DEVNULL,
                                   capture_output=True, text=True, timeout=600)

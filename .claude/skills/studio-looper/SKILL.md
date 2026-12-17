@@ -12,7 +12,7 @@ instruction: no second project, no status. In the studio's own repos finished wo
 **This skill is a trigger for `studio/scripts/looper_runner.py`, which does the work.** For each
 task the runner makes a git worktree of its own, outside the project, on branch
 `looper/{run}/{TASK}`, and starts a confined `claude -p` session in it: `--restricted`, edits only
-inside the worktree, no network, no outward tools, never `--dangerously-skip-permissions`. The
+inside the worktree and a hand-over folder beside it, no network, no outward tools, never `--dangerously-skip-permissions`. The
 project's own checkout is never switched or written to, so Mark's uncommitted work there cannot
 reach a looper commit. The runner moves Looper Status, removes a worktree that committed nothing,
 and checks a kept branch against the client-data denylist. See ADR 009 and
@@ -264,18 +264,22 @@ Reference only: this is `looper_runner.work_task`, not instructions for this ses
    `looper/{run}/{TASK}`, from `develop` (or `main`). One branch per task: git checks a branch out
    in one worktree only, and the tidy step counts the branch's own commits.
 5. Starts `claude -p` in the worktree with the task prompt (`TASK_PROMPT` in the runner) and
-   `bot_worktree.confined_argv`: `--restricted`, `Edit` allowed only in the worktree and denied in
-   the project checkout, git limited to status/diff/log/show/add/commit, `sync.py --get-task` and
+   `bot_worktree.confined_argv`: `--restricted`, `Edit` allowed only in the worktree and its
+   hand-over folder (`{worktree}--documents`) and denied in the project checkout, git limited to status/diff/log/show/add/commit, `sync.py --get-task` and
    `--comment` the only other commands, no network, no outward tools, credential files unreadable,
    the studio's `docs/`, the registry and the project's Dropbox folder readable but not writable. The
    project's `.envrc` `CLAUDE_CONFIG_DIR` is honoured, so a client on its own Claude account is
-   billed there. The session reads the task, does the work, commits once, posts **one** `@mark`
-   `Review:` or `Blocked:` note (in the studio's own repos only when blocked, or when there was
-   nothing to commit) through `sync.py --comment`, and ends with
+   billed there. The session reads the task, does the work, commits code once, and leaves **one**
+   `@mark` `Review:` or `Blocked:` note (in the studio's own repos only when blocked, when there was
+   nothing to commit, or with a document). It posts the note through `sync.py --comment`, except with
+   a document: then it writes the note in the hand-over folder. It ends with
    `<promise>{TASK}_COMPLETE</promise>` or `<promise>{TASK}_BLOCKED</promise>`.
+   **Documents** (page text, research, reports) are never committed. The runner saves what is in the
+   hand-over folder as new files in `Bot drafts/` in the project's Dropbox folder, then posts the
+   note with the place. If it cannot, the task is Blocked and the document stays in that folder.
 6. In the studio's own repos (`AUTO_REPOS` in `auto_review.py`), committed work goes to a separate
-   reviewer session and the tests. It is merged into `develop` and ticked off, sent back once for a
-   fix, or becomes one question to Mark: `/media/data/dev/bain-studio/docs/utilities/auto-review.md`.
+   reviewer session and the tests. It is merged into `develop` and ticked off (left open in Review when it also
+   produced a document, which Mark approves by ticking), sent back once for a fix, or becomes one question to Mark: `/media/data/dev/bain-studio/docs/utilities/auto-review.md`.
    Steps 7 and 8 are for every other project.
 7. Tidies the worktree: nothing committed or changed → worktree and branch removed. Commits → kept
    for Mark, and checked against the client-data denylist in a repo with the commit guard
@@ -296,7 +300,8 @@ Task events go to `~/logs/task-looper.log`, window events to `~/logs/studio-loop
 - **This session never works a task.** Working a task in an unconfined interactive session is
   exactly what the runner exists to prevent: the project checkout switched under Mark, his WIP in
   a looper commit, a failed switch-back leaving the folder on a looper branch.
-- **One Asana task gets one comment**, posted by the task's own session. Nothing writes a
+- **One Asana task gets one comment**, posted by the task's own session, or by the runner for it when
+  there is a document. Nothing writes a
   Progress note into either mirror for a looper task.
 - **`@mark` is the only thing Mark sees** (his inbox is filtered to *Mentioned*). Review and
   blocked notes only.

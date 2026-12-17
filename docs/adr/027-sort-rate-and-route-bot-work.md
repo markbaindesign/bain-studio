@@ -1,13 +1,13 @@
 ---
 tags: [adr, agents, asana, looper, security]
 god: hermes
-description: Plan, mostly not built yet. Only code goes in a repo and every other result is saved to Dropbox. Every task given to a bot will be sorted before work starts, finished code rated for risk, low-risk work merged after review on internal and chosen client projects, and web research sent to a separate agent that sees no code or client files.
+description: Plan, partly built. Only code goes in a repo and every other result is saved to Dropbox (built). Every task given to a bot will be sorted before work starts, finished code rated for risk, low-risk work merged after review on internal and chosen client projects, and web research sent to a separate agent that sees no code or client files.
 ---
 
 # ADR 027 — Sort, rate and route the bots' work
 
 Date: 2026-12-16, amended 2026-12-17 (where results go)
-Status: Accepted. Stage 1 is built; the rest is not.
+Status: Accepted. Stage 1 and "Where a result goes" are built (BSTD-975, BSTD-978); the rest is not.
 Related: [ADR 009](009-studio-looper-canonical.md), [ADR 017](017-per-client-looper-queues.md),
 [ADR 022](022-asana-tasks-carry-their-own-context.md), [ADR 025](025-asana-webhooks-wake-project-agents.md)
 

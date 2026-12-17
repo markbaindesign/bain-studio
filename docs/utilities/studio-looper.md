@@ -62,8 +62,8 @@ task. Both windows run on the Max login (`max_plan_env`), never the API key.
    task, so unassigning one during a window takes it out.
 3. It resolves the task's home project through the registry, makes a git
    worktree for it outside the project, and starts a **confined** `claude -p` session there
-   (below). The session does the work, commits once on the task's branch, and posts **one**
-   `@mark` note — `Review:` or `Blocked:` — through `sync.py --comment`.
+   (below). The session does the work, commits code once on the task's branch, hands over any
+   document ([below](#documents)), and leaves **one** `@mark` note: `Review:` or `Blocked:`.
 4. The runner records the task as tried and, where the project has the field, sets Looper Status to
    **Review** or **Blocked**. The task stays assigned to
    DevBot (since 2026-11-25): the `@mark` note and the "Waiting on Mark" tag reach Mark, and his
@@ -121,6 +121,7 @@ a failed switch-back left the folder on the looper branch, and the session ran w
 | Worktree | `~/.local/share/bain-bot-worktrees/{PREFIX}/looper-{run}-{TASK}` |
 | Branch | `looper/{run}/{TASK}` from `develop` (else `main`). One per task: git checks a branch out in one worktree only. |
 | Session | `bot_worktree.confined_argv`, shared with the webhook runs (ADR 025): `--restricted`, `Edit` only inside the worktree and denied in the checkout, git limited to status/diff/log/show/add/commit, `sync.py --get-task`/`--comment`, no network, no outward tools, credential files unreadable |
+| Documents | `{worktree}--documents`, writable; emptied into Dropbox by the runner when the session ends |
 | Read-only | the studio's `docs/` (ADRs), the registry, the project's `DROPBOX_FOLDER` |
 | Sandbox | SLT tasks work in `studio/looper-test/` inside a worktree of the studio repo; SL-native tasks have no repo and are blocked |
 | Account | the project's `.envrc` `CLAUDE_CONFIG_DIR`, so a client on its own Claude account is billed there (ADR 017) |
@@ -131,8 +132,8 @@ a failed switch-back left the folder on the looper branch, and the session ran w
 A session can run `python3`, `pytest` and the project's `BOT_TEST_COMMAND`, in the same OS sandbox as
 a listener run: no network, no credentials, writes only inside its worktree. `sandbox_probe.py
 --looper` tests that for real. Where the sandbox cannot start, the session cannot run code and is told
-so. It cannot write a report into Dropbox, or run a build, PHP or WordPress. Those come back as a
-`Blocked:` or a `Gaps:` line rather than a failure.
+so. It cannot run a build, PHP or WordPress. Those come back as a `Blocked:` or a `Gaps:` line rather
+than a failure.
 
 A repo that already has a `looper/{run}` branch from an older run cannot also hold
 `looper/{run}/{TASK}` (git refs are paths). Run ids are minute stamps, so this only bites a
@@ -140,6 +141,30 @@ re-run within the same minute as an old-style run.
 
 The task prompt is `TASK_PROMPT` in `looper_runner.py`. It carries what used to be the skill's
 Step 4: the duplicate-work guard, the documented-answer gate, the note format.
+
+## Documents
+
+Only code is committed (ADR 027). Page text, research, audits and reports are documents, and a
+session cannot write to Dropbox. So it leaves them in a folder beside its worktree, with its comment
+in `note.txt`, and when it ends `studio/bot_documents.py` saves each one as a new file:
+
+```
+{project's DROPBOX_FOLDER}/Bot drafts/2026-12-17-BD-211-hidden-income-page.html
+```
+
+- **Never over an existing file.** A revision of the same document for the same task is saved beside
+  the old one as `-v2`, `-v3`. Nothing in Dropbox is changed or deleted.
+- **The note is posted after the save**, with the real path in `Where:`. One note per task, also when
+  it produced code too. In a repo whose work merges by itself the code is reviewed and merged as
+  usual, but the task stays open: ticking it off is Mark's approval of the document.
+- **Plain documents only:** the types in `TYPES`, at most 20 files of 20 MB, no links, no subfolders.
+  The save runs outside the sandbox, and a link to a key file must not end up in a synced folder.
+- **When it cannot save** (no `DROPBOX_FOLDER` in the project's `CLAUDE.md`, a refused file, a write
+  error) the note says `Blocked:` and the document stays in its folder, which the note names. Code in
+  the same task is still reviewed and merged. A
+  session that ended without a result has nothing saved, since it may be half a document.
+
+When you write a task whose result is a document, its "Where" never names a path in a repo.
 
 ## Looper Status field values
 
@@ -321,6 +346,7 @@ targeted single-project run, assign only that project's tasks to DevBot.
 - `.claude/skills/studio-looper/SKILL.md` — skill definition (a trigger for the runner)
 - `studio/scripts/looper_runner.py` — the runner: queue, worktree, confined session, status
 - `studio/bot_worktree.py` — worktrees and the confined command line, shared with the webhook
+- `studio/bot_documents.py` — the documents a session hands over, shared with the webhook
 - `studio/scripts/looper_logic.py` — which tasks are worked, outcome parsing (unit-tested)
 - `studio/tests/test_looper_runner.py` — temp-repo tests with a fake `claude`
 - `studio/sync.py` — `preserve_foreign_ids` flag in ProjectConfig

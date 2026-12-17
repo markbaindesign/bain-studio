@@ -129,7 +129,8 @@ Studio output (specs, finance, pipeline, portfolio, briefs, research) lives in D
 - Specs nursery: `$STUDIO_CONTENT_DIR/specs/`
 - Finance: `$STUDIO_CONTENT_DIR/finance/`
 - Research, audits, investigations: `$STUDIO_CONTENT_DIR/research/`
-  (looper task output under `research/looper/`)
+  (a bot's documents are saved to `Bot drafts/` in the project's Dropbox folder, see
+  `docs/utilities/studio-looper.md`; older looper output is under `research/looper/`)
 
 Note: the canonical project database (estimation comps, all completed projects) is **not** under
 `$STUDIO_CONTENT_DIR` - it lives in a separate repo at
