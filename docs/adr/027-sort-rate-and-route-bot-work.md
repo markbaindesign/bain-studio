@@ -1,12 +1,12 @@
 ---
 tags: [adr, agents, asana, looper, security]
 god: hermes
-description: Plan, mostly not built yet. Every task given to a bot will be sorted before work starts, finished code rated for risk, low-risk work merged after review on internal and chosen client projects, and web research sent to a separate agent that sees no code or client files.
+description: Plan, mostly not built yet. Only code goes in a repo and every other result is saved to Dropbox. Every task given to a bot will be sorted before work starts, finished code rated for risk, low-risk work merged after review on internal and chosen client projects, and web research sent to a separate agent that sees no code or client files.
 ---
 
 # ADR 027 — Sort, rate and route the bots' work
 
-Date: 2026-12-16
+Date: 2026-12-16, amended 2026-12-17 (where results go)
 Status: Accepted. Stage 1 is built; the rest is not.
 Related: [ADR 009](009-studio-looper-canonical.md), [ADR 017](017-per-client-looper-queues.md),
 [ADR 022](022-asana-tasks-carry-their-own-context.md), [ADR 025](025-asana-webhooks-wake-project-agents.md)
@@ -18,10 +18,37 @@ repos merges after a separate review (BSTD-963). The listener's does not yet (BS
 research, or money and client emails. Tasks in unregistered projects get no answer at all. And client
 work all comes back to Mark, who is the bottleneck, whatever its risk.
 
+A fourth gap showed on 2026-12-17. A task asked for the text of a web page, and the bot committed it to
+the website's code repo. Every looper session is told to commit its work, and to stop and ask when the
+result belongs in Dropbox, so the task's author had named a path in the repo. Sorting alone would not
+have caught it.
+
 He tests client releases in depth, so a low-risk change may reach `develop` without him. A risky one
 may not, on client and internal projects alike.
 
 ## Decision
+
+### Where a result goes (decided 2026-12-17, step 1 of the build: BSTD-978)
+
+- **Part of the code goes in the repo. Everything else goes to Dropbox:** page text, research, audits,
+  reports and mockups. The test is where the thing ends up. Text in a file that deploys is code; text
+  that will be pasted into WordPress is a document. A repo's own docs and ADRs stay with the code.
+- **The session never writes to Dropbox itself.** It leaves its document in a hand-over folder, and the
+  runner saves it as a new file in a "Bot drafts" folder for that project. The runner picks the path and
+  never overwrites, changes or deletes a file. ADR 025 keeps bots read-only in Dropbox because a change
+  there has no branch to review; that holds for existing files, and the sandbox still denies the write.
+- **One task, one note, no splitting.** A task can produce code and a document, and each goes to its own
+  place.
+- **Revisions:** Mark comments, and the bot saves a new version beside the old one, so his own edits are
+  never lost. Ticking the task off is approval.
+- **The copywriter edits anything the public will read** before Mark sees it (BSTD-977), in a code task
+  too.
+- **Design** mockups live in Dropbox, and an approved design becomes a coding task. For now design is done
+  in a session with Mark: a bot's run has no browser and cannot see what it made.
+- The "Where:" of a task whose result is a document never names a repo path.
+
+Build order: this step, the copywriter (BSTD-977), sorting (BSTD-974), the research agent (BSTD-972).
+Until this step is in ops, a task whose result is a document is not given to DevBot.
 
 All of it runs in headless Claude sessions on the project's own Claude account, never the API. Jev was
 considered for the cheap decisions and left out: the volume is small, and client text would go to
@@ -49,8 +76,12 @@ In the sandbox listener sessions already use. Everything below is safer to build
 
 ### 3. Sorting (BSTD-974, then BSTD-973 for unregistered projects)
 
-- Each task becomes **code**, **research**, **Mark's** (money, client emails, decisions, live sites) or
-  **unclear**. Mark's go back to him with the reason; unclear gets one question.
+- Sorting decides who does the task: the **coding bot** (code, and documents made from files it can
+  read, such as an audit), the **research agent** (anything that needs the web), **Mark** (money, client
+  emails, decisions, live sites, and design for now) or **unclear**. Mark's go back to him with the
+  reason; unclear gets one question.
+- It also records two answers: whether the result is code, a document or both, and whether the public
+  will read it. The second one calls the copywriter.
 - Only tasks that pass the existing skip rules are sorted, once each, and again only when he comments.
   The old backlog is never sorted in bulk.
 - The sorting session has no tools. A failed sort waits; it never defaults to code.
@@ -70,7 +101,9 @@ In the sandbox listener sessions already use. Everything below is safer to build
   web page can carry instructions aimed at an AI, so what reads the web must hold nothing worth taking.
 - **Search queries leave the studio.** Client names and personal details are taken out of the brief
   before the session starts. A task that cannot be researched without them goes back to Mark.
-- A script saves its document. Everything it wrote is untrusted for any other bot that reads it.
+- A script saves its document, in a folder the coding bots cannot read, because everything it wrote is
+  untrusted. Coding bots read their project's Dropbox folder, and for some projects that covers most of
+  the studio's files, so the folder needs an explicit deny.
 - It gets its own Asana guest user, like PmBot. Assigning to it directly skips the sorting; DevBot's
   research tasks are reassigned to it, so the assignee shows who has the task.
 - It will be built in an interactive session, because the looper has no web access to test it with.
