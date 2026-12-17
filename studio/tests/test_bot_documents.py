@@ -284,12 +284,43 @@ def test_a_question_about_the_code_names_the_document_too(writer):
 
 def test_a_document_that_cannot_be_saved_blocks_the_task_once(writer, monkeypatch):
     r = writer
+    monkeypatch.setenv("FAKE_WORK", "")
     (r.lr.project_root("BD")[0] / "CLAUDE.md").write_text("no folder\n")
     assert r.lr.work_task(task("BD-7"), "RUN") == "BLOCKED"
     assert len(r.calls["notes"]) == 1 and r.calls["notes"][0][1].startswith("@mark Blocked:")
     assert not r.merged and r.calls["status"][-1] == ("BD-7", "Blocked")
     folder = r.lr.bot_worktree.WORKTREES / "BD" / "looper-RUN-BD-7--documents"
     assert (folder / "page.html").read_text() == "the text" and str(folder) in r.calls["notes"][0][1]
+
+
+def test_code_is_still_reviewed_and_merged_when_its_document_cannot_be_saved(writer):
+    r = writer
+    (r.lr.project_root("BD")[0] / "CLAUDE.md").write_text("no folder\n")
+    r.decisions += [(r.ar.MERGE, "ok")]
+    assert r.lr.work_task(task("BD-7"), "RUN") == "BLOCKED"
+    assert r.merged and not r.done and r.calls["status"][-1] == ("BD-7", "Blocked")
+    assert len(r.calls["notes"]) == 1 and r.calls["notes"][0][1].startswith("@mark Blocked:")
+    assert "--documents" in r.calls["notes"][0][1] and "unmerged" not in r.calls["notes"][0][1]
+
+
+def test_a_question_about_the_code_tells_of_a_document_that_was_not_saved(writer):
+    r = writer
+    (r.lr.project_root("BD")[0] / "CLAUDE.md").write_text("no folder\n")
+    r.decisions += [(r.ar.ASK, "it deletes tests", (), "s", "", "", 1, (), True, "", ("it deletes tests",))]
+    r.lr.work_task(task("BD-7"), "RUN")
+    note = r.calls["notes"][0][1]
+    assert "not saved to Dropbox" in note and "--documents" in note and "looper/RUN/BD-7" in note
+    assert sync.validate_progress_note(note) == ""
+
+
+def test_where_nothing_merges_itself_the_note_says_the_code_waits(writer, monkeypatch):
+    r = writer
+    monkeypatch.setattr(r.ar, "AUTO_REPOS", set())
+    (r.lr.project_root("BD")[0] / "CLAUDE.md").write_text("no folder\n")
+    r.lr.work_task(task("BD-7"), "RUN")
+    note = r.calls["notes"][0][1]
+    assert "waits unmerged on its branch" in note and "looper/RUN/BD-7" in note
+    assert sync.validate_progress_note(note) == ""
 
 
 def test_half_a_document_is_never_saved(writer, monkeypatch):

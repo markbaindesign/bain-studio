@@ -565,8 +565,7 @@ def run_task(task, run_id: str) -> str:
     unsaved = "" if outcome else bot_documents.left_behind(handover)
     if docs.files:
         tlog("INFO", f"{lid} saved {len(docs.files)} document(s) to Dropbox: {', '.join(docs.files)}")
-    if (outcome == OUTCOME_COMPLETE and not docs.problem and auto_review.eligible(root)
-            and ahead(root, branch)):
+    if outcome == OUTCOME_COMPLETE and auto_review.eligible(root) and ahead(root, branch):
         return settle(task, root, wt, workdir, branch, name, run_id, dropbox, documents=docs)
 
     tidy, hits = bot_worktree.tidy_worktree(root, wt, branch)
@@ -690,8 +689,8 @@ def settle(task, root: Path, wt: Path, workdir: Path, branch: str, name: str, ru
     `since` is when the coding started. Anything Mark said after that outranks the
     work, so nothing merges over it. `approved` is his yes (auto_review.Approval) to what
     an earlier review asked, and then `since` is when he said it. `documents` is what
-    the session also handed over (bot_documents.Saved): already in Dropbox, and Mark's to
-    approve, so the code may merge but the task is not ticked off."""
+    the session also handed over (bot_documents.Saved): in Dropbox for Mark to approve, or
+    not saved and his to place. Either way the code may merge but the task is not ticked off."""
     lid = task.local_id
     d = None
     # Written first and removed only once there is an outcome, so a run stopped
@@ -699,7 +698,7 @@ def settle(task, root: Path, wt: Path, workdir: Path, branch: str, name: str, ru
     entry = {"task": vars(task), "root": str(root), "wt": str(wt), "workdir": str(workdir),
              "branch": branch, "name": name, "dropbox": dropbox, "target": TARGET}
     since = since or (read_attempts().get(task.asana_id) or {}).get("at", "")
-    documents = documents if documents and documents.files else None
+    documents = documents if documents and (documents.files or documents.problem) else None
     entry.update(since=since, tries=tries + 1, fix_used=fix_used, approved=approved, documents=documents)
     set_pending(task.asana_id, entry)
     if tries >= MAX_REVIEW_TRIES:       # each earlier try died before it could say why
@@ -708,11 +707,11 @@ def settle(task, root: Path, wt: Path, workdir: Path, branch: str, name: str, ru
         if (tries or approved) and overtaken(task.asana_id, since):
             return stand_aside(task, entry)
         text = auto_review.task_text(task.asana_id)
-        if documents and documents.files:
-            text += ("\n## Added by the runner\n\nThe task's documents are written and saved outside the repository, "
-                     "where documents belong, for Mark to read: "
-                     f"{', '.join(Path(f).name for f in documents.files)}. They are rightly not in the change. "
-                     "Judge the code only.\n")
+        if documents:
+            names = ", ".join(Path(f).name for f in documents.files)
+            text += ("\n## Added by the runner\n\nThe task's documents are written and kept outside the repository, "
+                     f"where documents belong, for Mark to read{': ' + names if names else ''}. They are rightly "
+                     "not in the change. Judge the code only.\n")
         while True:
             if bot_worktree._git(wt, "status", "--porcelain").stdout.strip():
                 d = auto_review.Decision(auto_review.FIX, "it left changes uncommitted",
@@ -822,10 +821,11 @@ def finish_merged(task, root: Path, wt: Path, branch: str, d, entry: dict) -> st
         if entry.get("approved"):
             sync.clear_action_pending(task.asana_id)    # he has answered
         if entry.get("documents"):      # ticking the task off is his approval of them
-            say(task, entry, documents_note(bot_documents.Saved(*entry["documents"])))
-            set_status(task, "Review")
-            notify(f"{task.local_id} ready for review: {task.title}.")
-            return OUTCOME_COMPLETE
+            docs = bot_documents.Saved(*entry["documents"])
+            say(task, entry, documents_note(docs))
+            set_status(task, "Blocked" if docs.problem else "Review")
+            notify(f"{task.local_id} {'blocked' if docs.problem else 'ready for review'}: {task.title}.")
+            return OUTCOME_BLOCKED if docs.problem else OUTCOME_COMPLETE
         sync.complete_task(task.asana_id, reason)
         drop_pending(task.asana_id)
     except Exception as e:
@@ -859,6 +859,9 @@ def ask_mark(task, d, entry: dict) -> str:
         note = ("@mark Review: look at this work with a session, then merge it or close it || "
                 "The reviewer has a question that did not fit in a comment")
         tlog("INFO", f"{task.local_id} question: {d.reason}")
+    if entry.get("documents") and bot_documents.Saved(*entry["documents"]).problem:
+        more = f"{note} || A document is written too, but not saved to Dropbox: it is in the folder below"
+        note = note if sync.validate_progress_note(more) else more
     if TARGET == "SLT":
         note = note.replace("@mark ", "", 1)
     for f in d.findings:

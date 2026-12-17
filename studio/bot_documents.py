@@ -231,7 +231,8 @@ def comment(saved: Saved, validate, *also: str) -> str:
     place = where(saved, *also)
     tail = f" || Where: {place}" if place else ""
     if saved.problem:
-        return f"@mark Blocked: {saved.problem} || {saved.need[:1].upper()}{saved.need[1:]}{tail}"
+        code = " || The task's code is finished too, and waits unmerged on its branch" if any(also) else ""
+        return f"@mark Blocked: {saved.problem} || {saved.need[:1].upper()}{saved.need[1:]}{code}{tail}"
     if saved.note and not validate(saved.note + tail):
         return saved.note + tail
     if not saved.files:

@@ -160,7 +160,8 @@ in `note.txt`, and when it ends `studio/bot_documents.py` saves each one as a ne
 - **Plain documents only:** the types in `TYPES`, at most 20 files of 20 MB, no links, no subfolders.
   The save runs outside the sandbox, and a link to a key file must not end up in a synced folder.
 - **When it cannot save** (no `DROPBOX_FOLDER` in the project's `CLAUDE.md`, a refused file, a write
-  error) the note says `Blocked:` and the document stays in its folder, which the note names. A
+  error) the note says `Blocked:` and the document stays in its folder, which the note names. Code in
+  the same task is still reviewed and merged. A
   session that ended without a result has nothing saved, since it may be half a document.
 
 When you write a task whose result is a document, its "Where" never names a path in a repo.
