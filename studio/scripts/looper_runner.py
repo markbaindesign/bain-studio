@@ -643,8 +643,8 @@ def copy_edit(lid: str, root: Path, wt: Path, before: str, handover: Path, name:
     """Have the copywriter edit the public text a session wrote. None when it wrote none."""
     job = None
     try:
-        job = bot_copywriter.prepare(wt, before, handover)
-        return run_copywriter(lid, root, wt, name, job) if job else None
+        job = bot_copywriter.prepare([(wt, before)], handover)
+        return run_copywriter(lid, root, name, job) if job else None
     except Exception as e:      # whatever it is, the text itself still has to reach Mark
         tlog("WARNING", f"{lid} copywriter failed: {e!r}")
         return bot_copywriter.Edited(bot_copywriter.UNEDITED, detail=repr(e))
@@ -653,7 +653,7 @@ def copy_edit(lid: str, root: Path, wt: Path, before: str, handover: Path, name:
             shutil.rmtree(job.folder, ignore_errors=True)
 
 
-def run_copywriter(lid: str, root: Path, wt: Path, name: str, job):
+def run_copywriter(lid: str, root: Path, name: str, job):
     code, output = 1, ""
     if not job.problem:
         log_file = RUN_LOG_DIR / f"studio-looper-copy-{datetime.datetime.now():%Y%m%d-%H%M%S}-{name}.log"
@@ -662,8 +662,8 @@ def run_copywriter(lid: str, root: Path, wt: Path, name: str, job):
         code = run_logged(bot_copywriter.argv(CLAUDE_BIN, job), Path(job.folder), env, log_file,
                           bot_copywriter.TIMEOUT_S, lid)
         output = log_file.read_text(errors="replace")
-    edited = bot_copywriter.finish(job, wt, code, output, lid)
-    tlog("WARNING" if edited.status == bot_copywriter.UNEDITED else "INFO",
+    edited = bot_copywriter.finish(job, code, output, lid)
+    tlog("INFO" if edited.status.startswith("The copywriter") else "WARNING",
          f"{lid} copywriter: {edited.status} — {edited.detail or 'ok'}")
     return edited
 
@@ -852,7 +852,7 @@ def places(entry: dict, *rest: str) -> str:
 def with_copywriter(entry: dict, note: str) -> str:
     """A note about the code, saying too whether its public text was edited."""
     docs = entry.get("documents")
-    return bot_copywriter.add_to(note, bot_documents.Saved(*docs), sync.validate_progress_note) if docs else note
+    return bot_documents.with_edit(note, bot_documents.Saved(*docs), sync.validate_progress_note) if docs else note
 
 
 def finish_merged(task, root: Path, wt: Path, branch: str, d, entry: dict) -> str:

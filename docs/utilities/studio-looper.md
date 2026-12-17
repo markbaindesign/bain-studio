@@ -175,7 +175,8 @@ in the code. After the coding session, and before the save, the review and the n
   has file tools only, and sees no repo, Dropbox or task. The edited copies are taken back only when
   it finished, all or none. Page text in the code gets a commit of its own on the task's branch.
 - **What it edits:** documents as `.md`, `.txt` or `.html`, and files of the kinds in `CODE_TYPES`
-  that this session committed, without `docs/`, tests, changelogs and the like.
+  that this session committed, in the project or a factory product's repo, without `docs/`, tests,
+  changelogs and the like. CSV, JSON, SVG and PDF documents are not opened, and the note says so.
 - **The note** says whether the text was edited and lists up to three claims to check. If the step
   fails (no voice document, time or usage limit, a spoiled file) the text goes on as it was and the
   note says it has not been edited. The report of every change is in `~/logs/studio-looper-copy-*.log`.

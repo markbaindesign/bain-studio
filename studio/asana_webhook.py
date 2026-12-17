@@ -786,7 +786,7 @@ class Worker:
                              "prefix": prefix, "wt": wt, "branch": branch, "proj": proj,
                              "product": product, "pwt": pwt, "name": name,
                              "handover": handover, "dropbox": dropbox, "public": public,
-                             "before": bot_copywriter.head(wt), "limit": RUN_TIMEOUT_S}
+                             "before": [(t, bot_copywriter.head(t)) for t in (wt, pwt) if t], "limit": RUN_TIMEOUT_S}
         log(f"LAUNCH {prefix} {name} pid={proc.pid} branch={branch} model={MODEL} "
             f"config={cfg or 'default'} sandbox={'on' if sandbox_args else 'off'} log={run_log.name}"
             + (f" product={product.codename} product_wt={pwt}" if product else ""))
@@ -804,7 +804,7 @@ class Worker:
             r["out"].close()
             if r.get("copy"):       # the copywriter ended, not the run: the run's work goes on whatever happened
                 try:
-                    r["edited"] = bot_copywriter.finish(r.pop("copy"), r["wt"], code, _tail(r["log"]), r["name"])
+                    r["edited"] = bot_copywriter.finish(r.pop("copy"), code, _tail(r["log"]), r["name"])
                 except Exception as ex:
                     r["edited"] = bot_copywriter.Edited(bot_copywriter.UNEDITED, detail=repr(ex))
                 log(f"COPYWRITER {prefix} {gid} {r['edited'].status}: {r['edited'].detail or 'ok'}")
@@ -848,7 +848,7 @@ class Worker:
         back to it. Never waits here, where every other task would wait too."""
         job = None
         try:
-            job = bot_copywriter.prepare(r["wt"], r["before"], r["handover"])
+            job = bot_copywriter.prepare(r["before"], r["handover"])
             if job is None:
                 return False
             if not job.problem:
@@ -867,7 +867,7 @@ class Worker:
                          limit=bot_copywriter.TIMEOUT_S)
                 log(f"COPYWRITER {r['prefix']} {gid} pid={proc.pid} texts={len(job.texts)} log={run_log.name}")
                 return True
-            r["edited"] = bot_copywriter.finish(job, r["wt"], 1, "", r["name"])
+            r["edited"] = bot_copywriter.finish(job, 1, "", r["name"])
         except Exception as ex:
             r["edited"] = bot_copywriter.Edited(bot_copywriter.UNEDITED, detail=repr(ex))
             if job:

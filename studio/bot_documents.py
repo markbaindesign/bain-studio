@@ -227,6 +227,19 @@ def where(saved: Saved, *also: str) -> str:
     return line
 
 
+def with_edit(text: str, saved, validate) -> str:
+    """A note that is not the session's own, with what the copywriter
+    did and as many of the claims as still fit. Unchanged when there was no copywriter."""
+    if not saved.edit:
+        return text
+    for n in range(len(saved.claims), -1, -1):
+        checks = ["Check:", *[f"{i}. {c}" for i, c in enumerate(saved.claims[:n], 1)]] if n else []
+        more = " || ".join([text, saved.edit, *checks])
+        if not validate(more):
+            return more
+    return text
+
+
 def comment(saved: Saved, validate, *also: str) -> str:
     """The one comment for a session that handed something over. `validate` is
     sync.validate_progress_note: a note it would refuse is replaced by a plain one,
@@ -235,8 +248,8 @@ def comment(saved: Saved, validate, *also: str) -> str:
     tail = f" || Where: {place}" if place else ""
     if saved.problem:
         code = " || The task's code is finished too, and waits unmerged on its branch" if any(also) else ""
-        edit = f" || {saved.edit}" if saved.edit else ""
-        return f"@mark Blocked: {saved.problem} || {saved.need[:1].upper()}{saved.need[1:]}{code}{edit}{tail}"
+        text = f"@mark Blocked: {saved.problem} || {saved.need[:1].upper()}{saved.need[1:]}{code}"
+        return with_edit(text, saved, validate) + tail
     if saved.note and not validate(saved.note + tail):
         return saved.note + tail
     if saved.edit and not saved.files:

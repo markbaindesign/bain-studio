@@ -48,6 +48,9 @@ MAX_CLAIMS = 3
 EDITED = "The copywriter has edited the text"
 UNCHANGED = "The copywriter read the text and changed nothing"
 UNEDITED = "The text has not been edited: the copywriter step failed"
+OTHER_TYPES = {".csv": "CSV", ".json": "JSON", ".svg": "SVG", ".pdf": "PDF"}    # may hold text; not edited
+NOT_OPENED = "The text has not been edited: the copywriter does not work on {types} files"
+BUT_NOT = "{status}, but did not open the {types} files"
 OPENING = "@mark Review: read the text, then comment with changes or tick this off"
 
 PROMPT = """You are the studio's copywriter, working unattended. Your own instructions come first; the job follows them.
@@ -76,8 +79,9 @@ RULES = """
 class Job(NamedTuple):
     """One copywriter session, from prepare() to finish()."""
     folder: str                 # its working folder, holding nothing but copies
-    texts: tuple = ()           # (name in the folder, where it came from, part of the code?)
+    texts: tuple = ()           # (name in the folder, where it came from, its worktree or "")
     problem: str = ""           # why it cannot run; for the log
+    others: str = ""            # kinds of handed-over file it does not edit: "CSV, PDF"
 
 
 class Edited(NamedTuple):
@@ -115,36 +119,43 @@ def _inside(wt: Path, name: str) -> bool:
     return (wt.resolve() / name) == (wt / name).resolve()
 
 
-def prepare(wt: Path, since: str, handover: Path) -> Job | None:
-    """Lay out the copywriter's folder. None when the session left no text at all."""
+def prepare(trees: list, handover: Path) -> Job | None:
+    """Lay out the copywriter's folder. `trees` is [(worktree, where its branch stood
+    before the session)]: the project's, and a factory product's when there is one.
+    None when the session left no text at all."""
     docs = sorted(p.name for p in handover.iterdir()
                   if p.name != bot_documents.NOTE and p.suffix.lower() in DOC_TYPES) if handover.is_dir() else []
-    code = changed_texts(wt, since)
-    if not docs and not code:
+    others = ", ".join(sorted({OTHER_TYPES[p.suffix.lower()] for p in handover.iterdir()
+                               if p.suffix.lower() in OTHER_TYPES})) if handover.is_dir() else ""
+    code = [(Path(wt), n) for wt, since in trees for n in changed_texts(Path(wt), since)]
+    if not docs and not code and not others:
         return None
     folder = Path(tempfile.mkdtemp(prefix="copywriter-"))
-    job = Job(str(folder))
+    job = Job(str(folder), others=others)
     try:
         if len(docs) + len(code) > MAX_FILES:
             raise ValueError(f"{len(docs) + len(code)} files, more than {MAX_FILES}")
         # An edit is committed file by file, and would take the session's loose ends along.
-        if code and bot_worktree._git(wt, "status", "--porcelain", "--", *code).stdout.strip():
+        if any(bot_worktree._git(wt, "status", "--porcelain", "--", n).stdout.strip() for wt, n in code):
             raise ValueError("the session left uncommitted changes in a text")
+        if not docs and not code:
+            raise ValueError(f"nothing but {others} files")
         (folder / "rules").mkdir()
         shutil.copyfile(VOICE, folder / "rules" / "brand-voice.md")
         shutil.copyfile(WORDS, folder / "rules" / "word-choice.md")
         AGENT.read_text()
         texts = []
-        for name, is_code in [(n, False) for n in docs] + [(n, True) for n in code]:
-            source = wt if is_code else handover
-            if is_code and not _inside(wt, name):
+        for wt, name in [("", n) for n in docs] + code:
+            source = wt or handover
+            if wt and not _inside(wt, name):
                 raise ValueError(f"{name} is not a plain file")
             data = bot_documents._read(source, name, MAX_BYTES)
             data.decode("utf-8")
-            copy = Path("texts") / ("code" if is_code else "documents") / name
+            # A folder per worktree: both may hold a page of the same name.
+            copy = Path("texts") / (f"code/{wt.name}" if wt else "documents") / name
             (folder / copy).parent.mkdir(parents=True, exist_ok=True)
             (folder / copy).write_bytes(data)
-            texts.append((str(copy), str(source / name), is_code))
+            texts.append((str(copy), str(source / name), str(wt)))
         return job._replace(texts=tuple(texts))
     except (OSError, ValueError) as e:
         return job._replace(problem=f"{type(e).__name__}: {e}")
@@ -173,8 +184,17 @@ def parse_claims(output: str) -> tuple | None:
     return tuple(" ".join(str(c).replace("||", " ").split()) for c in claims[:MAX_CLAIMS] if str(c).strip())
 
 
-def finish(job: Job, wt: Path, code: int, output: str, lid: str) -> Edited:
+def finish(job: Job, code: int, output: str, lid: str) -> Edited:
     """Take the edited copies back, or leave everything as it was. Removes the folder."""
+    edited = _finish(job, code, output, lid)
+    if not job.others:
+        return edited
+    if edited.status == UNEDITED:
+        return edited if job.texts else edited._replace(status=NOT_OPENED.format(types=job.others))
+    return edited._replace(status=BUT_NOT.format(status=edited.status, types=job.others))
+
+
+def _finish(job: Job, code: int, output: str, lid: str) -> Edited:
     folder = Path(job.folder)
     try:
         if job.problem:
@@ -183,17 +203,17 @@ def finish(job: Job, wt: Path, code: int, output: str, lid: str) -> Edited:
         if code != 0 or claims is None:
             return Edited(UNEDITED, detail=f"the session gave no result (exit {code})")
         new = []
-        for copy, source, is_code in job.texts:     # read and check them all before any is put back
+        for copy, source, tree in job.texts:     # read and check them all before any is put back
             data = bot_documents._read(folder, copy, 2 * MAX_BYTES)
             data.decode("utf-8")
             old = Path(source).read_bytes()
             if not data.strip() and old.strip():
                 raise ValueError(f"{copy} came back empty")
             if data != old:
-                new.append((Path(source), data, old, is_code))
+                new.append((Path(source), data, old, tree))
         if not new:
             return Edited(UNCHANGED, claims)
-        _put_back(new, wt, lid)
+        _put_back(new, lid)
         return Edited(EDITED, claims, f"{len(new)} file(s) edited")
     except (OSError, ValueError) as e:
         return Edited(UNEDITED, detail=f"{type(e).__name__}: {e}")
@@ -201,22 +221,31 @@ def finish(job: Job, wt: Path, code: int, output: str, lid: str) -> Edited:
         shutil.rmtree(folder, ignore_errors=True)
 
 
-def _put_back(new: list, wt: Path, lid: str) -> None:
-    """Write every edited text, then commit those in the code. All or nothing."""
-    paths = [str(source.relative_to(wt)) for source, _, _, is_code in new if is_code]
+def _put_back(new: list, lid: str) -> None:
+    """Write every edited text, then commit those in the code. All or nothing, over
+    both worktrees when there are two."""
+    paths: dict = {}
+    for source, _, _, tree in new:
+        if tree:
+            paths.setdefault(Path(tree), []).append(str(source.relative_to(tree)))
+    committed = []
     try:
-        for p in paths:
-            if not _inside(wt, p):
-                raise ValueError(f"{p} is not a plain file")
+        for tree, names in paths.items():
+            for n in names:
+                if not _inside(tree, n):
+                    raise ValueError(f"{n} is not a plain file")
         for source, data, _, _ in new:
             source.write_bytes(data)
-        if paths:
+        for tree, names in paths.items():
             # Hooks off, as for a bot's own commits: one it wrote must not run here.
-            r = bot_worktree._git(wt, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m",
-                                  f"Edit the text in the studio's voice ({lid})", "--", *paths)
+            r = bot_worktree._git(tree, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m",
+                                  f"Edit the text in the studio's voice ({lid})", "--", *names)
             if r.returncode != 0:
                 raise OSError(f"git commit failed: {r.stderr.strip()[-200:]}")
+            committed.append(tree)
     except (OSError, ValueError):
+        for tree in committed:
+            bot_worktree._git(tree, "reset", "-q", "HEAD~1")    # only the commit just made here
         for source, _, old, _ in new:
             source.write_bytes(old)
         raise
@@ -266,16 +295,3 @@ def apply(saved, edited: Edited, validate):
     copywriter did. `approve` keeps the task open for Mark, whatever else happens."""
     return saved._replace(note=note(saved.note, edited, validate), edit=edited.status, claims=edited.claims,
                           approve=True)
-
-
-def add_to(text: str, saved, validate) -> str:
-    """A note about something else (a question on the code), with what the copywriter
-    did and as many of the claims as still fit. Unchanged when there was no copywriter."""
-    if not saved.edit:
-        return text
-    for n in range(len(saved.claims), -1, -1):
-        checks = ["Check:", *[f"{i}. {c}" for i, c in enumerate(saved.claims[:n], 1)]] if n else []
-        more = " || ".join([text, saved.edit, *checks])
-        if not validate(more):
-            return more
-    return text
