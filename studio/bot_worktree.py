@@ -60,12 +60,20 @@ def research_dir() -> Path:
         os.getenv("STUDIO_CONTENT_DIR") or "/media/data/Dropbox/Work/Studio/context") / "research" / "from-the-web")
 
 
+# The sessions' logs hold the same text as the document.
+RESEARCH_LOGS = Path.home() / "logs" / "bot-research"
+
+
+def research_places() -> list:
+    """Every folder with text from the web, under its real name too when it is linked."""
+    return list(dict.fromkeys(p for d in (research_dir(), RESEARCH_LOGS) for p in (d, d.resolve())))
+
+
 def research_denies() -> list:
-    """Read deny rules for that folder. Everything in it was written from web pages, and
+    """Read deny rules for those folders. Everything in them was written from web pages, and
     a page can carry instructions aimed at an AI. Some projects' Dropbox folder, which a
     coding run may read, is all of the studio's."""
-    d = research_dir()
-    return [rule for p in dict.fromkeys((d, d.resolve())) for rule in (f"Read(/{p})", f"Read(/{p}/**)")]
+    return [rule for p in research_places() for rule in (f"Read(/{p})", f"Read(/{p}/**)")]
 
 
 def _git(cwd: Path, *args) -> subprocess.CompletedProcess:

@@ -33,7 +33,8 @@ reason, from either session. A document with no link in it does not count as a r
 
 You can. The coding bots cannot, though the studio's own Dropbox folder is one they may read: a Read
 deny for their file tools and a sandbox rule for the scripts they run, in the looper and the listener
-alike (`bot_worktree.research_denies`). To use a finding in a coding task, put it in that task in your
+alike (`bot_worktree.research_places`). The sessions' logs hold the same text and are denied too, and
+the web session keeps no transcript. To use a finding in a coding task, put it in that task in your
 own words. `sandbox_probe.py` (and `--looper`) tests the script side for real.
 
 ## Limits
@@ -44,7 +45,7 @@ own words. `sandbox_probe.py` (and `--looper`) tests the script side for real.
 | Length | 5 minutes for the brief, 45 for the research |
 | Model | `BOT_RESEARCH_MODEL` in `studio/.env`, default Opus |
 | Folder | `BOT_RESEARCH_DIR` overrides it |
-| Logs | `~/logs/studio-looper-brief-*.log`, `studio-looper-research-*.log` |
+| Logs | `~/logs/bot-research/` |
 
 It runs as DevBot. A user of its own, so the assignee shows who has a task, needs an Asana guest
 account first (BSTD-983).

@@ -367,7 +367,8 @@ def bot_queue() -> tuple[list, list]:
                 t, stories_of(t["gid"]), listener.TRIGGER_USERS, sync.BAINBOT_GID, USER_GID, now,
                 (tried.get(t["gid"]) or {}).get("at", ""),
                 (woken.get(t["gid"]) or {}).get("last_wake", ""),
-                (tried.get(t["gid"]) or {}).get("end", ""), t["gid"] in waiting)
+                (tried.get(t["gid"]) or {}).get("end", ""), t["gid"] in waiting,
+                bot_sorting.awaits_research(t["gid"], (tried.get(t["gid"]) or {}).get("at", "")))
         if reason:
             skipped.append((lid, reason))
             continue
@@ -719,12 +720,13 @@ def research_task(task) -> str:
     entry = {"task": vars(task), "branch": "", "target": TARGET}
 
     def session(kind: str, argv: list, timeout: int) -> tuple:
-        log_file = RUN_LOG_DIR / f"studio-looper-{kind}-{datetime.datetime.now():%Y%m%d-%H%M%S}-{lid}.log"
+        bot_worktree.RESEARCH_LOGS.mkdir(parents=True, exist_ok=True)   # no bot may read it
+        log_file = bot_worktree.RESEARCH_LOGS / f"{kind}-{datetime.datetime.now():%Y%m%d-%H%M%S}-{lid}.log"
         tlog("INFO", f"{lid} {kind} session started — output -> {log_file.name}")
         with tempfile.TemporaryDirectory(prefix=f"{kind}-") as empty:
             code = run_logged(argv, Path(empty), env, log_file, timeout, lid)
         output = log_file.read_text(errors="replace")
-        return output if code == 0 else "", code != 0 and hit_usage_limit(output[-4000:]), f"~/logs/{log_file.name}"
+        return output if code == 0 else "", code != 0 and hit_usage_limit(output[-4000:]), f"~/logs/bot-research/{log_file.name}"
 
     def stopped() -> str:
         set_status(task, "Queue")

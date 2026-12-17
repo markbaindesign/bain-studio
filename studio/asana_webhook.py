@@ -492,7 +492,7 @@ def launch_sandbox(proj, wt: Path, dropbox: str, cfg: str, path: str, prefix: st
     extra = [STATE, STUDIO_ENV, sync_py.parent / ".env",
              Path(cfg) / ".credentials.json" if cfg else "",
              # A script the run writes must not read what came from the web either.
-             bot_worktree.research_dir(), bot_worktree.research_dir().resolve()]
+             *bot_worktree.research_places()]
     settings = sandbox_settings([proj.root, wt, *extra_roots], [REGISTRY_DIR, dropbox], Path.home(), sync_py,
                                 extra_secrets=extra)
     return (["--settings", json.dumps(settings)], exec_allow_rules(test_cmd),

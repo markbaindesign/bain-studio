@@ -181,6 +181,13 @@ def save(gid: str, v: Verdict) -> Verdict:
     return v
 
 
+def awaits_research(gid: str, attempted: str) -> bool:
+    """Did the listener leave this one for the looper's research agent, and has the
+    looper not had it since? `attempted` is when the looper last started on it."""
+    v = recall(gid)
+    return bool(v and v.who == RESEARCH and v.told and attempted[:19] < v.told[:19])
+
+
 def settled(gid: str, snap: Snapshot) -> Verdict | None:
     """The answer that needs no session, or None when the task must be sorted.
 

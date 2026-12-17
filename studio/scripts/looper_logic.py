@@ -251,7 +251,8 @@ def is_handover(story: dict, user_gid: str) -> bool:
 def thread_skip_reason(task: dict, stories: list, trigger_users: set, bot_gid: str,
                        user_gid: str, now: datetime.datetime,
                        attempted: str = "", listener_wake: str = "",
-                       finished: str = "", listener_queued: bool = False) -> str:
+                       finished: str = "", listener_queued: bool = False,
+                       awaits_research: bool = False) -> str:
     """Why the looper leaves this task alone, from its history. "" means work it.
 
     One rule: work a task when nothing has been handed back since it was last
@@ -264,6 +265,8 @@ def thread_skip_reason(task: dict, stories: list, trigger_users: set, bot_gid: s
 
     attempted/finished: the looper's last run on it. listener_wake: when the
     listener last started a run on it; listener_queued: it is waiting to.
+    awaits_research: the listener's last comment only said that this window does it,
+    so a Looper Status from the round before does not mean the bot has answered.
     """
     trusted = set(trigger_users) | {bot_gid}
     given = human = handed = last_bot = ""
@@ -309,7 +312,7 @@ def thread_skip_reason(task: dict, stories: list, trigger_users: set, bot_gid: s
         handed = ""
     if handed >= given:
         return "handed back to Mark"
-    if not during and field_value(task, "Looper Status").lower() in HANDED_OVER_STATUSES and last_bot and human <= last_bot:
+    if not during and not awaits_research and field_value(task, "Looper Status").lower() in HANDED_OVER_STATUSES and last_bot and human <= last_bot:
         return "handed back to Mark"
     if attempted and attempted[:19] >= given[:19]:
         return "already tried"

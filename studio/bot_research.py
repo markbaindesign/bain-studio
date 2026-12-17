@@ -12,6 +12,7 @@ the studio. So a research task takes two sessions:
 
 The runner, not the session, saves the document in a folder the coding bots are denied
 (bot_worktree.research_dir), because all of it comes from web pages, and posts the note.
+The session's log goes where they cannot read either.
 """
 
 from __future__ import annotations
@@ -143,6 +144,7 @@ def argv(claude_bin: str, brief: str) -> list:
     """The session's command line. --tools is the whole of what exists for it."""
     return [claude_bin, "-p", PROMPT.format(brief=brief, today=f"{datetime.date.today():%Y-%m-%d}"),
             "--model", MODEL, "--restricted", "--strict-mcp-config", "--tools", ",".join(TOOLS),
+            "--no-session-persistence",     # a transcript would keep the pages where a bot's script can read
             "--allowedTools", *TOOLS, "--disallowedTools", *[f"WebFetch(domain:{d})" for d in NOT_THE_WEB]]
 
 

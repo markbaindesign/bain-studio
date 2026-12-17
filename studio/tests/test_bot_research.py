@@ -31,6 +31,7 @@ def test_the_web_session_has_the_web_and_nothing_else():
     assert argv[argv.index("--tools") + 1] == "WebSearch,WebFetch"
     assert argv[argv.index("--allowedTools") + 1:argv.index("--disallowedTools")] == ["WebSearch", "WebFetch"]
     assert "--restricted" in argv and "--strict-mcp-config" in argv and "--add-dir" not in argv
+    assert "--no-session-persistence" in argv
     for host in ("localhost", "127.0.0.1"):
         assert f"WebFetch(domain:{host})" in argv
 
@@ -46,6 +47,7 @@ def folder(tmp_path, monkeypatch):
     d = tmp_path / "context" / "research" / "from-the-web"
     d.parent.mkdir(parents=True)
     monkeypatch.setenv("BOT_RESEARCH_DIR", str(d))
+    monkeypatch.setattr(bot_worktree, "RESEARCH_LOGS", tmp_path / "research-logs")
     return d
 
 
@@ -59,9 +61,11 @@ def test_no_coding_session_can_read_the_research_folder(folder, tmp_path, monkey
     for argv in (looper, listener):
         denied = argv[argv.index("--disallowedTools"):]
         assert f"Read(/{folder}/**)" in denied and f"Read(/{folder})" in denied
+        assert f"Read(/{tmp_path}/research-logs/**)" in denied
     monkeypatch.setattr(aw, "sandbox_missing", lambda which: [])
     args, _, _ = aw.launch_sandbox(type("P", (), {"root": tmp_path})(), tmp_path / "wt", dropbox, "", "", "BD", "BD-7")
-    assert str(folder) in json.loads(args[1])["sandbox"]["filesystem"]["denyRead"]
+    hidden = json.loads(args[1])["sandbox"]["filesystem"]["denyRead"]
+    assert str(folder) in hidden and str(tmp_path / "research-logs") in hidden
 
 
 def test_a_linked_dropbox_is_denied_under_both_names(tmp_path, monkeypatch):
@@ -142,7 +146,8 @@ def window(looper, board, folder, monkeypatch):
     codes, seen = {}, []
 
     def run_logged(argv, cwd, env, log_file, timeout, lid):
-        kind = next((k for k in ("brief", "research") if f"looper-{k}-" in log_file.name), "sort")
+        kind = next((k for k in ("brief", "research") if log_file.name.startswith(f"{k}-")), "sort")
+        assert (kind == "sort") != (log_file.parent == bot_worktree.RESEARCH_LOGS)
         assert list(Path(cwd).iterdir()) == [] and env["BAIN_BOT_RUN"] == "1"
         seen.append((kind, argv[2]))
         log_file.write_text(out.get(kind) or line(who="research", result="document"))
@@ -168,6 +173,22 @@ def test_a_research_task_ends_in_one_document_and_one_note(window, board):
     assert window() == ["sort", "brief", "research"]        # done: waits for him
     board.comment(MARK, "and what does a refund cost?")
     assert window()[3:] == ["sort", "brief", "research"] and len(list(window.folder.iterdir())) == 2
+
+
+@pytest.mark.parametrize("status", ["Review", "Blocked"])
+def test_a_follow_up_the_listener_sorted_is_not_taken_for_answered(window, board, monkeypatch, status):
+    lr = window.lr
+    window()                                    # the first round: its status stays on the task
+    real = lr.assigned_tasks
+    monkeypatch.setattr(lr, "assigned_tasks", lambda: [
+        dict(t, custom_fields=[{"name": "Looper Status", "display_value": status}]) for t in real()])
+    board.comment(MARK, "and what does a refund cost?")
+    snap = bs.snapshot("1001", board.get, {MARK}, "b", MARK)
+    v = bs.decide("1001", snap, 0, line(who="research"))
+    assert bs.tell("1001", v, check, board.post, None) and "next window" in board.posted[-1]
+    assert [t.local_id for t in lr.bot_queue()[0]] == ["BD-7"]
+    assert window()[-2:] == ["brief", "research"] and len(list(window.folder.iterdir())) == 2
+    assert lr.bot_queue()[0] == []              # answered now
 
 
 @pytest.mark.parametrize("at", ["brief", "research"])
