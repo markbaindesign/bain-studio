@@ -46,6 +46,7 @@ last window: nothing further is scheduled.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
 import fcntl
 import json
@@ -241,6 +242,19 @@ def read_attempts() -> dict:
     return json.loads(ATTEMPTS.read_text())
 
 
+@contextlib.contextmanager
+def changing_attempts():
+    """The attempts under their lock, written back when the block ends well."""
+    ATTEMPTS.parent.mkdir(parents=True, exist_ok=True)
+    with ATTEMPTS.with_suffix(".lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        data = read_attempts()
+        yield data
+        tmp = ATTEMPTS.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, indent=1))
+        tmp.replace(ATTEMPTS)
+
+
 def record_attempt(gid: str, done: bool | None) -> None:
     """Note that the looper has started a task (done=False), finished with it
     (True), or stopped at the usage limit and will take it again (None).
@@ -249,11 +263,8 @@ def record_attempt(gid: str, done: bool | None) -> None:
     field. A start with no finish is a run that died, and the task is taken again
     once; see dead_runs for the second time. Locked: the sandbox runner writes
     the same file and may run at the same time."""
-    ATTEMPTS.parent.mkdir(parents=True, exist_ok=True)
     stamp = utc_now().strftime("%Y-%m-%dT%H:%M:%SZ")
-    with ATTEMPTS.with_suffix(".lock").open("w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        data = read_attempts()
+    with changing_attempts() as data:
         entry = data.setdefault(gid, {"starts": 0})
         if done is None:
             # As if this start had not happened: the last finished run still counts.
@@ -269,9 +280,16 @@ def record_attempt(gid: str, done: bool | None) -> None:
                 entry["last"] = {k: entry[k] for k in ("at", "end", "target") if k in entry}
                 entry["starts"] = 0
             entry.update(starts=entry["starts"] + 1, at=stamp, target=TARGET, done=False)
-        tmp = ATTEMPTS.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, indent=1))
-        tmp.replace(ATTEMPTS)
+
+
+def restore_attempt(gid: str, entry: dict | None) -> None:
+    """Put a task's record back as it was before sorting. Not record_attempt(None):
+    that also forgets a run that died, and the second death would never be told."""
+    with changing_attempts() as data:
+        if entry is None:
+            data.pop(gid, None)
+        else:
+            data[gid] = entry
 
 
 def dead_runs(attempts: dict) -> list:
@@ -524,14 +542,18 @@ def listener_took(task) -> bool:
 def sort_task(task) -> str:
     """Decide who does a task before any work starts. "" when it is the coding bot's.
     Otherwise it was "passed on" (and Mark or the task told), left to the "listener",
-    or not sorted: "unsorted", or "usage-limit". Those last keep no record at all, so
+    or not sorted: "unsorted", or "usage-limit". Those leave the record as it was, so
     the next window takes the task again."""
+    before = read_attempts().get(task.asana_id)
     record_attempt(task.asana_id, False)    # the listener keeps off it, as during any run
     outcome = "unsorted"
     try:
         outcome = _sort_task(task)
     finally:
-        record_attempt(task.asana_id, True if outcome == "passed on" else None)
+        if outcome == "passed on":
+            record_attempt(task.asana_id, True)
+        else:
+            restore_attempt(task.asana_id, before)
     return outcome
 
 

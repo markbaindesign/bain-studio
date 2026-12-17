@@ -310,8 +310,9 @@ State lives outside the repo, under `$XDG_STATE_HOME/bain-studio/asana-webhook/`
 - **Nothing happens on a comment:** `status` first: is the project watched and the listener
   up? Then `webhook.log`. `IGNORED` means not watched (and not lapsed, or not your comment on a bot task); `SESSION` lines show sessions starting and closing a watch, `REWATCH` a lapsed one restarted. No `EVENTS` line means Asana isn't
   reaching the listener; run `list` for `last_failure_at`, and `tailscale funnel status`.
-- **The bot held a task or gave it to you:** `SORTED` in `webhook.log` says as what, and why. Assign it
-  back to have the bot try it anyway.
+- **The bot held a task or gave it to you:** `SORTED` in `webhook.log` says as what, and why. Assign a task
+  it gave you, or asked about, back to it and the bot tries anyway. A task held as research moves only
+  when you comment on it: say what it should do without the web.
 - **Nothing happens on a task the bot handed back to you:** it is assigned to you, not
   DevBot. @-mention DevBot in the comment, or assign the task to DevBot.
 - **`REJECT ... bad signature`:** the stored secret doesn't match. `unregister`, then watch again.

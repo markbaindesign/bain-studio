@@ -210,6 +210,42 @@ def test_a_failed_sort_starts_nothing_and_the_next_window_tries_again(looper, bo
     assert looper.sent and looper(line()) == (4, 1, 0)
 
 
+class Killed(BaseException):
+    """The runner itself dies: nothing after it runs."""
+
+
+@pytest.mark.parametrize("finished_before", [False, True])
+def test_a_run_that_dies_twice_is_still_told_with_sorting_before_it(looper, board, monkeypatch, finished_before):
+    lr = looper.lr
+    if finished_before:
+        looper(line())
+        board.comment(MARK, "one more thing")
+    real = lr.work_task
+
+    def dies(t, run_id):
+        lr.record_attempt(t.asana_id, False)
+        raise Killed
+    monkeypatch.setattr(lr, "work_task", dies)
+    for n in (1, 2):
+        with pytest.raises(Killed):
+            looper(line())
+        assert lr.read_attempts()["1001"]["starts"] == n
+    monkeypatch.setattr(lr, "work_task", real)
+    told = len(board.posted)
+    looper(line())
+    assert "died twice" in board.posted[told] and lr.read_attempts()["1001"]["done"]
+
+
+@pytest.mark.parametrize("text", ["nothing", line(who="mark")])
+def test_a_dead_run_is_not_forgotten_when_the_sort_after_it_starts_nothing(looper, board, monkeypatch, text):
+    lr = looper.lr
+    lr.record_attempt("1001", False)
+    before = lr.read_attempts()
+    monkeypatch.setattr(lr, "listener_took", lambda t: True)
+    looper(text)
+    assert lr.read_attempts() == before
+
+
 def test_asana_out_of_reach_is_a_failed_sort(looper, board, monkeypatch):
     monkeypatch.setattr(bs, "snapshot", lambda *a: (_ for _ in ()).throw(TimeoutError()))
     assert looper() == (0, 0, 0) and looper.lr.read_attempts() == {}
