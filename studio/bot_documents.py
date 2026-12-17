@@ -50,6 +50,8 @@ class Saved(NamedTuple):
     need: str = ""         # what Mark does about it
     note: str = ""         # the session's own note, "" when it left none
     folder: str = ""       # the hand-over folder, where anything unsaved still is
+    edit: str = ""         # what the copywriter did, when the text is for the public
+    approve: bool = False  # Mark approves something here even when no file was saved
 
     @property
     def any(self) -> bool:
@@ -232,11 +234,15 @@ def comment(saved: Saved, validate, *also: str) -> str:
     tail = f" || Where: {place}" if place else ""
     if saved.problem:
         code = " || The task's code is finished too, and waits unmerged on its branch" if any(also) else ""
-        return f"@mark Blocked: {saved.problem} || {saved.need[:1].upper()}{saved.need[1:]}{code}{tail}"
+        edit = f" || {saved.edit}" if saved.edit else ""
+        return f"@mark Blocked: {saved.problem} || {saved.need[:1].upper()}{saved.need[1:]}{code}{edit}{tail}"
     if saved.note and not validate(saved.note + tail):
         return saved.note + tail
+    if saved.edit and not saved.files:
+        return f"@mark Review: read the text, then comment with changes or tick this off || {saved.edit}{tail}"
     if not saved.files:
         return f"@mark Review: say what you need here || The bot finished, but its note could not be posted{tail}"
     many = len(saved.files) > 1
     return (f"@mark Review: read the document{'s' if many else ''}, then comment with changes or tick this off || "
-            f"{len(saved.files) if many else 'One'} new document{'s' if many else ''} saved in Dropbox{tail}")
+            f"{len(saved.files) if many else 'One'} new document{'s' if many else ''} saved in Dropbox"
+            f"{' || ' + saved.edit if saved.edit else ''}{tail}")

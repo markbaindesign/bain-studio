@@ -53,13 +53,13 @@ PUBLIC_REPOS = {"bain-studio", "bain-skills", "bain-tools"}
 # reviewed and tested like the rest, then Mark says yes or no.
 SAFEGUARDS = re.compile(
     r"^(\.claude/|studio/hooks/|(.*/)?\.gitattributes$|CLAUDE\.md$|"
-    r"studio/(bot_documents|bot_worktree|asana_webhook|asana_webhook_logic|test_suite|registry|voice/tasks)\.py$|"
+    r"studio/(bot_copywriter|bot_documents|bot_worktree|asana_webhook|asana_webhook_logic|test_suite|registry|voice/tasks)\.py$|"
     r"studio/scripts/(auto_review|looper_runner|looper_logic|gen-denylist|ops-deploy)\.)")
 # A change here also needs a practice run in the sandbox project before it merges.
 # That runs the new code with the studio's credentials, so never for a bot's own
 # change: those go to Mark too.
 LOOPER_PATHS = re.compile(
-    r"^studio/(bot_documents|bot_worktree|asana_webhook|asana_webhook_logic|test_suite|sync)\.py$|"
+    r"^studio/(bot_copywriter|bot_documents|bot_worktree|asana_webhook|asana_webhook_logic|test_suite|sync)\.py$|"
     r"^studio/scripts/(auto_review|looper_runner|looper_logic)\.py$")
 TEST_PATHS = re.compile(r"(^|/)(tests?/|test_[^/]*\.py$|[^/]*\.(test|spec)\.[jt]sx?$|[^/]*Test\.php$)")
 

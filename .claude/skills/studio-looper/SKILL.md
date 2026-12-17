@@ -276,7 +276,8 @@ Reference only: this is `looper_runner.work_task`, not instructions for this ses
    `<promise>{TASK}_COMPLETE</promise>` or `<promise>{TASK}_BLOCKED</promise>`.
    **Documents** (page text, research, reports) are never committed. The runner saves what is in the
    hand-over folder as new files in `Bot drafts/` in the project's Dropbox folder, then posts the
-   note with the place. If it cannot, the task is Blocked and the document stays in that folder.
+   note with the place. On a task tagged **Public text** the copywriter edits the text first, in a
+   session of its own, and the note says so. If the save fails, the task is Blocked and the document stays in that folder.
 6. In the studio's own repos (`AUTO_REPOS` in `auto_review.py`), committed work goes to a separate
    reviewer session and the tests. It is merged into `develop` and ticked off (left open in Review when it also
    produced a document, which Mark approves by ticking), sent back once for a fix, or becomes one question to Mark: `/media/data/dev/bain-studio/docs/utilities/auto-review.md`.

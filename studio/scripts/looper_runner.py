@@ -208,6 +208,7 @@ from looper_logic import (  # noqa: E402  (path set above)
 )
 import auto_review  # noqa: E402
 import asana_webhook as listener  # noqa: E402  (its project map, history and trigger users)
+import bot_copywriter  # noqa: E402
 import bot_documents  # noqa: E402
 import bot_worktree  # noqa: E402
 import sync  # noqa: E402
@@ -352,6 +353,7 @@ def bot_queue() -> tuple[list, list]:
         ready.append(BotTask(local_id=lid, title=t.get("name") or lid, asana_id=t["gid"],
                              prefix=prefix, priority=field_value(t, "Priority") or "none",
                              due=t.get("due_on") or "", created=t.get("created_at") or "",
+                             public=bot_copywriter.wanted(t),
                              read_at=now.strftime("%Y-%m-%dT%H:%M:%SZ")))
     return order_queue(ready), skipped
 
@@ -555,13 +557,19 @@ def run_task(task, run_id: str) -> str:
     prompt = TASK_PROMPT.format(lid=lid, title=task.title, gid=task.asana_id, worktree=workdir,
                                 branch=branch, prefix=prefix, root=root, sync=sync_py,
                                 studio=STUDIO, registry=bot_worktree.REGISTRY_DIR,
-                                dropbox=dropbox or "none", documents=bot_documents.rules(handover, dropbox),
+                                dropbox=dropbox or "none",
+                                documents=bot_documents.rules(handover, dropbox)
+                                + (bot_copywriter.rules(handover) if task.public else ""),
                                 handover=HANDOVER_REVIEWED if auto_review.eligible(root) else HANDOVER)
+    before = bot_copywriter.head(wt)
     outcome, code, output, run_log = run_session(lid, prompt, root, wt, workdir, name, run_id, dropbox,
                                                  handover)
 
     # A session that died half-way may have left half a document: that one stays in the folder.
+    edited = copy_edit(lid, root, wt, before, handover, name) if outcome and task.public else None
     docs = bot_documents.save(handover, dropbox, lid) if outcome else bot_documents.Saved()
+    if edited:
+        docs = bot_copywriter.apply(docs, edited, sync.validate_progress_note)
     unsaved = "" if outcome else bot_documents.left_behind(handover)
     if docs.files:
         tlog("INFO", f"{lid} saved {len(docs.files)} document(s) to Dropbox: {', '.join(docs.files)}")
@@ -614,6 +622,42 @@ def ahead(root: Path, branch: str) -> bool:
     return n not in ("", "0")
 
 
+def run_logged(argv: list, cwd: Path, env: dict, log_file: Path, timeout: int, lid: str) -> int:
+    """Run one session to its end, or stop it and everything it started at `timeout`."""
+    with log_file.open("w") as out:
+        proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out,
+                                stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            return proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            log(f"{lid} timed out after {timeout // 60}m")
+            os.killpg(proc.pid, signal.SIGTERM)
+            try:
+                return proc.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                os.killpg(proc.pid, signal.SIGKILL)
+                return proc.wait()
+
+
+def copy_edit(lid: str, root: Path, wt: Path, before: str, handover: Path, name: str):
+    """Have the copywriter edit the public text a session wrote. None when it wrote none."""
+    job = bot_copywriter.prepare(wt, before, handover)
+    if job is None:
+        return None
+    code, output = 1, ""
+    if not job.problem:
+        log_file = RUN_LOG_DIR / f"studio-looper-copy-{datetime.datetime.now():%Y%m%d-%H%M%S}-{name}.log"
+        tlog("INFO", f"{lid} copywriter started on {len(job.texts)} text(s) — output -> {log_file.name}")
+        env = max_plan_env(listener.run_env(root)[0], BAIN_BOT_RUN="1")
+        code = run_logged(bot_copywriter.argv(CLAUDE_BIN, job), Path(job.folder), env, log_file,
+                          bot_copywriter.TIMEOUT_S, lid)
+        output = log_file.read_text(errors="replace")
+    edited = bot_copywriter.finish(job, wt, code, output, lid)
+    tlog("WARNING" if edited.status == bot_copywriter.UNEDITED else "INFO",
+         f"{lid} copywriter: {edited.status} — {edited.detail or 'ok'}")
+    return edited
+
+
 class BotProject(NamedTuple):
     """The one thing launch_sandbox reads from a project."""
     root: Path
@@ -642,19 +686,7 @@ def run_session(lid: str, prompt: str, root: Path, wt: Path, workdir: Path, name
 
     run_log = RUN_LOG_DIR / f"studio-looper-run-{datetime.datetime.now():%Y%m%d-%H%M%S}-{name}.log"
     tlog("INFO", f"{lid} started in {wt} — output -> {run_log.name}")
-    with run_log.open("w") as out:
-        proc = subprocess.Popen(argv, cwd=workdir, env=env, stdin=subprocess.DEVNULL, stdout=out,
-                                stderr=subprocess.STDOUT, start_new_session=True)
-        try:
-            code = proc.wait(timeout=TASK_TIMEOUT_S)
-        except subprocess.TimeoutExpired:
-            os.killpg(proc.pid, signal.SIGTERM)
-            try:
-                code = proc.wait(timeout=30)
-            except subprocess.TimeoutExpired:
-                os.killpg(proc.pid, signal.SIGKILL)
-                code = proc.wait()
-            log(f"{lid} timed out after {TASK_TIMEOUT_S // 60}m")
+    code = run_logged(argv, workdir, env, run_log, TASK_TIMEOUT_S, lid)
     output = run_log.read_text(errors="replace")
     return parse_outcome(output, lid), code, output, run_log
 
@@ -698,7 +730,7 @@ def settle(task, root: Path, wt: Path, workdir: Path, branch: str, name: str, ru
     entry = {"task": vars(task), "root": str(root), "wt": str(wt), "workdir": str(workdir),
              "branch": branch, "name": name, "dropbox": dropbox, "target": TARGET}
     since = since or (read_attempts().get(task.asana_id) or {}).get("at", "")
-    documents = documents if documents and (documents.files or documents.problem) else None
+    documents = documents if documents and (documents.files or documents.problem or documents.approve) else None
     entry.update(since=since, tries=tries + 1, fix_used=fix_used, approved=approved, documents=documents)
     set_pending(task.asana_id, entry)
     if tries >= MAX_REVIEW_TRIES:       # each earlier try died before it could say why
@@ -709,7 +741,7 @@ def settle(task, root: Path, wt: Path, workdir: Path, branch: str, name: str, ru
         text = auto_review.task_text(task.asana_id)
         if documents:
             names = ", ".join(Path(f).name for f in documents.files)
-            text += ("\n## Added by the runner\n\nThe task's documents are written and kept outside the repository, "
+            text += ("\n## Added by the runner\n\nAny documents of the task are written and kept outside the repository, "
                      f"where documents belong, for Mark to read{': ' + names if names else ''}. They are rightly "
                      "not in the change. Judge the code only.\n")
         while True:

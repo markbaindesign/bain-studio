@@ -124,6 +124,9 @@ The prompt (`AGENT_PROMPT`) has the bot read `CLAUDE.md` and the task thread, th
 - **A document** (page text, research, a report): never committed. The run leaves it in
   `{worktree}--documents` with its comment, and when the run ends the listener saves it to the
   project's Dropbox as a new file and posts the comment. See [studio-looper](studio-looper.md#documents).
+- **Text for the public** (a task tagged **Public text**): the copywriter edits it in a second session
+  when the run ends (`COPYWRITER` in the log), and only then is the comment posted. The listener does
+  not wait for it: other tasks go on meanwhile.
 - **Needs your call:** post `Blocked: ...` and stop.
 
 Replies carry no path, branch, file name or URL: Mark does not read them and they bury the

@@ -164,6 +164,27 @@ in `note.txt`, and when it ends `studio/bot_documents.py` saves each one as a ne
   the same task is still reviewed and merged. A
   session that ended without a result has nothing saved, since it may be half a document.
 
+### Text for the public
+
+Tag a task **Public text** when a client or the public will read what it produces, in a document or
+in the code. After the coding session, and before the save, the review and the note,
+`studio/bot_copywriter.py` starts a second session with the copywriter's instructions
+(`.claude/agents/copywriter.md`).
+
+- **It works on copies** in a folder of its own: the texts, `brand-voice.md` and `word-choice.md`. It
+  has file tools only, and sees no repo, Dropbox or task. The edited copies are taken back only when
+  it finished, all or none. Page text in the code gets a commit of its own on the task's branch.
+- **What it edits:** documents as `.md`, `.txt` or `.html`, and files of the kinds in `CODE_TYPES`
+  that this session committed, without `docs/`, tests, changelogs and the like.
+- **The note** says whether the text was edited and lists up to three claims to check. If the step
+  fails (no voice document, time or usage limit, a spoiled file) the text goes on as it was and the
+  note says it has not been edited. The report of every change is in `~/logs/studio-looper-copy-*.log`.
+- **The task stays open** for Mark, also where code merges by itself.
+- A fix the reviewer asks for afterwards is not edited again.
+
+The tag is how a task is marked until sorting does it (BSTD-974). `ASANA_PUBLIC_TEXT_TAG` in
+`studio/.env` renames it.
+
 When you write a task whose result is a document, its "Where" never names a path in a repo.
 
 ## Looper Status field values
@@ -346,6 +367,7 @@ targeted single-project run, assign only that project's tasks to DevBot.
 - `.claude/skills/studio-looper/SKILL.md` — skill definition (a trigger for the runner)
 - `studio/scripts/looper_runner.py` — the runner: queue, worktree, confined session, status
 - `studio/bot_worktree.py` — worktrees and the confined command line, shared with the webhook
+- `studio/bot_copywriter.py` — the copywriter's pass over public text, shared with the webhook
 - `studio/bot_documents.py` — the documents a session hands over, shared with the webhook
 - `studio/scripts/looper_logic.py` — which tasks are worked, outcome parsing (unit-tested)
 - `studio/tests/test_looper_runner.py` — temp-repo tests with a fake `claude`
