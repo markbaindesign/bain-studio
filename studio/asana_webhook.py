@@ -428,7 +428,10 @@ def tidy_worktree(proj, wt: Path, branch: str) -> str:
 
 
 EXEC_ON = ("- You can run python3 and pytest{test}. Commands run in a sandbox: no network, no "
-           "credentials, and writes only inside this worktree. Run the tests for anything you change.")
+           "credentials, and writes only inside this worktree. Run the tests for anything you change.\n"
+           "- Run each sync.py command by itself, joined to nothing else (no `;`, `&&` or pipe). Alone it runs "
+           "outside the sandbox; joined to another command it stays inside, where it cannot reach Asana. "
+           "Commit with plain `git commit -m`, not a heredoc, for the same reason.")
 EXEC_OFF = ("- You cannot run code this time: the command sandbox is not available on this machine. "
             "Say under Gaps: that the change is untested.")
 

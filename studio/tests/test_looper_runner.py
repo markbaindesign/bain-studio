@@ -829,6 +829,7 @@ def test_a_session_may_run_tests_only_inside_the_sandbox(env, monkeypatch):
     assert f"python3 {sync_py} --get-task *" in box["excludedCommands"]
     assert "Bash(python3 *)" in lines and "Bash(make check)" in lines
     assert "You can run python3 and pytest and make check" in argv and "{exec_note}" not in argv
+    assert "Run each sync.py command by itself" in argv
 
 
 def test_without_the_sandbox_a_session_cannot_run_code(env, monkeypatch):

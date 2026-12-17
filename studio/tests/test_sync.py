@@ -1,5 +1,7 @@
 import os
 import json
+import subprocess
+import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch, MagicMock
@@ -2663,3 +2665,15 @@ def test_sync_restamps_written_tasks_with_asanas_modified_at(proj, sample_task, 
         assert sync_project(proj, dry_run=False)
     stamp = json.loads(proj.ids_file.read_text())["last_sync_times"]["111222333"]
     assert stamp == "2026-05-21T08:00:00"
+
+
+def test_an_unwritable_log_explains_itself_instead_of_crashing(tmp_path):
+    # As in a bot's sandbox, where everything outside its worktree is read-only.
+    # A path below a plain file fails for root too, which a chmod would not.
+    blocker = tmp_path / "file"
+    blocker.write_text("")
+    r = subprocess.run([sys.executable, sync.__file__, "--help"], capture_output=True, text=True,
+                       env=dict(os.environ, SYNC_LOG=str(blocker / "sync.log")))
+    assert r.returncode == 0, r.stderr
+    assert "--get-task" in r.stdout
+    assert "by itself" in r.stderr and "Traceback" not in r.stderr
