@@ -64,7 +64,7 @@ the second comment to learn where the work was.
 **A note asking Mark to act tags the task "Waiting on Mark"** (`mark_action_pending`), for a
 `Review`, `Blocked` or `Done` note with the mention; an answer gets none. Every full sync starts
 with `sweep_action_markers`, which takes the tag off a task that is completed or where Mark has
-commented since the bot last did, so it never outlives the action by more than an hour. The tag
+commented, or given the task back to a bot, since the bot last did, so it never outlives the action by more than an hour. The tag
 is found by name (`ASANA_ACTION_TAG_NAME`, default "Waiting on Mark") or `ASANA_ACTION_TAG_GID`,
 and created in the workspace on first use.
 

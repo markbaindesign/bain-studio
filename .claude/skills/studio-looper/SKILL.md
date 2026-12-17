@@ -257,6 +257,9 @@ Reference only: this is `looper_runner.work_task`, not instructions for this ses
 
 1. Reads the queue from Asana again and takes the top task (Priority, due date, then oldest). A task
    already worked this window is not taken again.
+   A short session with no tools then sorts it (`studio/bot_sorting.py`). Only the coding bot's own
+   work goes on: Mark's goes back to him with the reason, research is held, an unclear one gets one
+   question, and a failed sort waits for the next window.
 2. Records the task as started, and sets Looper Status to `In progress` where the project has it.
 3. Resolves the home project from the task's prefix **through the registry only**. No registered
    repository (a project registered without one) → Blocked with its own note.
@@ -276,7 +279,7 @@ Reference only: this is `looper_runner.work_task`, not instructions for this ses
    `<promise>{TASK}_COMPLETE</promise>` or `<promise>{TASK}_BLOCKED</promise>`.
    **Documents** (page text, research, reports) are never committed. The runner saves what is in the
    hand-over folder as new files in `Bot drafts/` in the project's Dropbox folder, then posts the
-   note with the place. On a task tagged **Public text** the copywriter edits the text first, in a
+   note with the place. On a task sorted as public or tagged **Public text** the copywriter edits the text first, in a
    session of its own, and the note says so. If the save fails, the task is Blocked and the document stays in that folder.
 6. In the studio's own repos (`AUTO_REPOS` in `auto_review.py`), committed work goes to a separate
    reviewer session and the tests. It is merged into `develop` and ticked off (left open in Review when it also

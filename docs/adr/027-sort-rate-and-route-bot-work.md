@@ -1,13 +1,13 @@
 ---
 tags: [adr, agents, asana, looper, security]
 god: hermes
-description: Plan, partly built. Only code goes in a repo and every other result is saved to Dropbox (built). Every task given to a bot will be sorted before work starts, finished code rated for risk, low-risk work merged after review on internal and chosen client projects, and web research sent to a separate agent that sees no code or client files.
+description: Plan, partly built. Only code goes in a repo and every other result is saved to Dropbox (built). Every task given to a bot is sorted before work starts (built). Finished code will be rated for risk, low-risk work merged after review on internal and chosen client projects, and web research sent to a separate agent that sees no code or client files.
 ---
 
 # ADR 027 — Sort, rate and route the bots' work
 
 Date: 2026-12-16, amended 2026-12-17 (where results go)
-Status: Accepted. Stage 1 and "Where a result goes" are built (BSTD-975, BSTD-978, BSTD-977); the rest is not.
+Status: Accepted. Stage 1, "Where a result goes" and section 3 are built (BSTD-975, BSTD-978, BSTD-977, BSTD-974); the rest is not.
 Related: [ADR 009](009-studio-looper-canonical.md), [ADR 017](017-per-client-looper-queues.md),
 [ADR 022](022-asana-tasks-carry-their-own-context.md), [ADR 025](025-asana-webhooks-wake-project-agents.md)
 
@@ -82,8 +82,10 @@ In the sandbox listener sessions already use. Everything below is safer to build
   reason; unclear gets one question.
 - It also records two answers: whether the result is code, a document or both, and whether the public
   will read it. The second one calls the copywriter.
-- Only tasks that pass the existing skip rules are sorted, once each, and again only when he comments.
+- Only tasks that pass the existing skip rules are sorted, once each, and again only when he or PmBot
+  comments. Assigning a task back to the bot without a comment is his answer too: the bot works it.
   The old backlog is never sorted in bulk.
+- It asks one question at most. If his answer leaves it unclear, the coding bot takes the task.
 - The sorting session has no tools. A failed sort waits; it never defaults to code.
 
 ### 4. Client projects, one at a time (BSTD-969, KF-WEB first in BSTD-968)

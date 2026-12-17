@@ -60,18 +60,47 @@ task. Both windows run on the Max login (`max_plan_env`), never the API key.
    its turn (next section).
 2. It takes the top one: Priority, then due date, then oldest. The queue is read again before each
    task, so unassigning one during a window takes it out.
-3. It resolves the task's home project through the registry, makes a git
+3. It has the task [sorted](#who-does-the-task). Only the coding bot's own work goes on.
+4. It resolves the task's home project through the registry, makes a git
    worktree for it outside the project, and starts a **confined** `claude -p` session there
    (below). The session does the work, commits code once on the task's branch, hands over any
    document ([below](#documents)), and leaves **one** `@mark` note: `Review:` or `Blocked:`.
-4. The runner records the task as tried and, where the project has the field, sets Looper Status to
+5. The runner records the task as tried and, where the project has the field, sets Looper Status to
    **Review** or **Blocked**. The task stays assigned to
    DevBot (since 2026-11-25): the `@mark` note and the "Waiting on Mark" tag reach Mark, and his
    reply wakes the bot, which continues on the looper branch the note named. The task is never
    marked done by the runner.
-5. Next task, until the queue is empty, the deadline or usage cap is reached, or a session stops
+6. Next task, until the queue is empty, the deadline or usage cap is reached, or a session stops
    at the Max usage limit.
-6. Mark reviews tasks in Review and marks them done himself.
+7. Mark reviews tasks in Review and marks them done himself.
+
+### Who does the task
+
+Before any work starts, `studio/bot_sorting.py` asks a short session who should do the task. The
+listener and the nightly sweep go through the same step.
+
+| Sorted as | What it covers | What happens |
+|---|---|---|
+| Coding bot | code, documents written from files it can read (an audit, page text), and questions or corrections about its own work | it starts, as before |
+| Research | anything that needs the web | one silent note; held until the research agent exists (BSTD-972) |
+| Mark | money, client emails, decisions, live sites and hosting, design | a `Blocked:` note with the reason, and the task is assigned to him |
+| Unclear | it cannot tell who, and one answer would settle it | one question in a `Blocked:` note; his comment sorts it |
+
+- **It also records** whether the result is code, a document or both, which the coding session is told,
+  and whether the public will read it, which calls the [copywriter](#text-for-the-public).
+- **The session has no tools** and an empty folder. It reads the title, description and comments and
+  nothing else, on the project's own Claude account.
+- **Remembered** in `$XDG_STATE_HOME/bain-studio/looper/sorted.json`, and sorted again only when Mark or
+  PmBot comments. Editing the description does not sort it again.
+- **Mark assigning a task back to the bot without a comment is an answer too:** the bot then works it.
+  It still cannot send, pay or deploy anything. Anyone else assigning it back gets it returned to him.
+- **It asks once.** When the thread is still unclear after his answer, the coding bot takes it and can
+  ask a question of its own.
+- **A sort that fails** (no whole answer, a timeout, Asana out of reach) starts nothing and records
+  nothing, and the next window tries again. One that failed in the listener is left for the looper.
+- A mention of the bot on a task somebody else has is only a question, so it is answered unsorted.
+- Output in `~/logs/studio-looper-sort-*.log`, verdicts in `task-looper.log` and `webhook.log`
+  (`SORTED`). `BOT_SORTING_MODEL` in `studio/.env` picks the model (Opus).
 
 ### Which assigned tasks are left out
 
@@ -80,9 +109,10 @@ task. Both windows run on the Max login (`max_plan_env`), never the API key.
 | Handed back: a `Review:`, `Blocked:`, `Done:` or `Answer:` note, or any bot comment mentioning Mark, PmBot's included | Mark or PmBot comments, or it is assigned to the bot again |
 | Already tried by the looper | the same |
 | Tagged "Waiting on Mark" or `no-ai` | the tag goes |
+| Sorted as research, with its note posted | Mark or PmBot comments, or the research agent exists (BSTD-972) |
 | Waiting on an open dependency | that task is completed |
 | In DONE or SOMEDAY/MAYBE | it is moved |
-| Given to the bot by Mark in the last 15 minutes, woken by the listener in the last 70, or waiting for a free slot with it | the listener has had its turn |
+| Given to the bot by Mark in the last 15 minutes, woken by the listener in the last 90, or waiting for a free slot with it | the listener has had its turn |
 | Assigned by anyone but Mark, PmBot or the bot, with no comment from Mark or PmBot since | Mark or PmBot comments or assigns it |
 | Not in a registered project, or a subtask with no project | never |
 
@@ -166,8 +196,9 @@ in `note.txt`, and when it ends `studio/bot_documents.py` saves each one as a ne
 
 ### Text for the public
 
-Tag a task **Public text** when a client or the public will read what it produces, in a document or
-in the code. After the coding session, and before the save, the review and the note,
+When a client or the public will read what a task produces, in a document or in the code, the
+copywriter edits it. [Sorting](#who-does-the-task) decides that, and the **Public text** tag on a task
+says so whatever sorting thinks. After the coding session, and before the save, the review and the note,
 `studio/bot_copywriter.py` starts a second session with the copywriter's instructions
 (`.claude/agents/copywriter.md`).
 
@@ -183,8 +214,7 @@ in the code. After the coding session, and before the save, the review and the n
 - **The task stays open** for Mark, also where code merges by itself.
 - A fix the reviewer asks for afterwards is not edited again.
 
-The tag is how a task is marked until sorting does it (BSTD-974). `ASANA_PUBLIC_TEXT_TAG` in
-`studio/.env` renames it.
+`ASANA_PUBLIC_TEXT_TAG` in `studio/.env` renames the tag.
 
 When you write a task whose result is a document, its "Where" never names a path in a repo.
 
@@ -368,6 +398,7 @@ targeted single-project run, assign only that project's tasks to DevBot.
 - `.claude/skills/studio-looper/SKILL.md` — skill definition (a trigger for the runner)
 - `studio/scripts/looper_runner.py` — the runner: queue, worktree, confined session, status
 - `studio/bot_worktree.py` — worktrees and the confined command line, shared with the webhook
+- `studio/bot_sorting.py` — who does a task, shared with the webhook
 - `studio/bot_copywriter.py` — the copywriter's pass over public text, shared with the webhook
 - `studio/bot_documents.py` — the documents a session hands over, shared with the webhook
 - `studio/scripts/looper_logic.py` — which tasks are worked, outcome parsing (unit-tested)

@@ -112,6 +112,12 @@ task as it stands, still assigned to you. To hand the whole task back, assign it
 
 ## What a run does
 
+First a short session with no tools decides who does a task assigned to the bot: the coding bot, the
+research agent or you (`SORTING` and `SORTED` in the log). Only the coding bot's own work starts a run.
+It takes a slot like a run does, and is remembered until you or PmBot comments again. When it fails
+(`UNSORTED`) nothing starts, and the looper takes the task in a later window. A mention on a task
+somebody else has is answered without it. See [studio-looper](studio-looper.md#who-does-the-task).
+
 Each task gets its own run, in its own git worktree outside the project:
 `$XDG_DATA_HOME/bain-bot-worktrees/{PREFIX}/{LOCAL-ID}`, on branch `bot/{LOCAL-ID}`,
 taken from `develop` (or `main`). Later runs on the same task reuse it. The checkout you work in
@@ -124,7 +130,7 @@ The prompt (`AGENT_PROMPT`) has the bot read `CLAUDE.md` and the task thread, th
 - **A document** (page text, research, a report): never committed. The run leaves it in
   `{worktree}--documents` with its comment, and when the run ends the listener saves it to the
   project's Dropbox as a new file and posts the comment. See [studio-looper](studio-looper.md#documents).
-- **Text for the public** (a task tagged **Public text**): the copywriter edits it in a second session
+- **Text for the public** (a task sorted as public, or tagged **Public text**): the copywriter edits it in a second session
   when the run ends (`COPYWRITER` in the log), and only then is the comment posted. The listener does
   not wait for it: other tasks go on meanwhile.
 - **Needs your call:** post `Blocked: ...` and stop.
@@ -290,7 +296,7 @@ State lives outside the repo, under `$XDG_STATE_HOME/bain-studio/asana-webhook/`
 | Path | Holds |
 |---|---|
 | `webhook.log` | handshakes, rejections, watch changes, queues, launches, exits |
-| `runs/{PREFIX}-{LOCAL-ID}-{stamp}.log` | full output of each run |
+| `runs/{PREFIX}-{LOCAL-ID}-{stamp}.log` | full output of each run; `-sorting` and `-copywriter` for those sessions |
 | `watch.json` | watched projects, their last activity and the Claude sessions open in them |
 | `lapsed.json` | projects whose watch lapsed, which a comment from you restarts |
 | `inbox.json` | whether the inbox poll is on, and when it last ran |
@@ -304,6 +310,9 @@ State lives outside the repo, under `$XDG_STATE_HOME/bain-studio/asana-webhook/`
 - **Nothing happens on a comment:** `status` first: is the project watched and the listener
   up? Then `webhook.log`. `IGNORED` means not watched (and not lapsed, or not your comment on a bot task); `SESSION` lines show sessions starting and closing a watch, `REWATCH` a lapsed one restarted. No `EVENTS` line means Asana isn't
   reaching the listener; run `list` for `last_failure_at`, and `tailscale funnel status`.
+- **The bot held a task or gave it to you:** `SORTED` in `webhook.log` says as what, and why. Assign a task
+  it gave you, or asked about, back to it and the bot tries anyway. A task held as research moves only
+  when you comment on it: say what it should do without the web.
 - **Nothing happens on a task the bot handed back to you:** it is assigned to you, not
   DevBot. @-mention DevBot in the comment, or assign the task to DevBot.
 - **`REJECT ... bad signature`:** the stored secret doesn't match. `unregister`, then watch again.
