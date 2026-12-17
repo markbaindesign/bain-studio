@@ -130,6 +130,22 @@ def test_no_result_blocks_with_the_runners_own_note(env, monkeypatch):
     assert calls["notes"] and calls["notes"][0][1].startswith("@mark Blocked:")
 
 
+def test_the_runners_own_notes_are_ones_sync_accepts(env, monkeypatch):
+    """Every one was refused for its "Need:" block, so a blocked task said nothing."""
+    lr, root, git, argv_file, calls, tmp = env
+    monkeypatch.setenv("FAKE_LID", "BD-7")
+    monkeypatch.delenv("FAKE_OUTCOME", raising=False)
+    lr.work_task(task("BD-7"), "RUN")
+    monkeypatch.setattr(lr, "project_root", lambda prefix: None)
+    lr.work_task(task("WPTR-7", "1002"), "RUN")
+    monkeypatch.setattr(lr, "dead_runs", lambda a: ["1003"])
+    monkeypatch.setattr(lr, "finish_pending", lambda run_id: False)
+    lr.run_window("t")
+    assert len(calls["notes"]) == 3
+    for _, note in calls["notes"]:
+        assert lr.sync.validate_progress_note(note) == ""
+
+
 def test_the_session_is_confined(env, monkeypatch):
     lr, root, git, argv_file, calls, tmp = env
     monkeypatch.setenv("FAKE_LID", "BD-7")

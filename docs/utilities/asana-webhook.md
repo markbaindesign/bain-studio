@@ -121,6 +121,9 @@ The prompt (`AGENT_PROMPT`) has the bot read `CLAUDE.md` and the task thread, th
 
 - **A question or decision:** answer it, change nothing, and reply in plain words opening `@mark`, with no `Answer:` or `Reply:` label.
 - **Work:** do it in the worktree, commit on `bot/{LOCAL-ID}`, post `Review: ...` with a `Check:` block.
+- **A document** (page text, research, a report): never committed. The run leaves it in
+  `{worktree}--documents` with its comment, and when the run ends the listener saves it to the
+  project's Dropbox as a new file and posts the comment. See [studio-looper](studio-looper.md#documents).
 - **Needs your call:** post `Blocked: ...` and stop.
 
 Replies carry no path, branch, file name or URL: Mark does not read them and they bury the
@@ -163,7 +166,8 @@ The deny-list is the voice agent's `OUTWARD_TOOLS`, the whole Asana MCP, `WebFet
 Runs can **read, not write**, the studio registry (`$XDG_DATA_HOME/bain-studio/`) and the
 project's Dropbox folder (the `DROPBOX_FOLDER:` line in its `CLAUDE.md`): each is added with
 `--add-dir` and given an `Edit` deny and the credential-file `Read` denies. A Dropbox edit has
-no branch to review, so a task that needs one ends in a `Blocked:` saying what to write. The
+no branch to review, so a run never makes one: it hands its document over, in a folder of its own
+it may write to, and the listener saves it as a new file. The
 worktrees sit outside `bain-studio/` for this reason: a deny on the registry folder would
 otherwise also deny the worktrees inside it.
 With a product worktree, the run additionally gets `--add-dir` and `Edit` on that worktree, and
