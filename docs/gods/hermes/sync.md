@@ -47,6 +47,10 @@ script can see: a missing reason, open subtasks, or an already completed task. T
 it is on the record, and `--reopen-task` posts a `Reopened:` one. Webhook bot runs may use
 `--complete-task`.
 
+Both commands bring every local mirror of the task into line at once: the task's last-sync stamp
+is dropped so the next sync pulls it, and on completion its `Section` line (and stored snapshot)
+reads `DONE` straight away (BSTD-981).
+
 ## Attachments
 
 Each sync downloads attachments from **active** (non-completed) tasks into
@@ -70,7 +74,14 @@ less 30 seconds for clock skew, so an Asana edit made while a long sync is still
 next run rather than overwritten. Tasks sync.py wrote to are re-stamped with the `modified_at`
 Asana reports after those writes, so they do not read as Asana-side changes. `--create-task --depends-on` and `--follow-up-of` re-stamp the
 task they write to or link as well, in every project that mirrors it, unless that project had not yet
-pulled an earlier Asana change.
+pulled an earlier Asana change. That stamp is also Asana's own `modified_at`, read back after the
+write; it used to be "now + 60 seconds", which hid a completion made in that minute (BSTD-981).
+
+**A `Section` line is pushed only when it was edited in the mirror** since sync.py last wrote it
+(compared with `mirror_snapshot`). A mirror that is merely stale never moves a task back, so a
+task ticked off in Asana stays completed and in DONE. Moving it out of DONE in the mirror on purpose
+still reopens it. With no snapshot to compare, the line is pushed as before, except out of a
+completed task.
 
 When Asana wins on a task whose mirror entry had been edited since the last sync, the edit is
 lost. sync.py logs a warning naming the task and the line (`pull discarded a mirror edit to
