@@ -441,11 +441,3 @@ def test_only_the_bots_own_task_is_given_to_mark(board):
     assert not sync.assign_to_mark("1001") and board.assignee == CLIENT
     board.assignee = BOT
     assert sync.assign_to_mark("1001") and board.assignee == MARK
-
-
-def test_giving_the_task_back_takes_the_waiting_tag_off(board):
-    board.comment(BOT)
-    stale = lambda who: sync.action_marker_stale({"assignee": {"gid": who}}, board.stories, MARK, {BOT})
-    assert not stale(BOT)
-    board.give(MARK)
-    assert stale(BOT) and not stale(MARK)       # kept for himself: still waiting on him

@@ -68,7 +68,7 @@ task. Both windows run on the Max login (`max_plan_env`), never the API key.
    document ([below](#documents)), and leaves **one** `@mark` note: `Review:` or `Blocked:`.
 5. The runner records the task as tried and, where the project has the field, sets Looper Status to
    **Review** or **Blocked**. The task stays assigned to
-   DevBot (since 2026-11-25): the `@mark` note and the "Waiting on Mark" tag reach Mark, and his
+   DevBot (since 2026-11-25): the `@mark` note reaches Mark, and his
    reply wakes the bot, which continues on the looper branch the note named. The task is never
    marked done by the runner.
 6. Next task, until the queue is empty, the deadline or usage cap is reached, or a session stops
