@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.31.0] - 2026-12-18
+
 ### Changed
 - **The "Waiting on Mark" tag is gone.** Notes no longer add it, `--complete-task` no longer refuses a task that carries it, and the first full sync takes it off every task still tagged. The bot ticks off its own finished low-impact work (BSTD-954).
 
