@@ -40,10 +40,10 @@ python3 studio/sync.py --reopen-task BSTD-910 --reason "ticked by mistake"
 
 Mark's rule (2026-11-25): Claude ticks a task off when it is **low impact** (studio tooling,
 docs, Asana or client housekeeping: nothing outside the studio sees it, it is easy to undo,
-and it is not a decision) and **nothing is waiting on Mark**. Anything else gets a `Review`
+and it is not a decision). Anything else gets a `Review`
 or `Done` note and Mark ticks it. The judgement is the caller's; the command refuses what a
-script can see: a missing reason, open subtasks, an already completed task, or the
-"Waiting on Mark" tag. Each completion posts the reason as a silent `Ticked off:` comment, so
+script can see: a missing reason, open subtasks, or an already completed task. The
+"Waiting on Mark" tag no longer blocks it: the tag is retired (BSTD-954). Each completion posts the reason as a silent `Ticked off:` comment, so
 it is on the record, and `--reopen-task` posts a `Reopened:` one. Webhook bot runs may use
 `--complete-task`.
 

@@ -173,7 +173,7 @@ You are in a git worktree of your own at {worktree}, on branch {branch}: a copy 
      When Mark has to try something, point him at the project's local site, not staging, unless the task says why it must be staging.
    - A question you need Mark to decide opens "Blocked:" too.
    - Separate blocks with " || ". At most 6 blocks, 150 characters each, 500 in all: sync.py refuses anything longer.
-   - When the task is low-impact housekeeping (studio tooling, docs, Asana or client housekeeping: nothing outside the studio sees it, easy to undo, not a decision) and it is fully done with nothing waiting on Mark, tick it off instead of asking him to: `python3 {sync} --complete-task {lid} --reason "<one line: why it is done>"`. Anything else gets a Review note.
+   - When the task is low-impact housekeeping (studio tooling, docs, Asana or client housekeeping: nothing outside the studio sees it, easy to undo, not a decision) and it is fully done with no decision left for Mark, tick it off instead of asking him to: `python3 {sync} --complete-task {lid} --reason "<one line: why it is done>"`. Anything else gets a Review note.
    - No branch, commit, path, file name or URL in the text Mark reads: he never looks at them and they bury the point. Say what a thing is in words. Add a "Where:" block, which goes at the foot of the same comment, only when there is something he must open, such as a commit to review; an answer usually needs none.
    - Post nothing before you are done, so a run that is stopped leaves no half-finished note.
 5. Exit.

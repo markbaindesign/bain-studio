@@ -443,11 +443,11 @@ def fold_location(text: str) -> str:
     return summary or where
 
 
-# A note that asks Mark to act (review, decide, tick) puts a visible marker on
-# the task until he has: the "Waiting on Mark" tag. sweep_action_markers()
-# takes it off once the task is completed or Mark has replied, so the marker
-# never outlives the action. Answer notes reply to his question and need none.
-ACTION_RE = re.compile(r"^(?:review|blocked|done)\b", re.IGNORECASE)
+# The "Waiting on Mark" tag is retired (BSTD-954, Mark's decision of
+# 2026-12-16). Notes no longer add it and --complete-task no longer refuses it.
+# sweep_action_markers() takes it off every task still carrying it, so it dies
+# out at the first full sync. The tag helpers remain for that sweep and for the
+# looper runner, which clears it when Mark answers.
 ACTION_TAG_NAME = os.getenv("ASANA_ACTION_TAG_NAME", "Waiting on Mark")
 _ACTION_TAG = None
 
@@ -484,29 +484,6 @@ def action_tag_gid(create: bool = True) -> str:
     return gid
 
 
-def mark_action_pending(task_gid: str, summary: str, task: dict = None, dry_run=False) -> bool:
-    """Tag a task "Waiting on Mark" when a note asking him to act goes out.
-    Never raises: the note is posted, and a missed tag must not cost it."""
-    if not ACTION_RE.match(_progress_plain(summary)):
-        return False
-    if dry_run:
-        log.info(f"    [DRY-RUN] Would tag {task_gid} '{ACTION_TAG_NAME}'")
-        return True
-    tag = action_tag_gid()
-    if not tag:
-        return False
-    try:
-        _post(f"/tasks/{task_gid}/addTag", {"data": {"tag": tag}})
-    except Exception as e:
-        log.warning(f"    Posted the note on {task_gid} but could not tag it ({e})")
-        return False
-    if task is not None:
-        tags = task.setdefault("tags", [])
-        if not any((t or {}).get("gid") == tag for t in tags):
-            tags.append({"gid": tag, "name": ACTION_TAG_NAME})
-    return True
-
-
 def clear_action_pending(task_gid: str) -> None:
     """Take "Waiting on Mark" off one task now that he has answered, rather than at
     the next full sync. Never raises."""
@@ -519,49 +496,27 @@ def clear_action_pending(task_gid: str) -> None:
         log.warning(f"    Could not take '{ACTION_TAG_NAME}' off {task_gid} ({e})")
 
 
-def action_marker_stale(task: dict, stories: list, user_gid: str, bot_gids: set) -> bool:
-    """Has the action behind a "Waiting on Mark" tag been taken? True when the
-    task is completed, or Mark has commented since the bot's last comment, or has
-    given the task back to a bot since."""
-    if task.get("completed"):
-        return True
-    last_bot = last_mark = ""
-    with_bot = (task.get("assignee") or {}).get("gid") in bot_gids
-    for st in stories or []:
-        who = (st.get("created_by") or {}).get("gid")
-        at = st.get("created_at") or ""
-        if with_bot and st.get("resource_subtype") == "assigned" and who == user_gid:
-            last_mark = max(last_mark, at)
-        if st.get("resource_subtype") != "comment_added":
-            continue
-        if who in bot_gids:
-            last_bot = max(last_bot, at)
-        elif who == user_gid:
-            last_mark = max(last_mark, at)
-    return bool(last_mark) and last_mark > last_bot
-
-
 def sweep_action_markers(dry_run=False) -> int:
-    """Take "Waiting on Mark" off every task whose action is done. Runs at the
-    start of every full sync (hourly), so a marker lasts an hour at most past
-    the action. Returns how many were cleared."""
+    """Take the retired "Waiting on Mark" tag off every task still carrying it.
+    Runs at the start of every full sync. Returns how many were cleared."""
     tag = action_tag_gid(create=False)
-    if not tag or not USER_GID:
+    if not tag:
         return 0
-    bots = {g for g in (BAINBOT_GID, os.getenv("ASANA_PMBOT_GID", "")) if g}
     cleared = 0
     try:
-        tasks = _get(f"/tags/{tag}/tasks", {"opt_fields": "name,completed,assignee.gid", "limit": 100}).get("data") or []
+        tasks, params = [], {"opt_fields": "name", "limit": 100}
+        while True:
+            resp = _get(f"/tags/{tag}/tasks", params)
+            tasks += resp.get("data") or []
+            nxt = (resp.get("next_page") or {}).get("offset")
+            if not nxt:
+                break
+            params["offset"] = nxt
     except Exception as e:
         log.warning(f"  Could not list '{ACTION_TAG_NAME}' tasks ({e})")
         return 0
     for t in tasks:
         try:
-            stories = [] if t.get("completed") else _get(
-                f"/tasks/{t['gid']}/stories",
-                {"opt_fields": "created_by.gid,created_at,resource_subtype"}).get("data") or []
-            if not action_marker_stale(t, stories, USER_GID, bots):
-                continue
             if dry_run:
                 log.info(f"  [DRY-RUN] Would clear '{ACTION_TAG_NAME}' on {t['gid']}")
             else:
@@ -576,14 +531,14 @@ def sweep_action_markers(dry_run=False) -> int:
 # Completing a task (--complete-task, since 2026-11-25). Mark's rule: Claude may
 # tick a task off when it is low impact (studio tooling, docs, Asana or client
 # housekeeping: nothing outside the studio sees it, easy to undo, not a
-# decision) and nothing is waiting on Mark. The judgement is the caller's; these
-# checks refuse the cases a script can see. Every completion leaves a silent
+# decision). The judgement is the caller's; these checks refuse the cases a
+# script can see. A "Waiting on Mark" tag no longer blocks it (BSTD-954). Every completion leaves a silent
 # comment giving the reason, so it is on the record and --reopen-task undoes it.
 COMPLETE_NOTE = "Ticked off: {reason}"
 REOPEN_NOTE   = "Reopened: {reason}"
 
 
-def completion_blockers(task: dict, open_subtasks: list, action_tag: str) -> list:
+def completion_blockers(task: dict, open_subtasks: list) -> list:
     """Why this task may not be ticked off by a bot, [] when it may."""
     out = []
     if task.get("completed"):
@@ -591,8 +546,6 @@ def completion_blockers(task: dict, open_subtasks: list, action_tag: str) -> lis
     if open_subtasks:
         out.append(f"{len(open_subtasks)} subtask(s) are open "
                    f"({', '.join(repr(n) for n in open_subtasks[:3])})")
-    if action_tag and any((t or {}).get("gid") == action_tag for t in task.get("tags") or []):
-        out.append(f"it is tagged '{ACTION_TAG_NAME}': an action is waiting on Mark")
     return out
 
 
@@ -627,8 +580,8 @@ def complete_task(task_gid: str, reason: str, dry_run=False) -> None:
     bad = validate_progress_note(note)
     if bad:
         raise ValueError(bad)
-    task = _get(f"/tasks/{task_gid}", {"opt_fields": "name,completed,tags.gid"})["data"]
-    blockers = completion_blockers(task, open_subtask_names(task_gid), action_tag_gid(create=False))
+    task = _get(f"/tasks/{task_gid}", {"opt_fields": "name,completed"})["data"]
+    blockers = completion_blockers(task, open_subtask_names(task_gid))
     if blockers:
         raise ValueError("; ".join(blockers))
     if dry_run:
@@ -2137,17 +2090,14 @@ def leave_progress_comment(task_gid: str, mirror_text: str, story_gid: str = "",
 def post_note(task_gid: str, mirror_text: str, story_gid: str = "",
               where_story_gid: str = "", dry_run=False, task: dict = None,
               bot_stories: list = None) -> tuple:
-    """Post a note as ONE comment, its Where: block at the foot (fold_location),
-    and tag the task "Waiting on Mark" when the note asks him to act.
+    """Post a note as ONE comment, its Where: block at the foot (fold_location).
+    It no longer tags the task "Waiting on Mark": the tag is retired (BSTD-954).
 
     Returns (story_gid, ""). The second value is kept for callers that stored a
     separate Where: comment before 2026-11-25; a legacy one is left as it is.
     """
-    summary, _where = split_location(mirror_text)
     note = fold_location(mirror_text)
     new_story = leave_progress_comment(task_gid, note, story_gid, dry_run, task=task) if note else story_gid
-    if summary and MENTION_RE.match(summary):
-        mark_action_pending(task_gid, summary, task=task, dry_run=dry_run)
     return new_story, ""
 
 
@@ -3600,8 +3550,7 @@ def main():
 
     parser.add_argument("--complete-task", metavar="TASK", default="",
                         help="Tick a task off (local ID, GID or URL) with --reason; posts the "
-                             "reason as a silent comment. Refused with open subtasks or a "
-                             "'Waiting on Mark' tag")
+                             "reason as a silent comment. Refused with open subtasks")
     parser.add_argument("--reopen-task", metavar="TASK", default="",
                         help="Undo --complete-task (local ID, GID or URL) with --reason")
     parser.add_argument("--reason", metavar="TEXT", default="",
@@ -3854,7 +3803,7 @@ def main():
     if not args.project:
         cleared = sweep_action_markers(dry_run=args.dry_run)
         if cleared:
-            log.info(f"Cleared '{ACTION_TAG_NAME}' on {cleared} task(s) whose action is done")
+            log.info(f"Cleared the retired '{ACTION_TAG_NAME}' tag from {cleared} task(s)")
 
     results = {}
     for proj in projects:
