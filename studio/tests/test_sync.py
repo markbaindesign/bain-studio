@@ -2398,13 +2398,36 @@ def _modified(ts):
         else {"data": {"name": "Mark Bain"}})
 
 
+def _modified_seq(*stamps):
+    """modified_at reads that move on: the parent before our write, then after."""
+    left = list(stamps)
+    def get(path, params=None):
+        if path == "/tasks/orig_gid":
+            ts = left.pop(0) if len(left) > 1 else left[0]
+            return {"data": {"modified_at": ts + ".000Z"}}
+        return {"data": {"name": "Mark Bain"}}
+    return get
+
+
 def test_follow_up_restamps_a_parent_with_nothing_unpulled(proj, fake_asana, monkeypatch):
     _seed_parent(proj, "2026-11-24T10:00:00")
-    monkeypatch.setattr(sync, "_get", _modified("2026-11-24T09:59:00"))
+    monkeypatch.setattr(sync, "_get", _modified_seq("2026-11-24T09:59:00", "2026-11-24T10:05:00"))
     sync.create_task_full(proj, "Sea limerick", follow_up_of=("orig_gid", "ACME-002"))
     stamp = json.loads(proj.ids_file.read_text())["last_sync_times"]["orig_gid"]
-    # Ahead of now, so the bump our own comment caused does not read as newer.
-    assert stamp > datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S")
+    # Asana's own time after our write: covers our bump and nothing later (BSTD-981).
+    assert stamp == "2026-11-24T10:05:00"
+
+
+def test_a_task_completed_just_after_a_follow_up_is_pulled_not_reopened(proj, fake_asana, monkeypatch):
+    # WPTR-109, 2026-12-17: a follow-up was created from it, then it was ticked
+    # off 11 seconds later. The old "now + 60s" stamp was newer than the
+    # completion, so the next sync read the stale mirror as the newer side.
+    _seed_parent(proj, "2026-11-24T10:00:00")
+    monkeypatch.setattr(sync, "_get", _modified_seq("2026-11-24T09:59:00", "2026-11-24T10:05:00"))
+    sync.create_task_full(proj, "Sea limerick", follow_up_of=("orig_gid", "ACME-002"))
+    stamp = json.loads(proj.ids_file.read_text())["last_sync_times"]["orig_gid"]
+    completed_at = "2026-11-24T10:05:11"
+    assert completed_at > stamp     # the next sync pulls the completion
 
 
 def test_follow_up_leaves_a_parent_with_an_unpulled_change(proj, fake_asana, monkeypatch):
@@ -2421,8 +2444,9 @@ def test_restamp_reaches_every_project_mirroring_the_task(proj, tmp_path):
     other.ids_file.write_text(json.dumps(
         {"tasks": {"orig_gid": "ACME-002"}, "last_sync_times": {"orig_gid": "2026-11-24T10:00:00"}}))
     _seed_parent(proj, "2026-11-24T10:00:00")
-    done = sync.restamp_after_own_write(proj, "orig_gid", "ACME-002",
-                                        "2026-11-24T09:00:00", projects=[other])
+    with patch.object(sync, "_asana_modified", return_value="2026-11-24T10:05:00"):
+        done = sync.restamp_after_own_write(proj, "orig_gid", "ACME-002",
+                                            "2026-11-24T09:00:00", projects=[other])
     assert done == [proj.prefix, "OTHER"]
 
 
@@ -2657,3 +2681,81 @@ def test_an_unwritable_log_explains_itself_instead_of_crashing(tmp_path):
     assert r.returncode == 0, r.stderr
     assert "--get-task" in r.stdout
     assert "by itself" in r.stderr and "Traceback" not in r.stderr
+
+
+# ---------------------------------------------------------------------------
+# A task ticked off in Asana stays ticked off (BSTD-981)
+# ---------------------------------------------------------------------------
+
+def _stale_mirror_setup(proj, sample_task, mirror_text, monkeypatch, snapshot_section):
+    """WPTR-109 on 2026-12-17: Asana has the task completed and in DONE, the
+    mirror still says its old section, and the task's last-sync stamp is newer
+    than the completion, so the sync takes the mirror for the newer side."""
+    proj.mirror_file.write_text(mirror_text)
+    entry = sync.parse_existing_mirror(proj)["111222333"]
+    snap = sync.mirror_snapshot(entry)
+    snap["section"] = snapshot_section
+    proj.ids_file.write_text(json.dumps({
+        "custom_field_gid": "cf_gid", "tasks": {"111222333": "TEST-001"}, "next_seq": 2,
+        "posted_progress": {}, "last_sync_times": {"111222333": "2026-05-20T10:01:00"},
+        "mirror_snapshot": {"111222333": snap},
+    }))
+    sample_task.update(completed=True, _section="DONE", modified_at="2026-05-20T10:00:00.000Z")
+    monkeypatch.setattr(sync, "fetch_tasks", lambda p, f: [sample_task])
+    monkeypatch.setattr(sync, "fetch_sections", lambda p: {"DOING": "s_doing", "DONE": "s_done"})
+    monkeypatch.setattr(sync, "_asana_modified", lambda gid: "2026-05-20T10:02:00")
+    writes = []
+    monkeypatch.setattr(sync, "_post", lambda path, body=None: writes.append(("POST", path, body)) or {"data": {}})
+    monkeypatch.setattr(sync, "_put", lambda path, body=None: writes.append(("PUT", path, body)) or {"data": {}})
+    return writes
+
+
+def _reopening(writes):
+    return [w for w in writes if w[1] == "/sections/s_doing/addTask"
+            or (w[0] == "PUT" and (w[2] or {}).get("data", {}).get("completed") is False)]
+
+
+def test_a_stale_mirror_does_not_reopen_a_ticked_off_task(proj, sample_task, mirror_text, monkeypatch):
+    writes = _stale_mirror_setup(proj, sample_task, mirror_text, monkeypatch, snapshot_section="DOING")
+    with patch("sync.requests.get") as mock_get, patch("sync.requests.put"), patch("sync.requests.post"):
+        mock_get.return_value.json.return_value = {"data": [], "next_page": None}
+        assert sync_project(proj, dry_run=False)
+    assert _reopening(writes) == []
+
+
+def test_a_section_edited_in_the_mirror_still_reopens_the_task(proj, sample_task, mirror_text, monkeypatch):
+    # Mark moved it out of DONE in the mirror after the completion was mirrored.
+    writes = _stale_mirror_setup(proj, sample_task, mirror_text, monkeypatch, snapshot_section="DONE")
+    with patch("sync.requests.get") as mock_get, patch("sync.requests.put"), patch("sync.requests.post"):
+        mock_get.return_value.json.return_value = {"data": [], "next_page": None}
+        assert sync_project(proj, dry_run=False)
+    assert ("POST", "/sections/s_doing/addTask", {"data": {"task": "111222333"}}) in writes
+    assert ("PUT", "/tasks/111222333", {"data": {"completed": False}}) in writes
+
+
+def test_section_edited_locally_without_a_snapshot_never_reopens():
+    assert not sync.section_edited_locally({"section": "DOING"}, {}, {"completed": True})
+    assert sync.section_edited_locally({"section": "DOING"}, {}, {"completed": False})
+
+
+def test_set_mirror_section_touches_only_that_task(mirror_text):
+    out = sync.set_mirror_section(mirror_text, "111222333", "DONE")
+    assert "- **Section:** DONE" in out and "- **Section:** DOING" not in out.split("### TEST-001")[1].split("\n### ")[0]
+    assert sync.set_mirror_section(mirror_text, "999", "DONE") == mirror_text
+
+
+def test_complete_task_brings_the_local_mirror_into_line(proj, mirror_text):
+    proj.mirror_file.write_text(mirror_text)
+    proj.ids_file.write_text(json.dumps({
+        "tasks": {"111222333": "TEST-001"}, "last_sync_times": {"111222333": "2026-05-20T10:01:00"},
+        "mirror_snapshot": {"111222333": {"section": "DOING"}}}))
+    with patch.object(sync, "_get", return_value={"data": _fake_task()}), \
+         patch.object(sync, "open_subtask_names", return_value=[]), \
+         patch.object(sync, "_put"), \
+         patch.object(sync, "_post", return_value={"data": {"gid": "S"}}), \
+         patch.object(sync, "discover_projects", return_value=[proj]):
+        sync.complete_task("111222333", "done and checked")
+    state = json.loads(proj.ids_file.read_text())
+    assert "111222333" not in state["last_sync_times"]          # the next sync pulls it
+    assert state["mirror_snapshot"]["111222333"]["section"] == "DONE"
+    assert sync.parse_existing_mirror(proj)["111222333"]["section"] == "DONE"

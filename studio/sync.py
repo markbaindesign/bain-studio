@@ -590,6 +590,7 @@ def complete_task(task_gid: str, reason: str, dry_run=False) -> None:
     _put(f"/tasks/{task_gid}", {"data": {"completed": True}})
     leave_progress_comment(task_gid, note)
     log.info(f"  Completed {task.get('name')!r}: {reason}")
+    mirror_status_change(task_gid, section="DONE")
 
 
 def reopen_task(task_gid: str, reason: str, dry_run=False) -> None:
@@ -606,6 +607,54 @@ def reopen_task(task_gid: str, reason: str, dry_run=False) -> None:
     _put(f"/tasks/{task_gid}", {"data": {"completed": False}})
     leave_progress_comment(task_gid, REOPEN_NOTE.format(reason=reason))
     log.info(f"  Reopened {task.get('name')!r}: {reason}")
+    mirror_status_change(task_gid)
+
+
+def set_mirror_section(text: str, gid: str, section: str) -> str:
+    """The mirror text with one task's Section line set. Unchanged if absent."""
+    m = re.search(rf"^- \*\*Asana ID:\*\* {re.escape(gid)}\s*$", text, re.MULTILINE)
+    if not m:
+        return text
+    end = text.find("\n### ", m.end())
+    end = len(text) if end == -1 else end
+    block = re.sub(r"^- \*\*Section:\*\* .*$", f"- **Section:** {section}",
+                   text[m.end():end], count=1, flags=re.MULTILINE)
+    return text[:m.end()] + block + text[end:]
+
+
+def mirror_status_change(task_gid: str, section: str = "", projects: list = None) -> list:
+    """After --complete-task or --reopen-task, bring every local mirror of the
+    task into line with Asana (BSTD-981). Each project's next sync is made to
+    pull the task (its last-sync stamp is dropped), and on completion the
+    mirror's Section line, and its snapshot, read DONE at once, so a mirror
+    edit pending elsewhere on the task cannot carry the old section back.
+    Never raises: the task is already changed in Asana. Returns the prefixes."""
+    try:
+        if projects is None:
+            projects = discover_projects(quiet=True)
+    except Exception:
+        projects = []
+    done = []
+    for p in projects:
+        try:
+            state = load_ids(p)
+            if task_gid not in state.get("tasks", {}):
+                continue
+            state.get("last_sync_times", {}).pop(task_gid, None)
+            if section:
+                snap = state.get("mirror_snapshot", {}).get(task_gid)
+                if snap is not None and "section" in snap:
+                    snap["section"] = section
+                if p.mirror_file.exists():
+                    text = p.mirror_file.read_text()
+                    new = set_mirror_section(text, task_gid, section)
+                    if new != text:
+                        p.mirror_file.write_text(new)
+            save_ids(p, state)
+            done.append(p.prefix)
+        except Exception as e:
+            log.warning(f"  [{p.prefix}] Could not update the mirror for {task_gid}: {e}")
+    return done
 
 
 def hand_back(task_gid: str, summary: str, task: dict = None, dry_run=False) -> bool:
@@ -1719,6 +1768,18 @@ def local_edits(entry: dict, snapshot: dict) -> dict:
     return {k: v for k, v in now.items() if k in snapshot and snapshot[k] != v}
 
 
+def section_edited_locally(entry: dict, snapshot: dict, task: dict) -> bool:
+    """Should the mirror's Section line be pushed? Only when someone changed it
+    since sync.py last wrote it. A mirror that is merely stale (Asana moved the
+    task, and the timestamps failed to show it) must never move it back: that
+    is how a task just ticked off was reopened (BSTD-981). With no snapshot to
+    compare against, push as before, except never out of a completed task.
+    """
+    if snapshot and "section" in snapshot:
+        return snapshot["section"] != entry.get("section")
+    return not task.get("completed")
+
+
 def parse_existing_task_gids(proj: ProjectConfig) -> set:
     if not proj.mirror_file.exists():
         return set()
@@ -2560,7 +2621,8 @@ def sync_project(proj: ProjectConfig, dry_run=False) -> bool:
                     touched_gids.add(gid)
 
             mirror_section = prev.get("section")
-            if mirror_section and mirror_section != t.get("_section"):
+            if (mirror_section and mirror_section != t.get("_section")
+                    and section_edited_locally(prev, snapshots.get(gid), t)):
                 if _push_section(t, mirror_section, sections, dry_run, proj.prefix):
                     pushed += 1
                     touched_gids.add(gid)
@@ -2803,7 +2865,15 @@ def restamp_after_own_write(home: ProjectConfig, gid: str, label: str,
         except Exception:
             projects = []
     seen, done = set(), []
-    post_write = (datetime.utcnow() + timedelta(seconds=60)).strftime("%Y-%m-%dT%H:%M:%S")
+    # Asana's own modified_at after our write, not "now + 60s": a clock-based
+    # stamp also hid any change made in the next minute. On 2026-12-17 a task
+    # completed 11 seconds after a follow-up was created from it read as older
+    # than the mirror, and the next sync moved it back out of DONE (BSTD-981).
+    post_write = _asana_modified(gid)
+    if not post_write:
+        log.warning(f"  Could not read {label}'s modified time after the write — its next "
+                    f"sync may pull over a pending mirror edit")
+        return []
     for p in [home] + list(projects):
         if p.prefix in seen:
             continue
@@ -2814,7 +2884,7 @@ def restamp_after_own_write(home: ProjectConfig, gid: str, label: str,
         times = state.setdefault("last_sync_times", {})
         if before_mod > times.get(gid, ""):
             continue  # Asana already had an unpulled change: let the pull win
-        times[gid] = post_write
+        times[gid] = max(times.get(gid, ""), post_write)
         save_ids(p, state)
         done.append(p.prefix)
     return done
