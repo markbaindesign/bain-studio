@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **A task ticked off stays ticked off.** The sync no longer moves a completed task back out of DONE because a mirror still shows its old section; only a Section line edited in the mirror is pushed. A follow-up created from a task no longer hides its completion in the minute after, and `--complete-task` and `--reopen-task` update the local mirrors at once (BSTD-981).
+
 ## [2.31.0] - 2026-12-18
 
 ### Changed
