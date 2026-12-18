@@ -85,6 +85,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(lr, "ATTEMPTS", tmp_path / "state" / "attempts.json")
     monkeypatch.setattr(lr, "post_note", lambda gid, text: calls["notes"].append((gid, text)) or True)
     monkeypatch.setattr(lr, "notify", lambda msg, priority="normal": None)
+    monkeypatch.setattr(lr, "sort_task", lambda t: "")      # test_bot_sorting.py has the real one
     (tmp_path / "logs").mkdir()
     return lr, root, git, argv_file, calls, tmp_path
 
@@ -128,6 +129,22 @@ def test_no_result_blocks_with_the_runners_own_note(env, monkeypatch):
     monkeypatch.delenv("FAKE_OUTCOME", raising=False)
     assert lr.work_task(task("BD-7"), "RUN") == "BLOCKED"
     assert calls["notes"] and calls["notes"][0][1].startswith("@mark Blocked:")
+
+
+def test_the_runners_own_notes_are_ones_sync_accepts(env, monkeypatch):
+    """Every one was refused for its "Need:" block, so a blocked task said nothing."""
+    lr, root, git, argv_file, calls, tmp = env
+    monkeypatch.setenv("FAKE_LID", "BD-7")
+    monkeypatch.delenv("FAKE_OUTCOME", raising=False)
+    lr.work_task(task("BD-7"), "RUN")
+    monkeypatch.setattr(lr, "project_root", lambda prefix: None)
+    lr.work_task(task("WPTR-7", "1002"), "RUN")
+    monkeypatch.setattr(lr, "dead_runs", lambda a: ["1003"])
+    monkeypatch.setattr(lr, "finish_pending", lambda run_id: False)
+    lr.run_window("t")
+    assert len(calls["notes"]) == 3
+    for _, note in calls["notes"]:
+        assert lr.sync.validate_progress_note(note) == ""
 
 
 def test_the_session_is_confined(env, monkeypatch):
@@ -829,6 +846,7 @@ def test_a_session_may_run_tests_only_inside_the_sandbox(env, monkeypatch):
     assert f"python3 {sync_py} --get-task *" in box["excludedCommands"]
     assert "Bash(python3 *)" in lines and "Bash(make check)" in lines
     assert "You can run python3 and pytest and make check" in argv and "{exec_note}" not in argv
+    assert "Run each sync.py command by itself" in argv
 
 
 def test_without_the_sandbox_a_session_cannot_run_code(env, monkeypatch):

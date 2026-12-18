@@ -112,6 +112,12 @@ task as it stands, still assigned to you. To hand the whole task back, assign it
 
 ## What a run does
 
+First a short session with no tools decides who does a task assigned to the bot: the coding bot, the
+research agent or you (`SORTING` and `SORTED` in the log). Only the coding bot's own work starts a run.
+It takes a slot like a run does, and is remembered until you or PmBot comments again. When it fails
+(`UNSORTED`) nothing starts, and the looper takes the task in a later window. A mention on a task
+somebody else has is answered without it. See [studio-looper](studio-looper.md#who-does-the-task).
+
 Each task gets its own run, in its own git worktree outside the project:
 `$XDG_DATA_HOME/bain-bot-worktrees/{PREFIX}/{LOCAL-ID}`, on branch `bot/{LOCAL-ID}`,
 taken from `develop` (or `main`). Later runs on the same task reuse it. The checkout you work in
@@ -121,6 +127,12 @@ The prompt (`AGENT_PROMPT`) has the bot read `CLAUDE.md` and the task thread, th
 
 - **A question or decision:** answer it, change nothing, and reply in plain words opening `@mark`, with no `Answer:` or `Reply:` label.
 - **Work:** do it in the worktree, commit on `bot/{LOCAL-ID}`, post `Review: ...` with a `Check:` block.
+- **A document** (page text, research, a report): never committed. The run leaves it in
+  `{worktree}--documents` with its comment, and when the run ends the listener saves it to the
+  project's Dropbox as a new file and posts the comment. See [studio-looper](studio-looper.md#documents).
+- **Text for the public** (a task sorted as public, or tagged **Public text**): the copywriter edits it in a second session
+  when the run ends (`COPYWRITER` in the log), and only then is the comment posted. The listener does
+  not wait for it: other tasks go on meanwhile.
 - **Needs your call:** post `Blocked: ...` and stop.
 
 Replies carry no path, branch, file name or URL: Mark does not read them and they bury the
@@ -163,7 +175,8 @@ The deny-list is the voice agent's `OUTWARD_TOOLS`, the whole Asana MCP, `WebFet
 Runs can **read, not write**, the studio registry (`$XDG_DATA_HOME/bain-studio/`) and the
 project's Dropbox folder (the `DROPBOX_FOLDER:` line in its `CLAUDE.md`): each is added with
 `--add-dir` and given an `Edit` deny and the credential-file `Read` denies. A Dropbox edit has
-no branch to review, so a task that needs one ends in a `Blocked:` saying what to write. The
+no branch to review, so a run never makes one: it hands its document over, in a folder of its own
+it may write to, and the listener saves it as a new file. The
 worktrees sit outside `bain-studio/` for this reason: a deny on the registry folder would
 otherwise also deny the worktrees inside it.
 With a product worktree, the run additionally gets `--add-dir` and `Edit` on that worktree, and
@@ -179,7 +192,10 @@ When `bwrap` and `socat` are installed, runs may also run `python3`, `pytest` an
 project's test command (a `BOT_TEST_COMMAND: make test` line in its `CLAUDE.md`). Those run in
 Claude Code's OS sandbox: no network, writes only in the run's worktree, and credential files
 (`SECRET_FILES`, `~/.ssh`, `~/.claude/.credentials.json`, the listener's state dir) unreadable.
-git and the two `sync.py` calls run outside it, still held to the rules above. The run's
+git and the two `sync.py` calls run outside it, still held to the rules above. That holds only for a
+command run by itself: joined to another kind of command (`cat CLAUDE.md; python3 …/sync.py …`) it
+stays inside, where Asana is out of reach. The prompt says so, and `sync.py` says so when it cannot
+open its log. The run's
 environment never carries the listener's `studio/.env` keys (`run_env()`), sandbox or not. The sandbox is
 fail-closed (`failIfUnavailable`): if it cannot start, the run does not start either.
 
@@ -280,7 +296,7 @@ State lives outside the repo, under `$XDG_STATE_HOME/bain-studio/asana-webhook/`
 | Path | Holds |
 |---|---|
 | `webhook.log` | handshakes, rejections, watch changes, queues, launches, exits |
-| `runs/{PREFIX}-{LOCAL-ID}-{stamp}.log` | full output of each run |
+| `runs/{PREFIX}-{LOCAL-ID}-{stamp}.log` | full output of each run; `-sorting` and `-copywriter` for those sessions |
 | `watch.json` | watched projects, their last activity and the Claude sessions open in them |
 | `lapsed.json` | projects whose watch lapsed, which a comment from you restarts |
 | `inbox.json` | whether the inbox poll is on, and when it last ran |
@@ -294,6 +310,9 @@ State lives outside the repo, under `$XDG_STATE_HOME/bain-studio/asana-webhook/`
 - **Nothing happens on a comment:** `status` first: is the project watched and the listener
   up? Then `webhook.log`. `IGNORED` means not watched (and not lapsed, or not your comment on a bot task); `SESSION` lines show sessions starting and closing a watch, `REWATCH` a lapsed one restarted. No `EVENTS` line means Asana isn't
   reaching the listener; run `list` for `last_failure_at`, and `tailscale funnel status`.
+- **The bot held a task or gave it to you:** `SORTED` in `webhook.log` says as what, and why. Assign a task
+  it gave you, or asked about, back to it and the bot tries anyway. A research task waits for the looper's
+  next window: the listener never starts one.
 - **Nothing happens on a task the bot handed back to you:** it is assigned to you, not
   DevBot. @-mention DevBot in the comment, or assign the task to DevBot.
 - **`REJECT ... bad signature`:** the stored secret doesn't match. `unregister`, then watch again.

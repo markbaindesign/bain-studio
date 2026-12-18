@@ -1,5 +1,7 @@
 import os
 import json
+import subprocess
+import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch, MagicMock
@@ -2078,7 +2080,6 @@ def test_validate_allows_a_location_in_where_and_in_silent_notes():
 def test_post_note_posts_one_comment_with_where_at_the_foot():
     # 2026-11-25: the Where: block no longer posts as a second comment.
     with patch.object(sync, "USER_GID", ""), \
-         patch.object(sync, "mark_action_pending", return_value=True), \
          patch.object(sync, "_post", return_value={"data": {"gid": "S1"}}) as post:
         got = sync.post_note("TASK1", REVIEW_NOTE)
     assert got == ("S1", "") and post.call_count == 1
@@ -2094,49 +2095,30 @@ def test_render_puts_a_blank_line_before_where_only():
     assert html == "<body>Where: develop · abc1234</body>"
 
 
-def test_a_review_note_tags_the_task_waiting_on_mark():
+def test_no_note_tags_the_task_waiting_on_mark():
+    # BSTD-954: the tag is retired; a Review note no longer adds it.
     calls = []
     with patch.object(sync, "USER_GID", ""), \
          patch.object(sync, "_ACTION_TAG", "TAG1"), \
          patch.object(sync, "_post", side_effect=lambda path, body: calls.append(path) or {"data": {"gid": "S1"}}):
         task = {"tags": []}
-        sync.post_note("TASK1", "@mark Review: merge it || Where: develop", task=task)
-    assert "/tasks/TASK1/addTag" in calls and task["tags"][0]["gid"] == "TAG1"
-
-
-def test_a_silent_or_answer_note_does_not_tag():
-    calls = []
-    with patch.object(sync, "USER_GID", ""), \
-         patch.object(sync, "_ACTION_TAG", "TAG1"), \
-         patch.object(sync, "_post", side_effect=lambda path, body: calls.append(path) or {"data": {"gid": "S1"}}):
+        sync.post_note("TASK1", "Review: merge it || Where: develop", task=task)
+        sync.post_note("TASK1", "Done: merged it")
         sync.post_note("TASK1", "Started on the header")
-        sync.post_note("TASK1", "Answer: yes, it uses the tokens")
-    assert not any(c.endswith("addTag") for c in calls)
+    assert not any(c.endswith("addTag") for c in calls) and task["tags"] == []
 
 
-def test_action_marker_is_stale_once_done_or_answered():
-    bots, mark = {"BOT"}, "MARK"
-    c = lambda who, at: {"resource_subtype": "comment_added", "created_by": {"gid": who}, "created_at": at}
-    assert sync.action_marker_stale({"completed": True}, [], mark, bots)
-    assert not sync.action_marker_stale({"completed": False}, [c("BOT", "2026-11-25T10:00")], mark, bots)
-    assert sync.action_marker_stale({"completed": False},
-                                    [c("BOT", "2026-11-25T10:00"), c("MARK", "2026-11-25T11:00")], mark, bots)
-    assert not sync.action_marker_stale({"completed": False},
-                                        [c("MARK", "2026-11-25T09:00"), c("BOT", "2026-11-25T10:00")], mark, bots)
-
-
-def test_sweep_clears_only_stale_markers():
+def test_sweep_clears_the_retired_tag_from_every_task():
     posts = []
+    pages = {None: {"data": [{"gid": "DONE"}, {"gid": "OPEN"}], "next_page": {"offset": "p2"}},
+             "p2": {"data": [{"gid": "LATE"}], "next_page": None}}
     def fake_get(path, params=None):
-        if path == "/tags/TAG1/tasks":
-            return {"data": [{"gid": "DONE", "completed": True}, {"gid": "OPEN", "completed": False}]}
-        return {"data": [{"resource_subtype": "comment_added", "created_by": {"gid": "BOT"},
-                          "created_at": "2026-11-25T10:00"}]}
-    with patch.object(sync, "_ACTION_TAG", "TAG1"), patch.object(sync, "USER_GID", "MARK"), \
-         patch.object(sync, "BAINBOT_GID", "BOT"), patch.object(sync, "_get", side_effect=fake_get), \
+        assert path == "/tags/TAG1/tasks"
+        return pages[(params or {}).get("offset")]
+    with patch.object(sync, "_ACTION_TAG", "TAG1"), patch.object(sync, "_get", side_effect=fake_get), \
          patch.object(sync, "_post", side_effect=lambda p, b: posts.append(p)):
-        assert sync.sweep_action_markers() == 1
-    assert posts == ["/tasks/DONE/removeTag"]
+        assert sync.sweep_action_markers() == 3
+    assert posts == ["/tasks/DONE/removeTag", "/tasks/OPEN/removeTag", "/tasks/LATE/removeTag"]
 
 
 def test_done_with_open_subtasks_needs_a_subtasks_block():
@@ -2518,11 +2500,11 @@ def _fake_task(**kw):
 
 
 def test_completion_blockers():
-    assert sync.completion_blockers(_fake_task(), [], "TAG") == []
-    assert "already completed" in sync.completion_blockers(_fake_task(completed=True), [], "TAG")[0]
-    assert "subtask" in sync.completion_blockers(_fake_task(), ["Add tests"], "TAG")[0]
-    tagged = _fake_task(tags=[{"gid": "TAG"}])
-    assert "Waiting on Mark" in sync.completion_blockers(tagged, [], "TAG")[0]
+    assert sync.completion_blockers(_fake_task(), []) == []
+    assert "already completed" in sync.completion_blockers(_fake_task(completed=True), [])[0]
+    assert "subtask" in sync.completion_blockers(_fake_task(), ["Add tests"])[0]
+    # BSTD-954: a "Waiting on Mark" tag no longer stops the bot ticking off its own work.
+    assert sync.completion_blockers(_fake_task(tags=[{"gid": "TAG"}]), []) == []
 
 
 def test_complete_task_ticks_and_leaves_a_silent_reason():
@@ -2663,3 +2645,15 @@ def test_sync_restamps_written_tasks_with_asanas_modified_at(proj, sample_task, 
         assert sync_project(proj, dry_run=False)
     stamp = json.loads(proj.ids_file.read_text())["last_sync_times"]["111222333"]
     assert stamp == "2026-05-21T08:00:00"
+
+
+def test_an_unwritable_log_explains_itself_instead_of_crashing(tmp_path):
+    # As in a bot's sandbox, where everything outside its worktree is read-only.
+    # A path below a plain file fails for root too, which a chmod would not.
+    blocker = tmp_path / "file"
+    blocker.write_text("")
+    r = subprocess.run([sys.executable, sync.__file__, "--help"], capture_output=True, text=True,
+                       env=dict(os.environ, SYNC_LOG=str(blocker / "sync.log")))
+    assert r.returncode == 0, r.stderr
+    assert "--get-task" in r.stdout
+    assert "by itself" in r.stderr and "Traceback" not in r.stderr

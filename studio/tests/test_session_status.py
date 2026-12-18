@@ -5,6 +5,8 @@ import re
 import time
 from pathlib import Path
 
+import pytest
+
 SCRIPT = Path(__file__).parent.parent / "scripts" / "session-status"
 _loader = importlib.machinery.SourceFileLoader("session_status", str(SCRIPT))
 _spec = importlib.util.spec_from_loader("session_status", _loader)
@@ -12,6 +14,13 @@ s = importlib.util.module_from_spec(_spec)
 _loader.exec_module(s)
 
 NOW = time.time()
+
+
+@pytest.fixture(autouse=True)
+def _clock_stands_still(monkeypatch):
+    """The code reads the clock itself. Left running, a reset 60 seconds after NOW
+    had passed by the time a slow full run got here, and the suite failed."""
+    monkeypatch.setattr(time, "time", lambda: NOW)
 
 
 def assistant(stop_reason, tool_use=False, usage=None):

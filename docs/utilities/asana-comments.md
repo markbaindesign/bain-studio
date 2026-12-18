@@ -61,12 +61,10 @@ foot of the note, and `post_note` posts it all as one comment, the `Where:` line
 below the summary. Before that it posted as a separate silent comment, and Mark had to find
 the second comment to learn where the work was.
 
-**A note asking Mark to act tags the task "Waiting on Mark"** (`mark_action_pending`), for a
-`Review`, `Blocked` or `Done` note with the mention; an answer gets none. Every full sync starts
-with `sweep_action_markers`, which takes the tag off a task that is completed or where Mark has
-commented since the bot last did, so it never outlives the action by more than an hour. The tag
-is found by name (`ASANA_ACTION_TAG_NAME`, default "Waiting on Mark") or `ASANA_ACTION_TAG_GID`,
-and created in the workspace on first use.
+**The "Waiting on Mark" tag is retired** (BSTD-954, Mark's decision of 2026-12-16). No note adds
+it, and `--complete-task` no longer refuses a task that carries it. Every full sync starts with
+`sweep_action_markers`, which takes it off any task still tagged, so old tags go at the first sync
+after the release.
 
 An `@mark` summary may not contain a URL, git-flow branch, path, file name or commit SHA
 (`LOCATION_RE`): those are what Mark looks up, not what he reads to decide.
@@ -122,7 +120,7 @@ definition, so `split_location` gives it the mention whether or not the author w
 and it is then held to the same rules: no location in the summary.
 
 **The bot keeps its task** (since 2026-11-25). A `Review`, `Blocked` or `Done` note no longer
-reassigns the task to Mark: the mention and the "Waiting on Mark" tag reach him, and his reply
+reassigns the task to Mark: the mention reaches him, and his reply
 on the task wakes the bot, which continues on the branch its last note named. Handing tasks
 over made his replies wake nothing and filled his Recently assigned list. `hand_back` remains
 behind `BOT_HAND_BACK=1` in `studio/.env`. Both came in after PSK-022 and PSK-030 were handed over as `Done:` with no token,

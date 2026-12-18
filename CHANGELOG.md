@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.31.0] - 2026-12-18
+
+### Changed
+- **The "Waiting on Mark" tag is gone.** Notes no longer add it, `--complete-task` no longer refuses a task that carries it, and the first full sync takes it off every task still tagged. The bot ticks off its own finished low-impact work (BSTD-954).
+
+### Added
+- **Research tasks are done by an agent that can search the web and nothing else.** It sees a brief without client names, and no code, files or credentials. Its document, with a link beside each claim, is saved in `research/from-the-web`, which the coding bots cannot read (BSTD-972).
+- **Every task given to the bot is sorted before work starts.** The coding bot keeps code, documents from files it can read and questions about them. Money, client emails, decisions, live sites and design go back to Mark with the reason, and an unclear task gets one question. Sorting also calls the copywriter for public text, so the tag is no longer needed (BSTD-974).
+- **The copywriter edits public text before Mark sees it.** On a task tagged "Public text", a second session edits what the bot wrote, in a document or in the code, with the brand voice document. The note says whether it was edited and which claims to check (BSTD-977).
+- **A bot's documents go to Dropbox, not into a repo.** Page text, research and reports are left in a hand-over folder; when the session ends they are saved as new files in "Bot drafts" in the project's Dropbox folder, and the task gets one note with the place. Nothing there is overwritten, and a task with a document is never ticked off by the looper (BSTD-978, ADR 027).
+
+### Fixed
+- A reply on a looper task starts from the branch its note names. The task part of `looper/{run}/{TASK}` was cut off, so the bot started again from `develop`.
+- The looper's own `Blocked:` notes were all refused by `sync.py` for their `Need:` block, so a task it could not work said nothing in Asana.
+- A bot session that joined `sync.py` to another command got a traceback about its log file, and could give up on the task without a word in Asana. `sync.py` now says to run the command by itself, and the session's instructions say so first.
+- The `session-status` tests read a running clock, so one failed whenever the full suite took over 60 seconds to reach it. That could hold back any automatic merge.
+
 ## [2.30.0] - 2026-12-16
 
 ### Changed

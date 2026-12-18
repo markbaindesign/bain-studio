@@ -60,18 +60,48 @@ task. Both windows run on the Max login (`max_plan_env`), never the API key.
    its turn (next section).
 2. It takes the top one: Priority, then due date, then oldest. The queue is read again before each
    task, so unassigning one during a window takes it out.
-3. It resolves the task's home project through the registry, makes a git
+3. It has the task [sorted](#who-does-the-task). The coding bot's work goes on below; research goes to
+   the [research agent](bot-research.md), in the same window and under the same limits.
+4. It resolves the task's home project through the registry, makes a git
    worktree for it outside the project, and starts a **confined** `claude -p` session there
-   (below). The session does the work, commits once on the task's branch, and posts **one**
-   `@mark` note — `Review:` or `Blocked:` — through `sync.py --comment`.
-4. The runner records the task as tried and, where the project has the field, sets Looper Status to
+   (below). The session does the work, commits code once on the task's branch, hands over any
+   document ([below](#documents)), and leaves **one** `@mark` note: `Review:` or `Blocked:`.
+5. The runner records the task as tried and, where the project has the field, sets Looper Status to
    **Review** or **Blocked**. The task stays assigned to
-   DevBot (since 2026-11-25): the `@mark` note and the "Waiting on Mark" tag reach Mark, and his
+   DevBot (since 2026-11-25): the `@mark` note reaches Mark, and his
    reply wakes the bot, which continues on the looper branch the note named. The task is never
    marked done by the runner.
-5. Next task, until the queue is empty, the deadline or usage cap is reached, or a session stops
+6. Next task, until the queue is empty, the deadline or usage cap is reached, or a session stops
    at the Max usage limit.
-6. Mark reviews tasks in Review and marks them done himself.
+7. Mark reviews tasks in Review and marks them done himself.
+
+### Who does the task
+
+Before any work starts, `studio/bot_sorting.py` asks a short session who should do the task. The
+listener and the nightly sweep go through the same step.
+
+| Sorted as | What it covers | What happens |
+|---|---|---|
+| Coding bot | code, documents written from files it can read (an audit, page text), and questions or corrections about its own work | it starts, as before |
+| Research | anything that needs the web | the [research agent](bot-research.md) does it in the looper's windows. Sorted by the listener, it gets one silent note saying so |
+| Mark | money, client emails, decisions, live sites and hosting, design | a `Blocked:` note with the reason, and the task is assigned to him |
+| Unclear | it cannot tell who, and one answer would settle it | one question in a `Blocked:` note; his comment sorts it |
+
+- **It also records** whether the result is code, a document or both, which the coding session is told,
+  and whether the public will read it, which calls the [copywriter](#text-for-the-public).
+- **The session has no tools** and an empty folder. It reads the title, description and comments and
+  nothing else, on the project's own Claude account.
+- **Remembered** in `$XDG_STATE_HOME/bain-studio/looper/sorted.json`, and sorted again only when Mark or
+  PmBot comments. Editing the description does not sort it again.
+- **Mark assigning a task back to the bot without a comment is an answer too:** the bot then works it.
+  It still cannot send, pay or deploy anything. Anyone else assigning it back gets it returned to him.
+- **It asks once.** When the thread is still unclear after his answer, the coding bot takes it and can
+  ask a question of its own.
+- **A sort that fails** (no whole answer, a timeout, Asana out of reach) starts nothing and records
+  nothing, and the next window tries again. One that failed in the listener is left for the looper.
+- A mention of the bot on a task somebody else has is only a question, so it is answered unsorted.
+- Output in `~/logs/studio-looper-sort-*.log`, verdicts in `task-looper.log` and `webhook.log`
+  (`SORTED`). `BOT_SORTING_MODEL` in `studio/.env` picks the model (Opus).
 
 ### Which assigned tasks are left out
 
@@ -82,7 +112,7 @@ task. Both windows run on the Max login (`max_plan_env`), never the API key.
 | Tagged "Waiting on Mark" or `no-ai` | the tag goes |
 | Waiting on an open dependency | that task is completed |
 | In DONE or SOMEDAY/MAYBE | it is moved |
-| Given to the bot by Mark in the last 15 minutes, woken by the listener in the last 70, or waiting for a free slot with it | the listener has had its turn |
+| Given to the bot by Mark in the last 15 minutes, woken by the listener in the last 90, or waiting for a free slot with it | the listener has had its turn |
 | Assigned by anyone but Mark, PmBot or the bot, with no comment from Mark or PmBot since | Mark or PmBot comments or assigns it |
 | Not in a registered project, or a subtask with no project | never |
 
@@ -121,6 +151,7 @@ a failed switch-back left the folder on the looper branch, and the session ran w
 | Worktree | `~/.local/share/bain-bot-worktrees/{PREFIX}/looper-{run}-{TASK}` |
 | Branch | `looper/{run}/{TASK}` from `develop` (else `main`). One per task: git checks a branch out in one worktree only. |
 | Session | `bot_worktree.confined_argv`, shared with the webhook runs (ADR 025): `--restricted`, `Edit` only inside the worktree and denied in the checkout, git limited to status/diff/log/show/add/commit, `sync.py --get-task`/`--comment`, no network, no outward tools, credential files unreadable |
+| Documents | `{worktree}--documents`, writable; emptied into Dropbox by the runner when the session ends |
 | Read-only | the studio's `docs/` (ADRs), the registry, the project's `DROPBOX_FOLDER` |
 | Sandbox | SLT tasks work in `studio/looper-test/` inside a worktree of the studio repo; SL-native tasks have no repo and are blocked |
 | Account | the project's `.envrc` `CLAUDE_CONFIG_DIR`, so a client on its own Claude account is billed there (ADR 017) |
@@ -131,8 +162,8 @@ a failed switch-back left the folder on the looper branch, and the session ran w
 A session can run `python3`, `pytest` and the project's `BOT_TEST_COMMAND`, in the same OS sandbox as
 a listener run: no network, no credentials, writes only inside its worktree. `sandbox_probe.py
 --looper` tests that for real. Where the sandbox cannot start, the session cannot run code and is told
-so. It cannot write a report into Dropbox, or run a build, PHP or WordPress. Those come back as a
-`Blocked:` or a `Gaps:` line rather than a failure.
+so. It cannot run a build, PHP or WordPress. Those come back as a `Blocked:` or a `Gaps:` line rather
+than a failure.
 
 A repo that already has a `looper/{run}` branch from an older run cannot also hold
 `looper/{run}/{TASK}` (git refs are paths). Run ids are minute stamps, so this only bites a
@@ -140,6 +171,52 @@ re-run within the same minute as an old-style run.
 
 The task prompt is `TASK_PROMPT` in `looper_runner.py`. It carries what used to be the skill's
 Step 4: the duplicate-work guard, the documented-answer gate, the note format.
+
+## Documents
+
+Only code is committed (ADR 027). Page text, research, audits and reports are documents, and a
+session cannot write to Dropbox. So it leaves them in a folder beside its worktree, with its comment
+in `note.txt`, and when it ends `studio/bot_documents.py` saves each one as a new file:
+
+```
+{project's DROPBOX_FOLDER}/Bot drafts/2026-12-17-BD-211-hidden-income-page.html
+```
+
+- **Never over an existing file.** A revision of the same document for the same task is saved beside
+  the old one as `-v2`, `-v3`. Nothing in Dropbox is changed or deleted.
+- **The note is posted after the save**, with the real path in `Where:`. One note per task, also when
+  it produced code too. In a repo whose work merges by itself the code is reviewed and merged as
+  usual, but the task stays open: ticking it off is Mark's approval of the document.
+- **Plain documents only:** the types in `TYPES`, at most 20 files of 20 MB, no links, no subfolders.
+  The save runs outside the sandbox, and a link to a key file must not end up in a synced folder.
+- **When it cannot save** (no `DROPBOX_FOLDER` in the project's `CLAUDE.md`, a refused file, a write
+  error) the note says `Blocked:` and the document stays in its folder, which the note names. Code in
+  the same task is still reviewed and merged. A
+  session that ended without a result has nothing saved, since it may be half a document.
+
+### Text for the public
+
+When a client or the public will read what a task produces, in a document or in the code, the
+copywriter edits it. [Sorting](#who-does-the-task) decides that, and the **Public text** tag on a task
+says so whatever sorting thinks. After the coding session, and before the save, the review and the note,
+`studio/bot_copywriter.py` starts a second session with the copywriter's instructions
+(`.claude/agents/copywriter.md`).
+
+- **It works on copies** in a folder of its own: the texts, `brand-voice.md` and `word-choice.md`. It
+  has file tools only, and sees no repo, Dropbox or task. The edited copies are taken back only when
+  it finished, all or none. Page text in the code gets a commit of its own on the task's branch.
+- **What it edits:** documents as `.md`, `.txt` or `.html`, and files of the kinds in `CODE_TYPES`
+  that this session committed, in the project or a factory product's repo, without `docs/`, tests,
+  changelogs and the like. CSV, JSON, SVG and PDF documents are not opened, and the note says so.
+- **The note** says whether the text was edited and lists up to three claims to check. If the step
+  fails (no voice document, time or usage limit, a spoiled file) the text goes on as it was and the
+  note says it has not been edited. The report of every change is in `~/logs/studio-looper-copy-*.log`.
+- **The task stays open** for Mark, also where code merges by itself.
+- A fix the reviewer asks for afterwards is not edited again.
+
+`ASANA_PUBLIC_TEXT_TAG` in `studio/.env` renames the tag.
+
+When you write a task whose result is a document, its "Where" never names a path in a repo.
 
 ## Looper Status field values
 
@@ -321,6 +398,10 @@ targeted single-project run, assign only that project's tasks to DevBot.
 - `.claude/skills/studio-looper/SKILL.md` — skill definition (a trigger for the runner)
 - `studio/scripts/looper_runner.py` — the runner: queue, worktree, confined session, status
 - `studio/bot_worktree.py` — worktrees and the confined command line, shared with the webhook
+- `studio/bot_research.py` — research tasks, see [bot-research](bot-research.md)
+- `studio/bot_sorting.py` — who does a task, shared with the webhook
+- `studio/bot_copywriter.py` — the copywriter's pass over public text, shared with the webhook
+- `studio/bot_documents.py` — the documents a session hands over, shared with the webhook
 - `studio/scripts/looper_logic.py` — which tasks are worked, outcome parsing (unit-tested)
 - `studio/tests/test_looper_runner.py` — temp-repo tests with a fake `claude`
 - `studio/sync.py` — `preserve_foreign_ids` flag in ProjectConfig
