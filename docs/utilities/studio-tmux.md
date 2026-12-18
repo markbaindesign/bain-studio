@@ -75,7 +75,3 @@ To add an area, add a line to `windows` and run `studio-tmux` again. A starting 
 - Session and window targets use tmux's `=` exact-match prefix. Without it, a session called
   `studio` would also match `studio-old`.
 - Tested on tmux 3.0a; panes tested on tmux 3.8.
-
-## See also
-
-- [terminator-layouts](terminator-layouts.md): the Terminator tabs these sessions run in, and saving a tab as a layout

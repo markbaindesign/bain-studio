@@ -133,7 +133,6 @@ Invoke in Claude Code with `/skill-name [args]`.
 | `studio-open` | `studio-open MCF` | Open a project by prefix in new Terminator tab |
 | `studio-tabs` | `studio-tabs` | Open all active projects as Terminator tabs |
 | `open-project` | `open-project /path/to/project` | 2-pane Terminator tab: zsh left, claude right |
-| `terminator -l` | `terminator -l studio` | Open a saved Terminator layout: tabs, splits, profiles, start commands ([doc](utilities/terminator-layouts.md)) |
 | `brand-doc` | `brand-doc input.md [output.pdf]` | Convert Markdown to Bain Design branded PDF |
 | `process-notes` | `process-notes` | Clean raw Obsidian notes with Claude, move to processed/ |
 | `project-health` | `project-health` | Check health of registered studio projects |
