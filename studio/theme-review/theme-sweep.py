@@ -757,7 +757,8 @@ def cmd_check(project, slug):
                    "see it - confirm by opening it:")
         out += [f"  - `{m}` ({n} lines)" for m, n in unnamed]
     if paired:
-        out.append(f"- {len(paired)} minified file(s) paired with an original:")
+        out.append(f"- {len(paired)} minified file(s) with a file of the original's name "
+                   "(tier2.py compares the code of each .js pair):")
         out += [f"  - `{m}` -> `{s}`" for m, s in paired[:8]]
     if not (missing or unnamed or paired):
         out.append("- no minified files found")
