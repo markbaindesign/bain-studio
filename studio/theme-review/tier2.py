@@ -21,9 +21,12 @@ The sweeps named by checklist.json items, each a list of hits for the reviewer:
     disallowed-files    files the required page lists, keyed by entry (R9.3, R9.F*)
     style-headers       style.css headers, keyed by header (R9.H*)
     line-endings        files that mix CRLF and LF (R9.4)
-    minified-sources    minified files with no original beside them (R9.12)
+    minified-sources    minified files with no original beside them, or whose .js
+                        "original" is the minified code laid out again (R9.12)
     remote-resources    scripts, styles, images and fonts loaded from another host (R9.6, R9.7)
     plugin-templates    templates for a post type or taxonomy the theme doesn't register (R9.2)
+    empty-folders       folders in the zip that hold no files, and a Domain Path header that
+                        points at a missing or empty folder (R9.1)
 
 A finding starts with where it is (`path` or `path:line`), so the notes can answer it
 by that location.
@@ -63,12 +66,13 @@ TOOL = "tier2.py"
 CHECKS = ("main-landmark", "local-fonts", "msgfmt", "images", "block-delimiters",
           "print-stylesheet", "untranslated-text", "email-domains", "resource-inventory",
           "disallowed-files", "style-headers", "line-endings", "minified-sources",
-          "remote-resources", "plugin-templates")
+          "remote-resources", "plugin-templates", "empty-folders")
 BLOCK_DIRS = ("templates/", "parts/", "patterns/")
 SCREENSHOT_MAX = (1200, 900)
 
 
 zip_files = checklist.zip_files
+zip_empty_folders = checklist.zip_empty_folders
 
 
 def text(data):
@@ -723,14 +727,35 @@ def check_line_endings(files):
                                                     for k in ("lf", "crlf", "mixed")))
 
 
+COMMENT_RE = re.compile(r"/\*.*?\*/|^[ \t]*//[^\n]*", re.S | re.M)
+
+
+def code_only(data):
+    """Code without block comments, whole-line // comments, whitespace and semicolons:
+    what stays the same when a minified file is only laid out again. A // after code is
+    left in, because telling it from the // of a URL in a string needs a parser."""
+    return re.sub(r"[\s;]+", "", COMMENT_RE.sub("", text(data)))
+
+
 def check_minified_sources(files):
+    """Minified files whose original isn't in the zip. A .js file of the original's name
+    that holds the minified code with line breaks added is not the original: the names
+    and structure the author wrote are gone. A .css file loses neither, so a readable
+    copy with the same rules counts as its original."""
     mins = sorted(p for p in files if re.search(r"\.min\.(?:js|css)$", p))
     findings = []
     for p in mins:
         base = re.sub(r"\.min\.(js|css)$", r".\1", p)
         name = PurePosixPath(base).name
-        if base not in files and not any(PurePosixPath(q).name == name for q in files):
+        named = [base] if base in files else sorted(q for q in files if PurePosixPath(q).name == name)
+        if not named:
             findings.append("%s has no original (%s) in the zip" % (p, name))
+        elif p.endswith(".js"):
+            code = code_only(files[p])
+            if all(code_only(files[q]) == code for q in named):
+                findings.append("%s has the same code as %s apart from whitespace, semicolons and "
+                                "comments: is that the original, or the minified file laid out again?"
+                                % (p, ", ".join(named)))
     return result("minified-sources", True, not findings, mins, findings, "%d minified file(s)" % len(mins))
 
 
@@ -813,9 +838,22 @@ def check_plugin_templates(files):
                   "%d post type or taxonomy template(s)" % len(checked))
 
 
+def check_empty_folders(files, empty=()):
+    """Folders that hold no files, and a Domain Path that leads to none. `empty` comes
+    from the zip's own folder entries (zip_empty_folders): `files` can't show them."""
+    findings = ["%s/ holds no files" % d for d in empty]
+    path = checklist.style_header(files).get("domain path", "")
+    folder = "/".join(c for c in path.split("/") if c not in ("", "."))
+    if folder and not any(p.startswith(folder + "/") for p in files):
+        findings.append("style.css has 'Domain Path: %s', but %s/ %s"
+                        % (path, folder, "holds no files" if folder in empty else "is not in the zip"))
+    return result("empty-folders", True, not findings, ["style.css"], findings,
+                  "%d empty folder(s); Domain Path: %s" % (len(empty), path or "-"))
+
+
 # --------------------------------------------------------------------------
 
-def run_checks(files, msgfmt=None, slug=None):
+def run_checks(files, msgfmt=None, slug=None, empty=()):
     return {
         "main-landmark": check_main_landmark(files),
         "local-fonts": check_local_fonts(files),
@@ -832,6 +870,7 @@ def run_checks(files, msgfmt=None, slug=None):
         "minified-sources": check_minified_sources(files),
         "remote-resources": check_remote_resources(files),
         "plugin-templates": check_plugin_templates(files),
+        "empty-folders": check_empty_folders(files, empty),
     }
 
 
@@ -866,7 +905,7 @@ def main(argv=None):
         return 2
     evidence = Path(a.evidence) if a.evidence else notes.parent / "evidence"
 
-    results = run_checks(zip_files(zip_path), slug=slug)
+    results = run_checks(zip_files(zip_path), slug=slug, empty=zip_empty_folders(zip_path))
     write_results(results, evidence, notes.stem, slug, version)
     print("tier 2: %s %s -> %s" % (slug, version, evidence))
     for name, res in results.items():

@@ -91,6 +91,21 @@ Notes written with an earlier version need `tier2.py` and then `skeleton` run ag
 row that already has a verdict is kept as it was, so add `plugin-templates=n` to it by hand; the
 gate fails the row until then.
 
+**Changed in 1.2.0** (BSTD-990), from a fault our reviews had passed:
+
+- R9.1 (themes must be complete) has a sweep. `empty-folders` lists the folders in the zip that
+  hold no files, and a Domain Path header whose folder is missing or empty. Other unfinished
+  parts are still looked for by hand.
+
+As with 1.1.0, run `tier2.py` and then `skeleton` again on notes written with an earlier version. An
+R9.1 row that already has a verdict needs `empty-folders=n` added by hand.
+
+**Changed in 1.2.1** (BSTD-989): for R9.12 (originals of minified files), `minified-sources` also
+reports a `.js` file that has the original's name but is the minified code with line breaks added.
+A short script with nothing to rename can be reported too, so open the file before failing the row.
+A readable `.css` copy with the same rules still counts as the original. An R9.12 row that already
+has a verdict needs its new `minified-sources` count if that changed.
+
 ## Usage
 
 ```bash

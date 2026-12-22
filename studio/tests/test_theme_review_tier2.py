@@ -329,6 +329,34 @@ def test_minified_needs_its_original():
     assert res["findings"] == ["assets/a.min.js has no original (a.js) in the zip"]
 
 
+MIN_JS = '/*! Slider 1.0 */!function(e){var t="https://example.com/a";e.go=function(n){return n+t};}(window);'
+LAID_OUT_JS = ('/*! Slider 1.0\n * MIT */\n// Slider\n!function (e) {\n  var t = "https://example.com/a"\n'
+               '  e.go = function (n) {\n    return n + t;\n  };\n}(window);\n')
+AUTHOR_JS = '(function (win) {\n  var base = "https://example.com/a";\n  win.go = function (n) { return n + base; };\n})(window);'
+
+
+def minified(**extra):
+    return tier2.check_minified_sources(files(BLOCK, **{"js/s.min.js": MIN_JS}, **extra))["findings"]
+
+
+def test_minified_js_laid_out_again_is_not_its_original():
+    found = minified(**{"js/s.js": LAID_OUT_JS})
+    assert len(found) == 1 and found[0].startswith("js/s.min.js has the same code as js/s.js ")
+    assert len(minified(**{"src/s.js": LAID_OUT_JS})) == 1
+
+
+def test_minified_js_with_a_real_original_passes():
+    assert minified(**{"js/s.js": AUTHOR_JS}) == []
+    # Either of two files with the name may be the original, when neither is beside it.
+    assert minified(**{"lib/s.js": LAID_OUT_JS, "src/s.js": AUTHOR_JS}) == []
+
+
+def test_minified_css_readable_copy_is_its_original():
+    res = tier2.check_minified_sources(files(BLOCK, **{"a.min.css": "a{color:red}b{top:0}",
+                                                        "a.css": "a {\n  color: red;\n}\nb {\n  top: 0;\n}\n"}))
+    assert res["pass"] and res["findings"] == []
+
+
 def test_remote_resources_allow_google_fonts_only():
     php = ("<?php wp_enqueue_style( 'f', 'https://fonts.googleapis.com/css2?family=X' );\n"
            "wp_enqueue_script( 'b', 'https://cdn.jsdelivr.net/npm/bootstrap.js' );\n")
@@ -373,3 +401,58 @@ def test_plugin_templates_skips_templates_the_user_picks_and_patterns():
     assert _plugin_hits(BLOCK, **{
         "theme.json": json.dumps({"customTemplates": [{"name": "single-cover", "title": "Cover"}]}),
         "templates/single-cover.html": "x", "patterns/single-header.php": "x"}) == []
+
+
+def empty_folders(tmp_path, folders=(), base=BLOCK, **edits):
+    """The findings for a real zip: `folders` become entries of their own."""
+    zpath = tmp_path / "t.zip"
+    with zipfile.ZipFile(zpath, "w") as z:
+        for d in folders:
+            z.writestr(d, b"")
+        for k, v in files(base, **edits).items():
+            z.writestr("lantern-row/" + k, v)
+    return tier2.run_checks(tier2.zip_files(zpath), msgfmt="",
+                            empty=tier2.zip_empty_folders(zpath))["empty-folders"]["findings"]
+
+
+def domain_path(value):
+    return {"style.css": "/*\nTheme Name: Lantern Row\nDomain Path: %s\n*/" % value}
+
+
+def test_empty_folders_are_read_from_the_zip_entries(tmp_path):
+    folders = ["lantern-row/", "lantern-row/templates/", "lantern-row/assets/",
+               "lantern-row/languages/", "lantern-row/inc/a/", "stray/"]
+    assert empty_folders(tmp_path, folders) == [
+        "inc/a/ holds no files", "languages/ holds no files", "stray/ holds no files"]
+
+
+def test_folders_with_files_below_them_are_not_empty(tmp_path):
+    assert empty_folders(tmp_path, ["lantern-row/", "lantern-row/assets/", "lantern-row/assets/fonts/"]) == []
+
+
+@pytest.mark.parametrize("value", ["/languages", "languages/", "./languages"])
+def test_domain_path_to_a_missing_folder(tmp_path, value):
+    assert empty_folders(tmp_path, **domain_path(value)) == [
+        "style.css has 'Domain Path: %s', but languages/ is not in the zip" % value]
+
+
+def test_domain_path_to_an_empty_folder(tmp_path):
+    assert empty_folders(tmp_path, ["lantern-row/languages/"], **domain_path("/languages")) == [
+        "languages/ holds no files", "style.css has 'Domain Path: /languages', but languages/ holds no files"]
+
+
+def test_domain_path_with_a_catalogue_passes(tmp_path):
+    assert empty_folders(tmp_path, ["lantern-row/languages/"],
+                         **domain_path("/languages"), **{"languages/lantern-row.pot": "x"}) == []
+
+
+def test_main_reports_an_empty_folder(tmp_path):
+    zpath = tmp_path / "lantern-row.1.0.0.zip"
+    with zipfile.ZipFile(zpath, "w") as z:
+        z.writestr("lantern-row/languages/", b"")
+        for k, v in files(BLOCK).items():
+            z.writestr("lantern-row/" + k, v)
+    notes = tmp_path / "lantern-row-1.0.0.md"
+    assert tier2.main([str(notes), "--zip", str(zpath), "--evidence", str(tmp_path)]) == 0
+    res = json.loads((tmp_path / "lantern-row-1.0.0-empty-folders.json").read_text())
+    assert res["findings"] == ["languages/ holds no files"]
