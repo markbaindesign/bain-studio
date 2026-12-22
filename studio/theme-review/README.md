@@ -93,13 +93,15 @@ Reads the submitted zip (default `<project>/review-zips/<slug>.<version>.zip`, o
 
 It also writes the sweeps that `checklist.json` items name, one file each:
 `untranslated-text`, `email-domains`, `resource-inventory`, `disallowed-files`,
-`style-headers`, `line-endings`, `minified-sources`, `remote-resources` and
-`plugin-templates`. Each finding
+`style-headers`, `line-endings`, `minified-sources`, `remote-resources`,
+`plugin-templates` and `empty-folders`. Each finding
 starts with its location (`path` or `path:line`); `disallowed-files`, `style-headers`
 and `images` also carry `by_key`, one list per checklist entry. `theme-sweep.py check`
 writes `theme-check` the same way, from Theme Check's REQUIRED lines.
 The gettext sweep reads inline markup, block comment attributes and string literals that
 are echoed, printed or returned as markup; it does not read heredocs.
+`empty-folders` reads the zip's folder entries, so a zip made without them
+shows no empty folder; its Domain Path check works either way.
 
 ## Requirement tables - `checklist.py`
 
