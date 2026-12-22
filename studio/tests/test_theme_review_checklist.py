@@ -26,7 +26,7 @@ def test_item_counts_are_pinned():
     req = cl.live(DATA, "requirement")
     rec = cl.live(DATA, "recommendation")
     assert (len(req), len(rec)) == (212, 42)
-    assert DATA["version"] == "1.1.0"
+    assert DATA["version"] == "1.2.0"
 
 
 def test_every_required_page_section_has_items():
@@ -60,6 +60,11 @@ def test_gettext_item_is_swept():
 def test_free_version_item_is_swept_and_says_a_guard_does_not_settle_it():
     r92 = [i for i in DATA["items"] if i["id"] == "R9.2"][0]
     assert r92["sweep"] == "plugin-templates" and "function_exists()" in r92["how"]
+
+
+def test_complete_theme_item_is_swept():
+    r91 = [i for i in DATA["items"] if i["id"] == "R9.1"][0]
+    assert r91["sweep"] == "empty-folders"
 
 
 def test_prefix_is_four_letters():

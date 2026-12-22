@@ -373,3 +373,58 @@ def test_plugin_templates_skips_templates_the_user_picks_and_patterns():
     assert _plugin_hits(BLOCK, **{
         "theme.json": json.dumps({"customTemplates": [{"name": "single-cover", "title": "Cover"}]}),
         "templates/single-cover.html": "x", "patterns/single-header.php": "x"}) == []
+
+
+def empty_folders(tmp_path, folders=(), base=BLOCK, **edits):
+    """The findings for a real zip: `folders` become entries of their own."""
+    zpath = tmp_path / "t.zip"
+    with zipfile.ZipFile(zpath, "w") as z:
+        for d in folders:
+            z.writestr(d, b"")
+        for k, v in files(base, **edits).items():
+            z.writestr("lantern-row/" + k, v)
+    return tier2.run_checks(tier2.zip_files(zpath), msgfmt="",
+                            empty=tier2.zip_empty_folders(zpath))["empty-folders"]["findings"]
+
+
+def domain_path(value):
+    return {"style.css": "/*\nTheme Name: Lantern Row\nDomain Path: %s\n*/" % value}
+
+
+def test_empty_folders_are_read_from_the_zip_entries(tmp_path):
+    folders = ["lantern-row/", "lantern-row/templates/", "lantern-row/assets/",
+               "lantern-row/languages/", "lantern-row/inc/a/", "stray/"]
+    assert empty_folders(tmp_path, folders) == [
+        "inc/a/ holds no files", "languages/ holds no files", "stray/ holds no files"]
+
+
+def test_folders_with_files_below_them_are_not_empty(tmp_path):
+    assert empty_folders(tmp_path, ["lantern-row/", "lantern-row/assets/", "lantern-row/assets/fonts/"]) == []
+
+
+@pytest.mark.parametrize("value", ["/languages", "languages/", "./languages"])
+def test_domain_path_to_a_missing_folder(tmp_path, value):
+    assert empty_folders(tmp_path, **domain_path(value)) == [
+        "style.css has 'Domain Path: %s', but languages/ is not in the zip" % value]
+
+
+def test_domain_path_to_an_empty_folder(tmp_path):
+    assert empty_folders(tmp_path, ["lantern-row/languages/"], **domain_path("/languages")) == [
+        "languages/ holds no files", "style.css has 'Domain Path: /languages', but languages/ holds no files"]
+
+
+def test_domain_path_with_a_catalogue_passes(tmp_path):
+    assert empty_folders(tmp_path, ["lantern-row/languages/"],
+                         **domain_path("/languages"), **{"languages/lantern-row.pot": "x"}) == []
+
+
+def test_main_reports_an_empty_folder(tmp_path):
+    zpath = tmp_path / "lantern-row.1.0.0.zip"
+    with zipfile.ZipFile(zpath, "w") as z:
+        z.writestr("lantern-row/languages/", b"")
+        for k, v in files(BLOCK).items():
+            z.writestr("lantern-row/" + k, v)
+    notes = tmp_path / "lantern-row-1.0.0.md"
+    assert tier2.main([str(notes), "--zip", str(zpath), "--evidence", str(tmp_path)]) == 0
+    res = json.loads((tmp_path / "lantern-row-1.0.0-empty-folders.json").read_text())
+    assert res["findings"] == ["languages/ holds no files"]

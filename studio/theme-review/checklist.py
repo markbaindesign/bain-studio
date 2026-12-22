@@ -55,6 +55,7 @@ SWEEPS = {
     "disallowed-files": "tier2.py", "style-headers": "tier2.py", "line-endings": "tier2.py",
     "minified-sources": "tier2.py", "remote-resources": "tier2.py", "images": "tier2.py",
     "main-landmark": "tier2.py", "block-delimiters": "tier2.py", "plugin-templates": "tier2.py",
+    "empty-folders": "tier2.py",
     "theme-check": "theme-sweep.py",
 }
 KINDS = ("requirement", "recommendation")
@@ -135,6 +136,23 @@ def zip_files(zip_path):
             rel = "/".join(parts if keep else parts[1:])
             out[rel] = z.read(info)
     return out
+
+
+def zip_empty_folders(zip_path):
+    """Folders in the zip with no file anywhere below them, named as zip_files names
+    files. Only a folder entry of its own shows one, so a zip without folder entries
+    has none."""
+    with zipfile.ZipFile(zip_path) as z:
+        names = [i.filename for i in z.infolist() if not i.is_dir()]
+        folders = {i.filename for i in z.infolist() if i.is_dir()}
+    out = set()
+    for d in folders:
+        if any(n.startswith(d) for n in names):
+            continue
+        parts = PurePosixPath(d).parts
+        keep = parts[0] == "__MACOSX" or len(parts) == 1
+        out.add("/".join(parts if keep else parts[1:]))
+    return sorted(out)
 
 
 def header_fields(css):
