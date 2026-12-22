@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.33.0] - 2026-12-22
+
+### Added
+- **A theme review reports empty folders and a Domain Path that leads nowhere.** `tier2.py` lists the folders in the zip that hold no files, and a Domain Path header whose folder is missing or empty, against checklist row R9.1. Checklist 1.2.0 (BSTD-990).
+
+### Fixed
+- **A minified file with line breaks added no longer passes as its own original.** `tier2.py` compares the code of each `.min.js` with the file of the original's name and reports a pair that is the same, for the reviewer to open. Checklist 1.2.1 (BSTD-989).
+
 ## [2.32.0] - 2026-12-18
 
 ### Fixed
