@@ -1,5 +1,5 @@
 {
- "version": "1.2.0",
+ "version": "1.2.1",
  "handbook_read": "2026-11-30",
  "about": "The studio's fixed reading of the WordPress.org Theme Handbook, one item per requirement. Reviews use this file, never the live pages. IDs are never renumbered or reused; a retired item keeps its ID with \"retired\": true. Bump version on any change.",
  "sources": {
@@ -1110,7 +1110,8 @@
    "text": "When minified scripts or files are used, the original files must also be included in the theme folder.",
    "applies": "all",
    "quote": "When minified scripts or files are used, the original files must also be included in the theme folder.",
-   "sweep": "minified-sources"
+   "sweep": "minified-sources",
+   "how": "A .js file with the original's name is not the original when it is the minified code with line breaks added: one-letter names and no comments of its own give it away. The sweep reports a pair whose code is the same. It passes only when the readable file is what the author wrote, such as a short script with nothing to rename. A readable .css file with the same rules is an original."
   },
   {
    "id": "R9.13",

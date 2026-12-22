@@ -100,6 +100,12 @@ gate fails the row until then.
 As with 1.1.0, run `tier2.py` and then `skeleton` again on notes written with an earlier version. An
 R9.1 row that already has a verdict needs `empty-folders=n` added by hand.
 
+**Changed in 1.2.1** (BSTD-989): for R9.12 (originals of minified files), `minified-sources` also
+reports a `.js` file that has the original's name but is the minified code with line breaks added.
+A short script with nothing to rename can be reported too, so open the file before failing the row.
+A readable `.css` copy with the same rules still counts as the original. An R9.12 row that already
+has a verdict needs its new `minified-sources` count if that changed.
+
 ## Usage
 
 ```bash

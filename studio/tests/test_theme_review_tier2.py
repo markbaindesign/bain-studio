@@ -329,6 +329,34 @@ def test_minified_needs_its_original():
     assert res["findings"] == ["assets/a.min.js has no original (a.js) in the zip"]
 
 
+MIN_JS = '/*! Slider 1.0 */!function(e){var t="https://example.com/a";e.go=function(n){return n+t};}(window);'
+LAID_OUT_JS = ('/*! Slider 1.0\n * MIT */\n// Slider\n!function (e) {\n  var t = "https://example.com/a"\n'
+               '  e.go = function (n) {\n    return n + t;\n  };\n}(window);\n')
+AUTHOR_JS = '(function (win) {\n  var base = "https://example.com/a";\n  win.go = function (n) { return n + base; };\n})(window);'
+
+
+def minified(**extra):
+    return tier2.check_minified_sources(files(BLOCK, **{"js/s.min.js": MIN_JS}, **extra))["findings"]
+
+
+def test_minified_js_laid_out_again_is_not_its_original():
+    found = minified(**{"js/s.js": LAID_OUT_JS})
+    assert len(found) == 1 and found[0].startswith("js/s.min.js has the same code as js/s.js ")
+    assert len(minified(**{"src/s.js": LAID_OUT_JS})) == 1
+
+
+def test_minified_js_with_a_real_original_passes():
+    assert minified(**{"js/s.js": AUTHOR_JS}) == []
+    # Either of two files with the name may be the original, when neither is beside it.
+    assert minified(**{"lib/s.js": LAID_OUT_JS, "src/s.js": AUTHOR_JS}) == []
+
+
+def test_minified_css_readable_copy_is_its_original():
+    res = tier2.check_minified_sources(files(BLOCK, **{"a.min.css": "a{color:red}b{top:0}",
+                                                        "a.css": "a {\n  color: red;\n}\nb {\n  top: 0;\n}\n"}))
+    assert res["pass"] and res["findings"] == []
+
+
 def test_remote_resources_allow_google_fonts_only():
     php = ("<?php wp_enqueue_style( 'f', 'https://fonts.googleapis.com/css2?family=X' );\n"
            "wp_enqueue_script( 'b', 'https://cdn.jsdelivr.net/npm/bootstrap.js' );\n")

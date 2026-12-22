@@ -100,7 +100,9 @@ and `images` also carry `by_key`, one list per checklist entry. `theme-sweep.py 
 writes `theme-check` the same way, from Theme Check's REQUIRED lines.
 The gettext sweep reads inline markup, block comment attributes and string literals that
 are echoed, printed or returned as markup; it does not read heredocs.
-`empty-folders` reads the zip's folder entries, so a zip made without them
+`minified-sources` compares each `.min.js` with the file of the original's name, leaving out
+whitespace, semicolons, block comments and whole-line `//` comments, and reports a pair whose
+code is the same. `empty-folders` reads the zip's folder entries, so a zip made without them
 shows no empty folder; its Domain Path check works either way.
 
 ## Requirement tables - `checklist.py`
