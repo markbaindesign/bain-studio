@@ -65,6 +65,8 @@ The amount is the latest actual billing period, never an average.
 | `source_amount`, `source_currency` | What is really charged. Left out when one period mixes currencies |
 | `price_change_pct` | Only when the amount is more than 10% from the mean of the three periods before it. The price has probably changed. It clears once the new price has been charged a few times |
 
+The `/account-forecast` skill and the daily Slack forecast show the last three beside the EUR figure. `/api/cashflow` sends them as `note`.
+
 ## Tests
 
 `studio/tests/test_gnucash_parser_bills.py`

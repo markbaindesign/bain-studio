@@ -20,7 +20,7 @@ load_dotenv(Path(__file__).parent.parent / ".env")
 sys.path.insert(0, str(Path(__file__).parent.parent))
 sys.path.insert(0, str(Path(__file__).parent.parent / "dashboard"))
 from notifier import notify
-from cashflow import BASE_TIERS, build_forecast
+from cashflow import BASE_TIERS, build_forecast, charge_note
 
 
 def _require_env(name):
@@ -34,14 +34,23 @@ FINANCE_DATA_DIR = Path(_require_env("FINANCE_DATA_DIR"))
 ACCOUNTS_FILE = FINANCE_DATA_DIR / "accounts.json"
 WINDOW_DAYS = 21
 
+
+def _note(note):
+    return f"  ({note})" if note else ""
+
+
+def format_unassigned(txns):
+    return "\n".join(f"{t['date']}  {t['label']}  €{t['amount']:,.2f}{_note(charge_note(t))}" for t in txns)
+
+
 def format_table(name, start_balance, rows):
     lines = [f"{name}  (start €{start_balance:,.2f})"]
     lines.append(f"{'Date':<10} {'Label':<28} {'Type':<10} {'Amount':>11} {'Balance':>13}")
-    for txn_date, label, txn_type, delta, running, flag in rows:
+    for txn_date, label, txn_type, delta, running, flag, note in rows:
         amount_str = f"{delta:+,.2f}"
         balance_str = f"{running:,.2f}"
         flag_str = "  ⚠ SHORTFALL" if flag else ""
-        lines.append(f"{txn_date:<10} {label[:28]:<28} {txn_type:<10} {amount_str:>11} {balance_str:>13}{flag_str}")
+        lines.append(f"{txn_date:<10} {label[:28]:<28} {txn_type:<10} {amount_str:>11} {balance_str:>13}{flag_str}{_note(note)}")
     return "\n".join(lines)
 
 
@@ -98,7 +107,7 @@ def main():
         ]
         if unassigned_in_window:
             details += "\n\nUnassigned (no matching account balance):\n"
-            details += "\n".join(f"{t['date']}  {t['label']}  €{t['amount']:,.2f}" for t in unassigned_in_window)
+            details += format_unassigned(unassigned_in_window)
 
     notify(
         message,
