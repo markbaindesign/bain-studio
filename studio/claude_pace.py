@@ -13,7 +13,7 @@ Over budget by more than 5 points is `slightly-fast`, by more than 15 is
 
 The rules were written in JavaScript in the studio dashboard and are now here,
 in one place, because the session dash needed them too. `server.py` serves
-what this returns and `dashboard.html` renders it, so a change to the budget
+what this returns and the dashboard page renders it, so a change to the budget
 happens once.
 
 `colour_state` adds something the dashboard did not have: a window at 90% or

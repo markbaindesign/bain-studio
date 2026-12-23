@@ -2,7 +2,7 @@
 tags: [tool, dashboard, ops]
 god: hermes
 command: studio/scripts/dashboard-app.sh
-description: Studio dashboard on port 5555 - Highlights home, finance (overview, cashflow, configs), KF time budget, Upwork pipeline and Ops tabs. Not the Upwork pipeline dashboard on 5050.
+description: Studio dashboard on port 5555 - Home, Money (accounts, cashflow, income and projects, configs), KF hours, Upwork pipeline and Ops, in day or night colours. Not the Upwork pipeline dashboard on 5050.
 ---
 
 # Studio dashboard
@@ -13,56 +13,91 @@ its API for the Pipeline tab).
 
 ```bash
 studio/scripts/dashboard-app.sh        # starts the server if needed, opens a standalone Chromium app window
+studio/scripts/dashboard-app.sh --split    # one window on each monitor instead
 python3 studio/dashboard/server.py     # server only, http://localhost:5555
 ```
 
 `dashboard-app.sh` is also installed as a "Studio Dashboard" desktop entry
 (`~/.local/share/applications/studio-dashboard.desktop`).
 
+The server reads the finance config files once, when it starts. **Restart it after editing
+`recurring-transactions.yaml`**, or the forecast keeps using the old bills.
+
 ## Tabs and screens
 
-Every tab has a sidebar listing its screens. A screen is addressed as `#<tab>/<screen>` (e.g.
-`#finance/cashflow`); a bare `#<tab>` is its Overview. To add a screen, add it to `SCREENS` in
-`dashboard.html` and give it a `#page-<tab>-<screen>` container.
+A screen's address is `#<tab>/<screen>` (e.g. `#finance/cashflow`); a bare `#<tab>` is its first
+screen. Addresses from before the redesign (`#highlights`, `#finance/overview`) still work.
 
-| Tab | Source |
-|---|---|
-| **Highlights** (home) | Aggregates the other tabs into a ranked "act / watch / info" list, plus Claude usage |
-| Financial | GnuCash + Harvest, `/api/data` |
-| KF Time Budget | `harvest_kf_collector` snapshot, `/api/kf` |
-| Pipeline | Upwork pipeline API on 5050 |
-| Ops | Crontab entries against their log files, Tailscale and SSH state, `/api/ops` |
+| Tab | Screen | Source | Shows |
+|---|---|---|---|
+| **Home** `#home` | | every source below, plus `/api/claude` | Available cash, the combined forecast with its first shortfall marked, account cards, what needs attention, what is coming up, and this month so far |
+| **Money** `#finance` | Accounts | `/api/data`, `/api/cashflow` | Each account's forecast on one chart (30 or 90 days), now / in 30 days / lowest, the next 30 days in and out, and every other balance |
+| | Cashflow | `/api/data`, `/api/cashflow` | A 40-day timeline of money in and out, which accounts run short and when, expected income by kind, and every movement by account |
+| | Income and projects | `/api/data` | Open invoices, work left to invoice, income and outgoings against break-even, active projects, spending by category |
+| | Configs | `/api/configs` | Every `FINANCE_CONFIG_DIR/*.yaml` file as tables, in the file's own key order. Read-only: edit the YAML to change anything |
+| **KF hours** `#kf` | | `/api/kf`, the `harvest_kf_collector` snapshot | Hours left this month and this year, and each month against its target |
+| **Pipeline** `#pipeline` | | Upwork pipeline API on 5050 | Funnel, outcomes, and all briefs with filters. Click a connects figure to correct it |
+| **Ops** `#ops` | | `/api/ops` | Scheduled jobs against their log files, Tailscale and SSH |
 
-### Financial
+**Base** counts invoices sent, unbilled hours and fixed income. **With upside** adds predicted
+income and milestones; in the base view those are dashed on the timeline and marked "If paid".
+BBVA and Wise EUR deficits are covered from Wise USD. The forecast comes from
+`studio/dashboard/cashflow.py`, the same projection as the daily Slack forecast
+(`account_forecast_report.py`), so the two agree. Shortfalls dated after the forecast window are not
+shown. Income comes from [[income-forecast]].
 
-| Screen | Source | Shows |
-|---|---|---|
-| Overview | `/api/data` | Balances, upcoming bills, open Harvest invoices (in their own currency, with the EUR value and an EUR total), projects, P&L charts |
-| Cashflow | `/api/cashflow` | A stepped line chart of every bank account's daily balance on one EUR axis (zero line emphasised, hover for all accounts on a date), then the running balance per bank account to the end of the forecast window, with BBVA and Wise EUR deficits covered from Wise USD. A toggle switches between the **base case** (invoices sent, unbilled hours, fixed income) and **with upside** (adds predicted income and milestones). Shortfall rows are highlighted, and the summary gives each short account's first dip and its lowest point. Also totals forecast income by tier. |
-| Configs | `/api/configs` | Every `FINANCE_CONFIG_DIR/*.yaml` file rendered as tables, in the file's own key order. Read-only: edit the YAML to change anything. |
+The Money screens state the USD and GBP rates used and their source (`/api/fx`: frankfurter.app,
+cached for an hour). The source turns red when the live fetch failed and the rates are cached or
+hardcoded.
 
-Every Financial screen has a subheader showing the USD and GBP to EUR rates used for conversion,
-and their source (`/api/fx`: frankfurter.app, cached for an hour). The source turns red when the
-live fetch failed and the dashboard is using cached or hardcoded fallback rates.
+### Needs you
 
-The Cashflow screen uses `studio/dashboard/cashflow.py`, the same projection as the daily Slack
-forecast (`account_forecast_report.py`), so the two always agree. Income comes from
-[[income-forecast]]. The Overview's bill totals and Upcoming Payments exclude income entries.
-
-### Highlights
-
-Flags missed scheduled jobs, BBVA shortfall, overdue invoices, payments due within 7 days,
-uninvoiced time, KF pace, high-score briefs awaiting a decision, and Claude quota pace.
+Red: cron stopped, missed jobs, an account running short, a BBVA top-up needed, overdue invoices, KF
+more than 10 hours behind, the weekly Claude quota burning too fast. Grey: payments due within 7
+days, time ready to invoice, a smaller KF catch-up, briefs scored 8 or more, and any source that did
+not load.
 
 **Claude usage** reads `~/.claude/ratelimit-current.json`, which `~/.claude/hooks/statusline.py`
 rewrites on every status line refresh (scoped to the active `CLAUDE_CONFIG_DIR`). Figures go stale
-when no Claude session is open. Pace checks:
+when no Claude session is open. The pace rules are in `studio/claude_pace.py`:
 
 - **Weekly:** 5 work days at 20% each (Mon-Fri), weekends budget nothing; the window opens 7 days
   before the reset time.
 - **5-hour:** straight-line, 20% per hour from when the window opened.
 
 Over by more than 5 points is amber, more than 15 is red.
+
+### Day and night
+
+The switch is at the top right. The choice is kept in the browser; until one is made, the computer's
+own setting decides. Every colour is a token in `static/dashboard.css` with a day and a night value,
+so a screen never names a colour itself.
+
+### Several monitors
+
+The three-panel button beside Refresh opens a window on every monitor, up to three, left to right:
+Home, Accounts and Cashflow to begin with. Any window can move to any screen, and each remembers what
+it was showing. The colour switch changes them all. The same button in a split window goes back to
+one window.
+
+`studio/scripts/dashboard_screens.py split` (or `join`) does the work; the button calls it through
+`/api/windows/<action>`, which only the dashboard page may use. Each window is `/screen/<n>`, and
+Chromium names a window after its address, so the script finds them again by that name. It needs X11
+and the system packages for `gi` and `Wnck`.
+
+### Changing the frontend
+
+No build step: `dashboard.html` is the page frame and `static/js/` holds plain ES modules.
+
+| File | Holds |
+|---|---|
+| `app.js` | The tabs and screens (`TABS`), addresses, loading, errors, the five-minute refresh |
+| `home.js`, `accounts.js`, `cashflow.js`, `income.js`, `configs.js`, `kf.js`, `pipeline.js`, `ops.js` | One screen each: `load(params)` fetches, `render(el, data, params)` draws |
+| `charts.js` | The charts, drawn as SVG with no library |
+| `util.js` | Formatting, dates, account names and colours, daily balances |
+
+To add a screen, write a module with `load` and `render` and list it in `TABS`. Put every value from
+an API through `esc()`: brief titles are written by strangers on Upwork.
 
 ### Ops
 
@@ -71,7 +106,7 @@ fired, and compares that with its log file's modification time. Job names link t
 `/ops/log/<name>` (last 500 lines as plain text, `?lines=0` for all). Only logs named in the
 crontab are served, looked up by job name, never by path.
 
-**Tailscale** (also on the Ops tab, under `tailscale` in `/api/ops`): the backend state, this
+**Tailscale** (also on the Ops tab, under `tailscale` in `/api/ops`; Tailscale's own Funnel relays are counted but not listed): the backend state, this
 machine's tailnet name and IP, whether the `ssh` service is active, and a table of every other
 device with online/offline and last-seen time (online first). It reads `tailscale status --json`;
 if the CLI is missing or fails the card shows the error instead of breaking the tab. It answers

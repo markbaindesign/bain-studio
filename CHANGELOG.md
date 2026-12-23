@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **One task can be synced, or changed, without reading its whole project.** `sync.py --task PSK-230,PSK-152` syncs only those tasks. `--update-task` now also sets the due date, assignee, section, followers and any custom field that can be set, and updates the mirror block at once so the next sync does not undo it. `--comment`, `--update-task` and `--create-subtask` take a local ID or URL as well as a GID. Two commands on one `sync.py` line, or a command given an empty value, are now refused (BSTD-948, BSTD-813).
 - **A theme review reports unlisted custom templates and unused assets.** `tier2.py` lists the block templates outside the template hierarchy that `theme.json` doesn't list with a title and post types, and the images, icons and fonts that no code file names. Both are recommendations, REC-43 and REC-44. Checklist 1.3.0 (BSTD-944).
+- **The dashboard can fill three monitors.** A button opens one window on each, every window remembers its screen, and the same button goes back to one. Also `dashboard-app.sh --split`.
+
+### Changed
+- **The studio dashboard is redesigned as a web app, with day and night colours.** Home opens on available cash, the forecast and what needs attention. Money has an Accounts screen, a day-by-day Cashflow timeline, Income and projects, and Configs. Old addresses still work, and the charts no longer load a library from the internet.
 
 ## [2.34.0] - 2026-12-23
 

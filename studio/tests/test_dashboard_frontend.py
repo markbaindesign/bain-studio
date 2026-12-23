@@ -1,0 +1,123 @@
+"""The dashboard page: every file it needs is served, and its forecast helpers are right.
+The JavaScript checks need node and are skipped where it is not installed."""
+import importlib.util
+import json
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+DASH = Path(__file__).parent.parent / "dashboard"
+JS = DASH / "static" / "js"
+
+
+def run_js(body):
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    out = subprocess.run(["node", "--input-type=module", "-e", body],
+                         capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+@pytest.fixture
+def client(monkeypatch, tmp_path):
+    pytest.importorskip("flask")
+    (tmp_path / "recurring-transactions.yaml").write_text("recurring: []\n")
+    monkeypatch.setenv("FINANCE_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setenv("GNUCASH_FILE", "/nonexistent")
+    monkeypatch.syspath_prepend(str(DASH))
+    # Imported afresh and dropped again, so other tests load it with their own config.
+    monkeypatch.delitem(sys.modules, "gnucash_parser", raising=False)
+    spec = importlib.util.spec_from_file_location("dashboard_server", DASH / "server.py")
+    server = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(server)
+    yield server.app.test_client()
+    sys.modules.pop("gnucash_parser", None)
+
+
+def test_page_and_every_module_it_needs_are_served(client):
+    page = client.get("/")
+    assert page.status_code == 200
+    wanted = set(re.findall(r'(?:src|href)="(/static/[^"]+)"', page.get_data(as_text=True)))
+    assert "/static/js/app.js" in wanted
+    for module in JS.glob("*.js"):
+        wanted |= {f"/static/js/{n}" for n in re.findall(r"from '\./([^']+)'", module.read_text())}
+    for url in sorted(wanted):
+        assert client.get(url).status_code == 200, url
+    assert client.get("/screen/2").status_code == 200
+
+
+def test_another_website_cannot_move_the_windows(client, monkeypatch):
+    ran = []
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: ran.append(a))
+    assert client.post("/api/windows/split").status_code == 403
+    assert client.post("/api/windows/other", headers={"X-Dashboard": "1"}).status_code == 404
+    assert ran == []
+
+
+def test_windows_go_left_to_right_on_at_most_three_monitors():
+    sys.path.insert(0, str(DASH.parent / "scripts"))
+    import dashboard_screens as s
+    a, b, c, d = [(x, 0, 1920, 1080) for x in (0, 1920, 3840, 5760)]
+    assert s.plan([c, a, b]) == [(1, a), (2, b), (3, c)]
+    assert s.plan([b, a]) == [(1, a), (2, b)]
+    assert len(s.plan([a, b, c, d])) == 3
+
+
+def test_only_the_dashboards_own_windows_are_matched():
+    import dashboard_screens as s
+    assert s.window_name("screen/2") == "localhost__screen_2"
+    assert s.is_dashboard("localhost", "Home | Bain Design", s.window_name())
+    assert not s.is_dashboard("localhost", "Another local app", s.window_name())
+    assert not s.is_dashboard("localhost__screen_1", "Home | Bain Design", s.window_name())
+
+
+def flow_js(dip_after_window=False):
+    return """
+      const iso = n => { const d = new Date(); d.setDate(d.getDate() + n);
+        return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
+      const flow = { window_end: iso(5), base_tiers: ['fixed'], income_sources_missing: [], base: {
+        shortfalls: [{ account: 'Wise:Wise (Business):Wise Business (USD)', date: iso(%d), label: 'Rent', balance: -20 }],
+        accounts: [{ name: 'Wise:Wise (Business):Wise Business (USD)', start: 100, rows: [
+          { date: iso(2), label: 'Fee', amount: 50, balance: 150 }, { date: iso(2), label: 'Rent', amount: -170, balance: -20 }] }] } };
+    """ % (9 if dip_after_window else 2)
+
+
+def test_balances_carry_forward_and_use_the_last_figure_of_a_day():
+    got = run_js(f"import {{ balances }} from '{JS / 'util.js'}'; {flow_js()}"
+                 "console.log(JSON.stringify(balances(flow, 'base')[0]))")
+    assert got["name"] == "Wise USD"
+    assert got["values"] == [100, 100, -20, -20, -20, -20]
+
+
+def test_a_dip_after_the_window_is_not_reported():
+    code = f"import {{ shortfalls }} from '{JS / 'util.js'}'; %s console.log(shortfalls(flow).length)"
+    assert run_js(code % flow_js()) == 1
+    assert run_js(code % flow_js(dip_after_window=True)) == 0
+
+
+def test_timeline_items_never_overlap_or_leave_the_edge():
+    got = run_js(f"import {{ placeChips }} from '{JS / 'cashflow.js'}';"
+                 "const items = [0, 0, 1, 3, 9, 9].map(days => ({ days }));"
+                 "console.log(JSON.stringify(placeChips(items, { left: 100, dayWidth: 30, right: 400, measure: () => 80 })))")
+    assert all(c["x"] >= 0 and c["x"] + c["w"] <= 400 for c in got)
+    for i, a in enumerate(got):
+        for b in got[i + 1:]:
+            assert a["row"] != b["row"] or a["x"] + a["w"] <= b["x"] or b["x"] + b["w"] <= a["x"]
+
+
+def test_urgent_items_come_first_and_a_failed_source_is_named():
+    got = run_js(f"import {{ attention }} from '{JS / 'home.js'}'; {flow_js()}"
+                 "console.log(JSON.stringify(attention({ flow, briefs: [{ status: 'pending', score: 9 }], failed: { kf: 'no snapshot' } })))")
+    assert [i["act"] for i in got] == [True, False, False]
+    assert "Wise USD runs short" in got[0]["title"]
+    assert any(i["title"] == "KF hours did not load" and i["sub"] == "no snapshot" for i in got)
+
+
+def test_job_titles_are_escaped():
+    assert run_js(f"import {{ esc }} from '{JS / 'util.js'}';"
+                  "console.log(JSON.stringify(esc('<img src=x onerror=\"a\">')))") == "&lt;img src=x onerror=&quot;a&quot;&gt;"
