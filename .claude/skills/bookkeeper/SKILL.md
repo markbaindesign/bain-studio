@@ -56,13 +56,20 @@ never list either as a feed to chase or as outstanding work.
    statement files by hand, and never delete the old ones before the import.
 2. **Check the book is closed.** A `.LCK` beside `accounts.gnucash` means GnuCash has
    it open; the tool refuses and is right to. Ask Mark to close it.
-3. **Dry run** each feed with the `import` line step 1 printed. Report the five
-   counts: ready, needs review, possible duplicates, already in book, unbalanced.
+3. **Dry run** each feed with the `import` line step 1 printed. Report the six
+   counts: ready, needs review, possible duplicates, partly booked, already in book,
+   unbalanced.
 4. **Work the possible-duplicates list first.** These are same-amount entries a few
    days either side of one already booked — nearly always the same transaction
    hand-entered on a different date. Check each against the book before assuming it
    is new. Getting this wrong double-counts income. Once confirmed as already
    booked, re-run with `--acknowledge-duplicates` so they are not listed again.
+   **Then the partly booked list:** card payments paid from several balances, with only
+   some of them in the book. Neither `--acknowledge-duplicates` nor `--date-tolerance 0`
+   settles one. Correct the date of a balance booked on another day, and enter each one
+   that is not in the book with `journal`, as in "Partly booked payments"
+   in `/media/data/dev/bain-studio/docs/utilities/bookkeeper.md`, and dry run again: the
+   payment then counts as already in book.
 5. **Work the review queue.** For each unmatched merchant, propose an account **with
    your reasoning**, and ask Mark to confirm in **one batch** — never one question per
    line. State what you inferred from: currency, date, amount, what else was happening

@@ -351,7 +351,8 @@ def run_tidy(rules, process, commit: bool, allow_held: bool) -> int:
         since = booked_from(item)
         counts = process([t for t in transactions(item.keep, rules)
                           if t.date >= since]).counts
-        held = counts["review"] + counts["possible_duplicates"]
+        held = (counts["review"] + counts["possible_duplicates"]
+                + counts["part_booked"])
         unbooked = counts["ready"] + counts["unbalanced"]
         if unbooked or (held and not allow_held):
             print("    NOT TIDIED: since %s, %d to book and %d held for a "

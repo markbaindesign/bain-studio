@@ -99,6 +99,14 @@ class Txn:
     # default rather than an explicit decision about this merchant.
     matched_fallback: str = ""
 
+    # The currency the transaction is booked in, when that is not the currency
+    # of the account that paid: a card purchase in EUR funded from USD.
+    booked_in: str = ""
+
+    # How many of the leading legs are bank accounts. More than one when a
+    # single card payment was funded from several balances.
+    bank_leg_count: int = 1
+
     @property
     def primary(self) -> Optional[Leg]:
         """The bank-account leg — the one whose account is already known."""
@@ -106,8 +114,25 @@ class Txn:
 
     @property
     def currency(self) -> str:
-        """Transaction currency: that of the originating bank leg."""
-        return self.primary.currency if self.primary else ""
+        """Transaction currency: that of the originating bank leg, unless the
+        adapter says the transaction was made in another one."""
+        return self.booked_in or (self.primary.currency if self.primary else "")
+
+    @property
+    def bank_legs(self) -> List[Leg]:
+        """Every leg on an account the money came from or went to."""
+        return self.legs[:self.bank_leg_count]
+
+    def value_of(self, leg: Leg) -> Fraction:
+        """A leg's movement expressed in the transaction currency."""
+        if leg.currency == self.currency or leg.value is None:
+            return leg.amount
+        return leg.value
+
+    @property
+    def bank_total(self) -> Fraction:
+        """What moved across all the bank legs, in the transaction currency."""
+        return sum((self.value_of(leg) for leg in self.bank_legs), Fraction(0))
 
     def signature(self):
         """Key used to recognise this transaction if it is already in the book.
@@ -120,12 +145,12 @@ class Txn:
         return (self.date, p.account, p.amount, p.currency) if p else None
 
     def signatures(self):
-        """The signature on the main date plus one per alternative date."""
-        p = self.primary
-        if not p:
-            return []
-        return [(d, p.account, p.amount, p.currency)
-                for d in [self.date] + list(self.alt_dates)]
+        """Per bank leg, its signature on the main and each alternative date."""
+        return [
+            [(d, leg.account, leg.amount, leg.currency)
+             for d in [self.date] + list(self.alt_dates)]
+            for leg in self.bank_legs
+        ]
 
     def ack_key(self) -> str:
         """Stable identity for the acknowledged-not-new list.

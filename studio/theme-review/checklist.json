@@ -1,5 +1,5 @@
 {
- "version": "1.2.1",
+ "version": "1.3.0",
  "handbook_read": "2026-11-30",
  "about": "The studio's fixed reading of the WordPress.org Theme Handbook, one item per requirement. Reviews use this file, never the live pages. IDs are never renumbered or reused; a retired item keeps its ID with \"retired\": true. Bump version on any change.",
  "sources": {
@@ -2735,6 +2735,26 @@
    "text": "'Tested up to' is the current WordPress version.",
    "applies": "all",
    "how": "Compare 'Tested up to' in style.css, and in the readme when it has one, with the latest major version released on the day of the review, and cite both numbers. Raise an older one as a recommendation, as key reviewers do; it never blocks. A missing or badly written header still fails R9.H6."
+  },
+  {
+   "id": "REC-43",
+   "kind": "recommendation",
+   "origin": "team",
+   "source": "team",
+   "section": "Team",
+   "text": "Every block template outside the template hierarchy is in theme.json customTemplates, with a title and post types.",
+   "applies": "block",
+   "how": "Cite the number of findings in tier2.py's custom-templates result and say what each one is. A template that isn't listed can still show up in the Template menu, where the user has no use for it. The check can't judge a name that starts with a hierarchy prefix: page-wide is also the template of a page with the slug wide, so read those by hand. A template that a plugin loads by its own name is a finding to explain, not to raise. A key reviewer raised it as a recommendation, so it never blocks."
+  },
+  {
+   "id": "REC-44",
+   "kind": "recommendation",
+   "origin": "team",
+   "source": "team",
+   "section": "Team",
+   "text": "Every image, icon and font in the zip is used by the theme.",
+   "applies": "all",
+   "how": "Cite the number of findings in tier2.py's unused-assets result and say what each one is. It lists the files that no PHP, HTML, JSON, CSS or JS file names; the readme and comments don't count, and the screenshot is left out. A file can still be used when code builds its name, as in 'icons/' . $name . '.svg': open the line the finding gives and look for the name being passed. A key reviewer raised it as a recommendation, so it never blocks."
   }
  ]
 }

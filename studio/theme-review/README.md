@@ -105,6 +105,15 @@ whitespace, semicolons, block comments and whole-line `//` comments, and reports
 code is the same. `empty-folders` reads the zip's folder entries, so a zip made without them
 shows no empty folder; its Domain Path check works either way.
 
+Two more results are read by recommendations, not sweeps, so the gate doesn't count them:
+
+- `custom-templates` (REC-43): each `templates/*.html` whose name is not in the template
+  hierarchy and that `theme.json` `customTemplates` doesn't list with `title` and `postTypes`.
+  `page-wide` passes, because it is also the template of a page with the slug `wide`.
+- `unused-assets` (REC-44): images, icons and fonts that no PHP, HTML, JSON, CSS or JS file
+  names, comments and the readme left out. When code builds a path in the file's folder
+  (`'icons/' . $name`), the finding gives that line, because the file may be used after all.
+
 ## Requirement tables - `checklist.py`
 
 ```bash

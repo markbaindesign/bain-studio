@@ -74,7 +74,8 @@ def rules_for(cfg):
 
 
 def process(**counts):
-    base = dict(ready=0, review=0, possible_duplicates=0, unbalanced=0)
+    base = dict(ready=0, review=0, possible_duplicates=0, part_booked=0,
+                unbalanced=0)
     return lambda txns: SimpleNamespace(counts=dict(base, **counts))
 
 
@@ -138,6 +139,7 @@ def test_bbva_export_is_filed_even_after_a_gap(cfg):
     ({"unbalanced": 1}, True, False),
     ({"review": 1}, False, False),
     ({"possible_duplicates": 1}, False, False),
+    ({"part_booked": 1}, False, False),
     ({"review": 1}, True, True),
 ])
 def test_tidy_waits_until_the_current_file_is_booked(cfg, trashed, counts, allow_held, tidied):

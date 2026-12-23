@@ -9,7 +9,7 @@ import os
 import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from fractions import Fraction
 from typing import Dict, List, Optional, Set, Tuple
 
@@ -24,6 +24,17 @@ NS = {
 
 # Account types that represent real money and can therefore anchor an import.
 BANKISH = {"BANK", "CASH", "CREDIT", "ASSET", "LIABILITY"}
+
+
+@dataclass
+class SalesEntry:
+    """A booked transaction that recognises a sale or moves a client deposit."""
+
+    date: date
+    num: str
+    description: str
+    amounts: Set[Tuple]        # (absolute amount, currency) of each sales leg
+    bank_income: Set[Tuple]    # income posted straight from a bank, same shape
 
 
 @dataclass
@@ -52,6 +63,7 @@ class Book:
         # settled it, and exact-date matching would re-post all of those.
         self.by_amount: Dict[Tuple, List] = {}
         self.txn_count = 0
+        self._sales: Optional[List[SalesEntry]] = None
         self._load()
 
     # ------------------------------------------------------------------ load
@@ -196,12 +208,78 @@ class Book:
         out.sort(key=lambda row: (row[0], row[1]))
         return out
 
-    def contains(self, txn) -> bool:
-        """True if a transaction with this signature is already in the book."""
-        return any(sig in self.signatures for sig in txn.signatures())
+    def sales_entries(self) -> List[SalesEntry]:
+        """Every entry that could be an invoice already booked.
 
-    def near_duplicate(self, txn, days: int = 3, claimed=None):
-        """Find a book entry with the same amount within `days` of this one.
+        That is one with an income leg, a Client Deposits leg, or a debit to
+        Accounts Receivable. A payment that only clears a receivable is left
+        out even when it names the invoice: it says the money arrived, not that
+        the sale was booked. Upwork earnings are left out too; the Upwork
+        screen compares invoices with those.
+        """
+        if self._sales is not None:
+            return self._sales
+        root = ET.fromstring(self._read_bytes(self.path))
+        out: List[SalesEntry] = []
+        for txn in root.iter("{%s}transaction" % NS["gnc"]):
+            posted = txn.find("trn:date-posted/ts:date", NS)
+            if posted is None:
+                continue
+            amounts, income = set(), set()
+            has_bank = on_platform = False
+            for split in txn.iter("{%s}split" % NS["trn"]):
+                acc = self.accounts.get(split.find("split:account", NS).text)
+                if acc is None:
+                    continue
+                qty = Fraction(split.find("split:quantity", NS).text)
+                on_platform = on_platform or "Funds Upwork" in acc.path
+                has_bank = has_bank or acc.type == "BANK"
+                if acc.type == "INCOME":
+                    income.add((abs(qty), acc.currency))
+                elif ":Client Deposits" in acc.path or (
+                        ":Accounts Receivable" in acc.path and qty > 0):
+                    amounts.add((abs(qty), acc.currency))
+            if on_platform or not (amounts or income):
+                continue
+            out.append(SalesEntry(
+                date=datetime.strptime(posted.text[:10], "%Y-%m-%d").date(),
+                num=(txn.findtext("trn:num", "", NS) or "").strip(),
+                description=(txn.findtext("trn:description", "", NS) or "").strip(),
+                amounts=amounts | income,
+                bank_income=income if has_bank else set(),
+            ))
+        self._sales = out
+        return out
+
+    def contains(self, txn) -> bool:
+        """True if a transaction with this signature is already in the book.
+
+        A payment funded from several balances is only there if every one of
+        them is: matching the first alone would drop the others unbooked.
+        """
+        found = self._legs_found(txn)
+        return bool(found) and all(found)
+
+    def contains_part(self, txn) -> bool:
+        """True if some, but not all, of the balances that paid are booked."""
+        found = self._legs_found(txn)
+        return any(found) and not all(found)
+
+    def missing_legs(self, txn, days: int = 3, claimed=None) -> list:
+        """The bank legs with no entry in the book on any of their dates, each
+        with the date of a same-amount entry within `days`, or None."""
+        claimed = claimed if claimed is not None else set()
+        return [(leg, self._near_leg(txn, leg, days, claimed))
+                for leg, found in zip(txn.bank_legs, self._legs_found(txn))
+                if not found]
+
+    def _legs_found(self, txn) -> List[bool]:
+        return [any(sig in self.signatures for sig in sigs)
+                for sigs in txn.signatures()]
+
+    def near_legs(self, txn, days: int = 3, claimed=None) -> list:
+        """Per bank leg, the date of a book entry with the same amount within
+        `days` of this one, or None.
 
         Hand-entered transactions are frequently dated a day or two off what the
         bank reports — the day they were typed rather than the day they settled.
@@ -212,11 +290,11 @@ class Book:
         transaction, so N identical amounts in the book can absorb at most N
         incoming rows rather than suppressing every one of them.
         """
-        leg = txn.primary
-        if leg is None:
-            return None
-        key = (leg.account, leg.amount, leg.currency)
         claimed = claimed if claimed is not None else set()
+        return [self._near_leg(txn, leg, days, claimed) for leg in txn.bank_legs]
+
+    def _near_leg(self, txn, leg, days: int, claimed: Set):
+        key = (leg.account, leg.amount, leg.currency)
         mine = [txn.date] + list(txn.alt_dates)
 
         def gap(d):
