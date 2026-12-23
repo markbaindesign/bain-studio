@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **A theme review reports unlisted custom templates and unused assets.** `tier2.py` lists the block templates outside the template hierarchy that `theme.json` doesn't list with a title and post types, and the images, icons and fonts that no code file names. Both are recommendations, REC-43 and REC-44. Checklist 1.3.0 (BSTD-944).
+
 ## [2.34.0] - 2026-12-23
 
 ### Changed
