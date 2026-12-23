@@ -17,6 +17,9 @@ class Result:
     duplicates: List[Txn] = field(default_factory=list)
     unbalanced: List[Txn] = field(default_factory=list)
     possible_duplicates: List[Txn] = field(default_factory=list)
+    # Apart from possible_duplicates because everything in that list can be
+    # acknowledged as already in the book, and part of each of these is not.
+    part_booked: List[Txn] = field(default_factory=list)
 
     @property
     def counts(self) -> Dict[str, int]:
@@ -26,6 +29,7 @@ class Result:
             "duplicates": len(self.duplicates),
             "unbalanced": len(self.unbalanced),
             "possible_duplicates": len(self.possible_duplicates),
+            "part_booked": len(self.part_booked),
         }
 
 
@@ -78,16 +82,24 @@ def run(txns: List[Txn], book: Book, rules: Rules, date_tolerance: int = 3,
         if book.contains_part(txn):
             txn.needs_review = True
             txn.review_reason = (
-                "Only some of the balances that paid this are already in the book"
-            )
-            result.possible_duplicates.append(txn)
+                "Not in the book: %s" % _amounts(book.missing_legs(txn)))
+            result.part_booked.append(txn)
             continue
 
         # Same amount, same account, a day or two apart. Almost always the same
         # transaction hand-entered on a different date — but N identical small
         # fares are genuinely ambiguous, so this is surfaced for a human rather
         # than silently written or silently dropped.
-        near = book.near_duplicate(txn, date_tolerance, claimed)
+        nears = book.near_legs(txn, date_tolerance, claimed)
+        near = next((day for day in nears if day is not None), None)
+        if near is not None and None in nears:
+            # Partly booked as above, but with the booked part on another day.
+            txn.needs_review = True
+            txn.review_reason = "Not in the book: %s. The rest may be, on %s" % (
+                _amounts(leg for leg, day in zip(txn.bank_legs, nears)
+                         if day is None), near)
+            result.part_booked.append(txn)
+            continue
         if near is not None:
             txn.needs_review = True
             shift = (near - txn.date).days
@@ -129,10 +141,13 @@ def summarise(result: Result) -> Dict[str, Dict[str, float]]:
     }
 
 
+def _amounts(legs) -> str:
+    return "; ".join("%.2f %s" % (float(leg.amount), leg.currency) for leg in legs)
+
+
 def _paid(txn: Txn) -> str:
     """What left or reached the bank: one figure per balance involved."""
-    return "; ".join("%.2f %s" % (float(leg.amount), leg.currency)
-                     for leg in txn.bank_legs)
+    return _amounts(txn.bank_legs)
 
 
 def review_sheet(result: Result) -> str:
@@ -141,9 +156,9 @@ def review_sheet(result: Result) -> str:
     counts = result.counts
     lines.append(
         "ready: %d | needs review: %d | possible duplicates: %d | "
-        "already in book: %d | unbalanced: %d"
+        "partly booked: %d | already in book: %d | unbalanced: %d"
         % (counts["ready"], counts["review"], counts["possible_duplicates"],
-           counts["duplicates"], counts["unbalanced"])
+           counts["part_booked"], counts["duplicates"], counts["unbalanced"])
     )
     lines.append("")
 
@@ -161,6 +176,27 @@ def review_sheet(result: Result) -> str:
             lines.append(
                 "| %s | %s | %s | %s |"
                 % (txn.date, txn.description.replace("|", "/"), _paid(txn), already)
+            )
+        lines.append("")
+
+    if result.part_booked:
+        lines += ["## Partly booked — held back", "",
+                  "One card payment, paid from several balances, and only some of "
+                  "them are in the book. `--acknowledge-duplicates` leaves these "
+                  "alone. If the booked part is on another day, first correct its "
+                  "date in GnuCash to the one below; if that entry is a different "
+                  "payment, re-run with `--date-tolerance 0` to write this one "
+                  "instead. Then enter the missing balance's part with `journal`, "
+                  "on the date below, with the Wise account and the missing amount "
+                  "as the first `--leg`. The payment then counts as already in the "
+                  "book.", "",
+                  "| Date | Description | Amount | Missing |",
+                  "|---|---|---|---|"]
+        for txn in result.part_booked:
+            lines.append(
+                "| %s | %s | %s | %s |"
+                % (txn.date, txn.description.replace("|", "/"), _paid(txn),
+                   txn.review_reason)
             )
         lines.append("")
 

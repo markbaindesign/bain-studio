@@ -210,12 +210,18 @@ class Book:
         found = self._legs_found(txn)
         return any(found) and not all(found)
 
+    def missing_legs(self, txn) -> list:
+        """The bank legs with no entry in the book on any of their dates."""
+        return [leg for leg, found in zip(txn.bank_legs, self._legs_found(txn))
+                if not found]
+
     def _legs_found(self, txn) -> List[bool]:
         return [any(sig in self.signatures for sig in sigs)
                 for sigs in txn.signatures()]
 
-    def near_duplicate(self, txn, days: int = 3, claimed=None):
-        """Find a book entry with the same amount within `days` of this one.
+    def near_legs(self, txn, days: int = 3, claimed=None) -> list:
+        """Per bank leg, the date of a book entry with the same amount within
+        `days` of this one, or None.
 
         Hand-entered transactions are frequently dated a day or two off what the
         bank reports — the day they were typed rather than the day they settled.
@@ -225,16 +231,9 @@ class Book:
         `claimed` is a set of (key, date) already attributed to another incoming
         transaction, so N identical amounts in the book can absorb at most N
         incoming rows rather than suppressing every one of them.
-
-        A payment funded from several balances is near a booked one if any of
-        its bank legs is.
         """
         claimed = claimed if claimed is not None else set()
-        for leg in txn.bank_legs:
-            near = self._near_leg(txn, leg, days, claimed)
-            if near is not None:
-                return near
-        return None
+        return [self._near_leg(txn, leg, days, claimed) for leg in txn.bank_legs]
 
     def _near_leg(self, txn, leg, days: int, claimed: Set):
         key = (leg.account, leg.amount, leg.currency)

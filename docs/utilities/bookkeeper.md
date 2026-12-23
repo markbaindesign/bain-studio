@@ -38,7 +38,7 @@ python3 -m studio.bookkeeper pull   --source wise --from 2026-08-05 --commit
 | `--file` | CSV to import (required for every source but `wise`) |
 | `--from` / `--to` | Date range. Windows an API pull, and filters the rows of an `import` file (a whole-history export is otherwise read in full) |
 | `--profile` | `business` or `personal`; both if omitted. Warns when the other choice would match far more rows already in the book (see Wise profile below) |
-| `--acknowledge-duplicates` | Record this run's possible duplicates as already in the book, so they stop being listed |
+| `--acknowledge-duplicates` | Record this run's possible duplicates as already in the book, so they stop being listed. Never records a partly booked payment |
 | `--type` | `accounts`: filter by type, comma-separated |
 | `--replace` | `add-rule`: overwrite an existing rule of the same scope |
 | `--account` | Override the target account path |
@@ -127,7 +127,7 @@ source adapter -> normalise -> dedupe -> resolve accounts -> categorise -> verif
   with the same ID; they become one transaction. A 1,649.00 EUR purchase paid from USD and
   GBP is one 1,649.00 EUR expense, a USD and a GBP bank leg, and a Bank Fees split in each of
   those currencies. If only some of those balances are already in the book, the payment is
-  held as a possible duplicate. Transfers out are not affected.
+  held as [partly booked](#partly-booked-payments). Transfers out are not affected.
 - **Account resolution.** The book keeps per-currency leaves
   (`Expenses:Bank Fees:Bank Fees (USD)`). Rules name a *family* and the currency picks the
   leaf. No leaf in the needed currency means the line is held, never posted to a mismatched
@@ -313,6 +313,30 @@ being permanent noise:
   counted as already in the book. It is deliberately not automatic for Wise: a one-day
   gap is flagged in the reason as typical of UTC vs local dates, but auto-suppressing it
   would absorb genuinely new identical fares.
+
+### Partly booked payments
+
+A card payment paid from several balances, with only some of them in the book, is listed
+under its own heading, naming the balance that is missing. `--acknowledge-duplicates`
+never records one: the payment would count as already in the book and the missing balance
+would never be booked. To settle it:
+
+1. If the booked part is on another day, correct its date in GnuCash to the date on the
+   sheet. If that entry is a different payment, re-run with `--date-tolerance 0` instead,
+   which writes this one. The flag does nothing when the booked part has the same date.
+2. Enter the missing balance's part with `journal`, on the date on the sheet. The first
+   `--leg` must be the Wise account with the missing amount as listed (it includes the
+   fee), because the next import matches on that leg. A leg in another currency takes a
+   fourth field, its value in the first leg's currency:
+
+```bash
+python3 -m studio.bookkeeper journal --date 2026-09-01 --description "Example shop" \
+    --leg "Assets:Wise Business (GBP)|-646.10|GBP" \
+    --leg "Expenses:Bank Fees|2.12|GBP" \
+    --leg "Expenses:Software|750.95|EUR|643.98"
+```
+
+Add `--commit` to write it. The payment then counts as already in the book.
 
 ### Wise profile
 

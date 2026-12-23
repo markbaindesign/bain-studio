@@ -1079,10 +1079,89 @@ def test_split_payment_partly_booked_is_held(book_path, book, rules, booked):
     commit(book_path, run(half, book, rules).ready, book)
     result = run(_parse(_split_payment()), Book(book_path), rules)
     assert result.counts["ready"] == result.counts["duplicates"] == 0
-    assert result.counts["possible_duplicates"] == 1
+    assert result.counts["possible_duplicates"] == 0
+    assert result.counts["part_booked"] == 1
     sheet = review_sheet(result)
     assert "-1034.31 USD; -646.10 GBP" in sheet
-    assert "Only some of the balances" in sheet
+    missing = ["-646.10 GBP", "-1034.31 USD"][booked]
+    assert "| Not in the book: %s |" % missing in sheet
+    assert "## Partly booked" in sheet and "`journal`" in sheet
+    assert "## Possible duplicates" not in sheet
+
+
+@pytest.fixture
+def cli(tmp_path, book_path, monkeypatch):
+    """Run the real command against the test book, rules and acknowledged list."""
+    import csv
+    import yaml
+    from studio.bookkeeper import cli as module
+    monkeypatch.setattr(module, "_load_env", lambda: None)
+    monkeypatch.setattr(module.wise, "account_map", lambda rules: WISE_ACCOUNTS)
+    monkeypatch.setenv("BOOKKEEPER_ACK", str(tmp_path / "ack.yaml"))
+    rules_path = tmp_path / "rules.yaml"
+    rules_path.write_text(yaml.safe_dump({"rules": [
+        {"match": "anthropic", "account": "Expenses:Software"}]}))
+
+    def call(*args, rows=None):
+        args = list(args) + ["--book", book_path, "--rules", str(rules_path)]
+        if rows is not None:
+            path = tmp_path / "wise.csv"
+            with open(path, "w", newline="") as fh:
+                writer = csv.DictWriter(fh, fieldnames=list(rows[0]))
+                writer.writeheader()
+                writer.writerows(rows)
+            args = ["import", "--source", "wise-csv", "--profile", "business",
+                    "--file", str(path)] + args
+        assert module.main(args) == 0
+    return call
+
+
+def test_acknowledging_duplicates_leaves_a_partly_booked_payment_held(
+        tmp_path, book_path, book, rules, cli, capsys):
+    """Once acknowledged, its missing balance would never be booked."""
+    from studio.bookkeeper import ack
+    ordinary = _card(9, "4.65", "USD", "0.01", "4.65", "USD")
+    commit(book_path, run(_parse([_split_payment()[0], ordinary]), book,
+                          rules).ready, book)
+    rows = _split_payment() + [
+        dict(ordinary, **{"Finished on": "2026-09-02 01:00:00"})]
+
+    cli("--acknowledge-duplicates", rows=rows)
+    key, = ack.load(str(tmp_path / "ack.yaml"))
+    assert "CARD_TRANSACTION-9" in key
+
+    capsys.readouterr()
+    cli(rows=rows)
+    assert "possible duplicates: 0 | partly booked: 1 | already in book: 1" \
+        in capsys.readouterr().out
+
+
+def test_journal_entry_for_the_missing_balance_settles_the_payment(
+        book_path, book, rules, cli, capsys):
+    """What the review sheet tells the user to do has to work."""
+    commit(book_path, run(_parse(_split_payment()[:1]), book, rules).ready, book)
+    cli("journal", "--date", "2026-09-01", "--description", "Anthropic",
+        "--leg", "Assets:Wise Business (GBP)|-646.10|GBP",
+        "--leg", "Expenses:Bank Fees|2.12|GBP",
+        "--leg", "Expenses:Software|750.95|EUR|643.98", "--commit")
+    after = Book(book_path)
+    assert after.balance("Expenses:Software:Software (EUR)") == 1649
+    assert after.balance("Assets:Wise Business (GBP)") == to_fraction("-646.10")
+    capsys.readouterr()
+    cli(rows=_split_payment())
+    assert "partly booked: 0 | already in book: 1" in capsys.readouterr().out
+
+
+def test_split_payment_partly_booked_on_another_day_is_not_a_possible_duplicate(
+        book_path, book, rules):
+    commit(book_path, run(_parse(_split_payment()[:1]), book, rules).ready, book)
+    later = [dict(row, **{"Finished on": "2026-09-02 01:00:00"})
+             for row in _split_payment()]
+    result = run(_parse(later), Book(book_path), rules)
+    assert result.possible_duplicates == []
+    txn, = result.part_booked
+    assert txn.review_reason == (
+        "Not in the book: -646.10 GBP. The rest may be, on 2026-09-01")
 
 
 def test_split_payment_near_a_booked_one_is_held(book_path, book, rules):

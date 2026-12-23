@@ -144,7 +144,8 @@ def main(argv=None):
                         help="add-rule: overwrite an existing rule of the same scope")
     parser.add_argument("--acknowledge-duplicates", action="store_true",
                         help="record every possible duplicate in this run as "
-                             "already in the book, so it stops being listed")
+                             "already in the book, so it stops being listed "
+                             "(never a partly booked payment)")
     parser.add_argument("--match", help="add-rule: merchant substring to match")
     parser.add_argument("--note", help="add-rule: comment to record above the rule")
     parser.add_argument("--direction", choices=["in", "out"],
@@ -296,6 +297,7 @@ def main(argv=None):
     counts = result.counts
     print("  ready: %(ready)d | needs review: %(review)d | "
           "possible duplicates: %(possible_duplicates)d | "
+          "partly booked: %(part_booked)d | "
           "already in book: %(duplicates)d | unbalanced: %(unbalanced)d" % counts)
 
     sheet = review_sheet(result)
