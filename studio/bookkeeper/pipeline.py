@@ -8,6 +8,7 @@ from typing import Dict, List
 from .book import Book
 from .categorise import Rules, categorise, resolve_account
 from .model import Txn
+from .sources import harvest
 
 
 @dataclass
@@ -34,6 +35,7 @@ def run(txns: List[Txn], book: Book, rules: Rules, date_tolerance: int = 3,
     """Sort incoming transactions into ready / review / duplicate / unbalanced."""
     result = Result()
     claimed = set()
+    claimed_sales = set()
     acknowledged = acknowledged or set()
 
     for txn in sorted(txns, key=lambda t: (t.date, t.description)):
@@ -72,6 +74,20 @@ def run(txns: List[Txn], book: Book, rules: Rules, date_tolerance: int = 3,
         if txn.ack_key() in acknowledged:
             result.duplicates.append(txn)
             continue
+
+        # An invoice may be in the book on another date or against another
+        # account: a retainer draw comes out of Client Deposits and never
+        # touches the receivable this leads with, so neither the signature nor
+        # the near-duplicate test can see it. A date tolerance of 0 releases
+        # only the matches made without an invoice number.
+        if txn.source == "harvest":
+            booked = harvest.find_booked(txn, book.sales_entries(), claimed_sales,
+                                         match_unnumbered=date_tolerance > 0)
+            if booked:
+                txn.needs_review = True
+                txn.review_reason = "Possible duplicate: " + booked
+                result.possible_duplicates.append(txn)
+                continue
 
         # Same amount, same account, a day or two apart. Almost always the same
         # transaction hand-entered on a different date — but N identical small
@@ -133,16 +149,19 @@ def review_sheet(result: Result) -> str:
 
     if result.possible_duplicates:
         lines += ["## Possible duplicates — held back", "",
-                  "Same amount and account already in the book a few days either side. "
+                  "Same amount and account already in the book a few days either side, "
+                  "or an invoice already booked on another date or account. "
                   "Usually the same transaction entered by hand on a different date. "
                   "Confirm each one. If it is already in the book, re-run with "
                   "`--acknowledge-duplicates` to stop it being listed again; if it "
-                  "is genuinely new, re-run with `--date-tolerance 0` to write it.", "",
+                  "is genuinely new, re-run with `--date-tolerance 0` to write it "
+                  "(an invoice whose number is in the book stays held).", "",
                   "| Date | Description | Amount | Already in book |",
                   "|---|---|---|---|"]
         for txn in result.possible_duplicates:
             leg = txn.primary
-            already = txn.review_reason.replace("Possible duplicate: same amount already in the book on ", "")
+            already = txn.review_reason.replace("Possible duplicate: ", "").replace(
+                "same amount already in the book on ", "").replace("|", "/")
             lines.append(
                 "| %s | %s | %.2f %s | %s |"
                 % (txn.date, txn.description.replace("|", "/"), float(leg.amount),

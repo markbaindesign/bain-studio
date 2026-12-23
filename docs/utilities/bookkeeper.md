@@ -45,7 +45,7 @@ python3 -m studio.bookkeeper pull   --source wise --from 2026-08-05 --commit
 | `--rules` | Rules file (defaults to `FINANCE_CONFIG_DIR/bookkeeper-rules.yaml`) |
 | `--book` | Book path (defaults to `GNUCASH_FILE`) |
 | `--out` | Write the review sheet to a file instead of stdout |
-| `--date-tolerance` | Days either side to treat a same-amount entry as a possible duplicate (default 3; 0 = exact dates only) |
+| `--date-tolerance` | Days either side to treat a same-amount entry as a possible duplicate (default 3; 0 = exact dates only, though a Harvest invoice whose number is in the book stays held) |
 | `--allow-held` | `tidy-statements`: tidy although some lines are still held for a decision |
 | `--commit` | Actually write, or move the files. **Dry run is the default.** |
 
@@ -253,6 +253,24 @@ pre-tax subtotal, `Cr IVA Repercutido`); with no tax, two. The subtotal is deriv
 `amount - tax - tax2`, so it holds whatever signs Harvest reports. A positive second tax
 is held for review rather than booked as a retention. Only EUR has `IVA Repercutido` and
 `IRPF Retenido` leaves, so a taxed non-EUR invoice is held back until they exist.
+
+**Invoices already booked in another form are held.** A retainer draw comes out of
+`Client Deposits`, and a hand entry may carry a different date, so neither matches the
+invoice on date and account. The Harvest import therefore also compares each invoice with
+every entry that has an income leg, a `Client Deposits` leg or a debit to Accounts
+Receivable, and lists it under possible duplicates when:
+
+- the entry carries the invoice number, in its Num field or its description, whatever the
+  date, account or amount. `--date-tolerance 0` does not release these; or
+- the entry has no invoice number, shares a word of the client's name, is within 60 days
+  of the issue date, and has the same amount (total or pre-tax). Income booked straight
+  from the bank may be up to 10 short, for a transfer fee that was never split out.
+  `--date-tolerance 0` releases these.
+
+A payment that only clears a receivable never holds its invoice this way, even when it
+names it: that invoice still has to be raised. An unnumbered entry that names neither the
+invoice nor the client is not recognised, so put the invoice number in the Num field of a
+hand entry. `--acknowledge-duplicates` stops the held ones being listed again.
 
 ### Upwork-billed work: the Upwork import records the income
 

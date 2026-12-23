@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **One task can be synced, or changed, without reading its whole project.** `sync.py --task PSK-230,PSK-152` syncs only those tasks. `--update-task` now also sets the due date, assignee, section, followers and any custom field that can be set, and updates the mirror block at once so the next sync does not undo it. `--comment`, `--update-task` and `--create-subtask` take a local ID or URL as well as a GID. Two commands on one `sync.py` line, or a command given an empty value, are now refused (BSTD-948, BSTD-813).
 - **A recurring bill can fall on the last working day, or on several dates a year.** `recurring-transactions.yaml` takes `day_rule: last_working_day`, and an annual entry takes a `dates` list, with each charge counted towards one date only (BSTD-778).
 - **A forecast bill carries its own currency and flags a price change.** `accounts.json` has the amount really charged beside the EUR figure, and a flag when it is over 10% from the three bills before it (BSTD-778).
 
