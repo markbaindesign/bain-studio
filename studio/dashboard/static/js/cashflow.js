@@ -81,6 +81,9 @@ function verdict(flow, scenario) {
   return `${rows}<p style="margin-top:8px">${note}</p>${missing}<p class="small mute" style="margin-top:12px">BBVA and Wise EUR are topped up from Wise USD on the day. You make the BBVA transfer; Wise converts to EUR by itself.</p>`;
 }
 
+// The server's note: the amount in its own currency, a changed price, or nothing.
+export const noted = r => esc(r.label) + (r.note ? `<small>${esc(r.note[0].toUpperCase() + r.note.slice(1))}</small>` : '');
+
 function render(el, { fin, flow, fx }, params) {
   const scenario = params.scenario === 'all' ? 'all' : 'base', sc = flow[scenario];
   const accts = balances(flow, scenario), total = sumSeries(accts), upcoming = fin.gnucash.upcoming;
@@ -97,8 +100,8 @@ function render(el, { fin, flow, fx }, params) {
       ${tiers.map(t => `<tr><td><span class="tag ${TAG[t]}">${TIERS[t]}</span></td><td>${t === 'expected' || flow.base_tiers.includes(t) ? 'Base' : 'Upside only'}</td><td class="num">${eur(flow.income_by_tier[t], 2)}</td></tr>`).join('') || '<tr><td colspan="3" class="mute">No income expected</td></tr>'}</tbody></table></div></section>
     <section><h2>Every movement, by account</h2>${accts.map((a, i) => `<details id="acct-${esc(a.name.replace(/\W/g, '-'))}"><summary>${esc(a.name)}<span>${eur(a.start, 2)} now</span><span>${eur(a.values.at(-1), 2)} at the end</span></summary><div class="scroll"><table>
       <thead><tr><th>Date</th><th>What</th><th>Kind</th><th class="num">Amount</th><th class="num">Balance</th></tr></thead><tbody>
-      ${a.rows.map(r => `<tr class="${r.shortfall ? 'short' : ''}"><td>${shortDate(r.date)}</td><td>${esc(r.label)}</td><td>${esc((r.amount > 0 && TIERS[r.type]) || KIND[r.type] || r.type)}</td><td class="num ${r.amount > 0 ? 'good' : ''}">${signed(r.amount, 2)}</td><td class="num ${r.balance < -.005 ? 'bad' : ''}">${eur(r.balance, 2)}${r.shortfall ? ', first dip' : ''}</td></tr>`).join('')}</tbody></table></div></details>`).join('')}</section>
-    ${sc.unassigned.length ? `<section><h2>No account set</h2><table><thead><tr><th>Date</th><th>What</th><th>Kind</th><th class="num">Amount</th></tr></thead><tbody>${sc.unassigned.map(u => `<tr><td>${shortDate(u.date)}</td><td>${esc(u.label)}</td><td>${esc(TIERS[u.type] || KIND[u.type] || u.type)}</td><td class="num">${eur(u.amount, 2)}</td></tr>`).join('')}</tbody></table></section>` : ''}
+      ${a.rows.map(r => `<tr class="${r.shortfall ? 'short' : ''}"><td>${shortDate(r.date)}</td><td>${noted(r)}</td><td>${esc((r.amount > 0 && TIERS[r.type]) || KIND[r.type] || r.type)}</td><td class="num ${r.amount > 0 ? 'good' : ''}">${signed(r.amount, 2)}</td><td class="num ${r.balance < -.005 ? 'bad' : ''}">${eur(r.balance, 2)}${r.shortfall ? ', first dip' : ''}</td></tr>`).join('')}</tbody></table></div></details>`).join('')}</section>
+    ${sc.unassigned.length ? `<section><h2>No account set</h2><table><thead><tr><th>Date</th><th>What</th><th>Kind</th><th class="num">Amount</th></tr></thead><tbody>${sc.unassigned.map(u => `<tr><td>${shortDate(u.date)}</td><td>${noted(u)}</td><td>${esc(TIERS[u.type] || KIND[u.type] || u.type)}</td><td class="num">${eur(u.amount, 2)}</td></tr>`).join('')}</tbody></table></section>` : ''}
     ${fxNote(fx)}`;
   if (total.length) timeline(el.querySelector('#timeline'), upcoming, total, flow, scenario);
 }

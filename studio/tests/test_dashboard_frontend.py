@@ -149,3 +149,12 @@ def test_pipeline_shows_win_rate_and_what_is_in_play():
     assert "25% win rate" in out[0]
     assert "2 scored 8 or more, 1 sent, 1 nudged" in out[0]
     assert out[1] == "2026-01-02T10:00:00"
+
+
+def test_a_movement_shows_its_currency_and_price_change_only_when_there_is_one():
+    out = run_js(f"""
+      import {{ noted }} from '{JS / "cashflow.js"}';
+      console.log(JSON.stringify([noted({{ label: 'Bill', note: 'USD 48.35, price changed +12%' }}),
+        noted({{ label: 'Bill', note: 'price changed -5% <b>' }}), noted({{ label: 'Bill', note: '' }}), noted({{ label: 'Bill' }})]));""")
+    assert out == ["Bill<small>USD 48.35, price changed +12%</small>",
+                   "Bill<small>Price changed -5% &lt;b&gt;</small>", "Bill", "Bill"]

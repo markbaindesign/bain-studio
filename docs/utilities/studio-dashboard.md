@@ -32,7 +32,7 @@ screen. Addresses from before the redesign (`#highlights`, `#finance/overview`) 
 |---|---|---|---|
 | **Home** `#home` | | every source below, plus `/api/claude` | Available cash, the combined forecast with its first shortfall marked, account cards, what needs attention, what is coming up, and this month so far |
 | **Money** `#finance` | Accounts | `/api/data`, `/api/cashflow` | Each account's forecast on one chart (30 or 90 days), now / in 30 days / lowest, the next 30 days in and out, and every other balance |
-| | Cashflow | `/api/data`, `/api/cashflow` | A 40-day timeline of money in and out, which accounts run short and when, expected income by kind, and every movement by account |
+| | Cashflow | `/api/data`, `/api/cashflow` | A 40-day timeline of money in and out, which accounts run short and when, expected income by kind, and every movement by account, with its own-currency amount and any price change |
 | | Income and projects | `/api/data` | Open invoices, work left to invoice, income and outgoings against break-even, active projects, spending by category |
 | | Configs | `/api/configs` | Every `FINANCE_CONFIG_DIR/*.yaml` file as tables, in the file's own key order. Read-only: edit the YAML to change anything |
 | **KF hours** `#kf` | | `/api/kf`, the `harvest_kf_collector` snapshot | Hours left this month and this year, and each month against its target |
