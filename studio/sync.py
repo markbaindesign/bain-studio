@@ -20,6 +20,9 @@ Projects registry: studio/projects.json (gitignored — copy from projects.examp
 Usage:
     python sync.py                                          # sync all discovered projects
     python sync.py --project MCF                            # sync one project by prefix
+    python sync.py --task PSK-230,PSK-152                   # sync only these tasks
+    python sync.py --update-task --task-gid PSK-230 --task-due 2027-01-15
+                                                            # set fields on one existing task
     python sync.py --dry-run                                # preview only, no writes or Asana mutations
     python sync.py --create --name "Client" --prefix CLI --path /path/to/project
                                                             # scaffold a new project from template
@@ -1222,26 +1225,29 @@ def ensure_last_synced_field(proj: ProjectConfig, state: dict) -> str:
 # Task fetching
 # ---------------------------------------------------------------------------
 
+TASK_OPT_FIELDS = (
+    "gid,name,notes,due_on,due_at,start_on,completed,created_at,modified_at,permalink_url,"
+    "assignee.gid,assignee.name,assignee_status,"
+    "custom_fields.gid,custom_fields.name,custom_fields.type,custom_fields.resource_subtype,"
+    "custom_fields.text_value,custom_fields.number_value,custom_fields.date_value,"
+    "custom_fields.display_value,"
+    "custom_fields.enum_value.name,custom_fields.enum_value.gid,"
+    "custom_fields.enum_options.gid,custom_fields.enum_options.name,"
+    "custom_fields.multi_enum_values.gid,custom_fields.multi_enum_values.name,"
+    "memberships.section.name,memberships.section.gid,memberships.project.gid,"
+    "tags.gid,tags.name,"
+    "followers.gid,followers.name,"
+    "dependencies.gid,dependencies.name,"
+    "dependents.gid,dependents.name"
+)
+
+
 def fetch_tasks(proj: ProjectConfig, field_gid: str) -> list:
     log.info(f"  [{proj.prefix}] Fetching tasks from Asana...")
     thirty_days_ago = (date.today() - timedelta(days=30)).isoformat()
     params = {
         "completed_since": thirty_days_ago,
-        "opt_fields": (
-            "gid,name,notes,due_on,due_at,start_on,completed,created_at,modified_at,permalink_url,"
-            "assignee.gid,assignee.name,assignee_status,"
-            "custom_fields.gid,custom_fields.name,custom_fields.type,custom_fields.resource_subtype,"
-            "custom_fields.text_value,custom_fields.number_value,custom_fields.date_value,"
-            "custom_fields.display_value,"
-            "custom_fields.enum_value.name,custom_fields.enum_value.gid,"
-            "custom_fields.enum_options.gid,custom_fields.enum_options.name,"
-            "custom_fields.multi_enum_values.gid,custom_fields.multi_enum_values.name,"
-            "memberships.section.name,memberships.section.gid,memberships.project.gid,"
-            "tags.gid,tags.name,"
-            "followers.gid,followers.name,"
-            "dependencies.gid,dependencies.name,"
-            "dependents.gid,dependents.name"
-        ),
+        "opt_fields": TASK_OPT_FIELDS,
         "limit": 100,
     }
     # Follow next_page. A single page holds at most `limit` tasks, so a project
@@ -1263,24 +1269,45 @@ def fetch_tasks(proj: ProjectConfig, field_gid: str) -> list:
                     "the project may have more")
     tasks = [t for t in data if not _is_junk(t)]
     for t in tasks:
-        t["_local_id"] = None
-        t["_section"]  = None
-        t["_section_gid"] = None
-        t["_priority"] = None
-        t["_looper_status"] = None
-        for cf in t.get("custom_fields", []):
-            if cf.get("gid") == field_gid:
-                t["_local_id"] = cf.get("text_value") or None
-            if cf.get("gid") == PRIORITY_FIELD_GID:
-                t["_priority"] = (cf.get("enum_value") or {}).get("name") or None
-            if LOOPER_STATUS_FIELD_GID and cf.get("gid") == LOOPER_STATUS_FIELD_GID:
-                t["_looper_status"] = (cf.get("enum_value") or {}).get("name") or None
-        for m in t.get("memberships", []):
-            if (m.get("project") or {}).get("gid") == proj.gid:
-                sec = m.get("section") or {}
-                t["_section"]     = sec.get("name")
-                t["_section_gid"] = sec.get("gid")
-                break
+        _annotate_task(t, proj, field_gid)
+    return tasks
+
+
+def _annotate_task(t: dict, proj: ProjectConfig, field_gid: str) -> dict:
+    """Add the underscore keys the mirror is built from: they depend on the project."""
+    t["_local_id"] = None
+    t["_section"]  = None
+    t["_section_gid"] = None
+    t["_priority"] = None
+    t["_looper_status"] = None
+    for cf in t.get("custom_fields", []):
+        if cf.get("gid") == field_gid:
+            t["_local_id"] = cf.get("text_value") or None
+        if cf.get("gid") == PRIORITY_FIELD_GID:
+            t["_priority"] = (cf.get("enum_value") or {}).get("name") or None
+        if LOOPER_STATUS_FIELD_GID and cf.get("gid") == LOOPER_STATUS_FIELD_GID:
+            t["_looper_status"] = (cf.get("enum_value") or {}).get("name") or None
+    for m in t.get("memberships", []):
+        if (m.get("project") or {}).get("gid") == proj.gid:
+            sec = m.get("section") or {}
+            t["_section"]     = sec.get("name")
+            t["_section_gid"] = sec.get("gid")
+            break
+    return t
+
+
+def _in_project(t: dict, proj: ProjectConfig) -> bool:
+    return any((m.get("project") or {}).get("gid") == proj.gid for m in t.get("memberships") or [])
+
+
+def fetch_chosen_tasks(proj: ProjectConfig, field_gid: str, gids: list) -> list:
+    """The named tasks in the shape fetch_tasks returns, one read each."""
+    tasks = []
+    for gid in gids:
+        t = _get(f"/tasks/{gid}", {"opt_fields": TASK_OPT_FIELDS})["data"]
+        if not _in_project(t, proj):
+            raise ValueError(f"task {gid} is not in {proj.prefix}")
+        tasks.append(_annotate_task(t, proj, field_gid))
     return tasks
 
 
@@ -1890,6 +1917,64 @@ def build_mirror(proj: ProjectConfig, tasks: list, carried: dict, gid_to_lid: di
             lines += _task_lines(t, carried, gid_to_lid)
 
     return "\n".join(lines)
+
+
+# The first three lines of every block. Matched together, because a description
+# may hold a "### " heading of its own.
+BLOCK_HEAD_RE = re.compile(r"^### .*\n- \*\*Local ID:\*\* .*\n- \*\*Asana ID:\*\* (\d+)[ \t]*$", re.M)
+DONE_HEAD_RE  = re.compile(r"^## DONE\n+(?=### |## |\Z)", re.M)
+URL_LINE_RE   = re.compile(r"^- \*\*URL:\*\*.*$", re.M)
+SECTION_RE    = re.compile(r"^## ", re.M)
+
+
+def _mirror_spans(text: str) -> dict:
+    """{task gid: (start, end)} of each block, from its heading to its URL line."""
+    heads, spans = list(BLOCK_HEAD_RE.finditer(text)), {}
+    for i, m in enumerate(heads):
+        limit = heads[i + 1].start() if i + 1 < len(heads) else len(text)
+        urls = list(URL_LINE_RE.finditer(text, m.end(), limit))
+        if urls:
+            end = urls[-1].end()
+        else:   # a hand-made block: stop at the next section heading
+            nxt = SECTION_RE.search(text, m.end(), limit)
+            end = m.start() + len(text[m.start():nxt.start() if nxt else limit].rstrip())
+        spans.setdefault(m.group(1), (m.start(), end))
+    return spans
+
+
+def splice_mirror(text: str, blocks: list) -> str:
+    """The mirror text with only the given blocks rewritten: [(gid, completed, block)].
+
+    A block keeps its place unless the task was completed or reopened since, in
+    which case it moves across the "## DONE" heading. A new one is added at the
+    end of the active tasks, or first under DONE. Everything else is untouched.
+    """
+    for gid, completed, block in blocks:
+        block = block.rstrip("\n")
+        span = _mirror_spans(text).get(gid)
+        done = list(DONE_HEAD_RE.finditer(text))
+        done_at = done[-1].start() if done else len(text)
+        if span and (span[0] > done_at) == bool(completed):
+            text = text[:span[0]] + block + text[span[1]:]
+            continue
+        if span:
+            text = text[:span[0]] + text[span[1]:].lstrip("\n")
+        done = list(DONE_HEAD_RE.finditer(text))
+        done_at = done[-1].start() if done else len(text)
+        if completed and done:
+            at = done[-1].end()
+            text = text[:at] + block + "\n\n" + text[at:]
+            continue
+        # After the last active block, else under the project heading.
+        ends = [e for b, e in _mirror_spans(text).values() if b < done_at]
+        if ends:
+            at = max(ends)
+        else:
+            m = re.search(r"^## (?!DONE$).*$", text, re.M)
+            at = m.end() if m else len(text.rstrip())
+        head = "\n\n\n## DONE\n\n" if completed else "\n\n"
+        text = text[:at] + head + block + "\n\n" + text[at:].lstrip("\n")
+    return text
 
 
 def priorities_table(tasks: list) -> str:
@@ -2512,7 +2597,31 @@ def warn_discarded_edits(prefix: str, pulled_over: dict, written: dict) -> list:
 FETCH_SKEW_S = 30
 
 
-def sync_project(proj: ProjectConfig, dry_run=False) -> bool:
+# asana-ids.json maps keyed by task GID.
+PER_TASK_STATE = ("tasks", "last_sync_times", "mirror_snapshot", "posted_progress",
+                  "progress_stories", "progress_where_stories")
+
+
+def save_task_state(proj: ProjectConfig, state: dict, gids, dry_run=False):
+    """Save only the given tasks' entries, over whatever the file holds now.
+
+    A single-task run may overlap the hourly sync. Saving the state it loaded at
+    the start would put every other task back to what it was then.
+    """
+    if dry_run:
+        return
+    now = load_ids(proj)
+    for key in PER_TASK_STATE:
+        for gid in gids:
+            if gid in (state.get(key) or {}):
+                now.setdefault(key, {})[gid] = state[key][gid]
+    now["next_seq"] = max(now.get("next_seq", 1), state.get("next_seq", 1))
+    save_ids(proj, now)
+
+
+def sync_project(proj: ProjectConfig, dry_run=False, only: list = None) -> bool:
+    """Sync a project, or with `only` (task GIDs) just those tasks: the same
+    rules, but nothing else is read, pushed or rewritten."""
     log.info(f"\n[{proj.prefix}] {proj.name}")
     log.info(f"  Path: {proj.root}")
     log.info(f"  GID:  {proj.gid}")
@@ -2531,8 +2640,14 @@ def sync_project(proj: ProjectConfig, dry_run=False) -> bool:
         # mirror value back over it: KF-WEB-1302/1303, 2026-12-01, where Mark's
         # due dates and a tag were reverted an hour after he set them.
         fetched_at = (datetime.utcnow() - timedelta(seconds=FETCH_SKEW_S)).strftime("%Y-%m-%dT%H:%M:%S")
-        tasks = fetch_tasks(proj, field_gid)
-        log.info(f"  {len(tasks)} task(s) in project.")
+        if only:
+            if not proj.mirror_file.exists():
+                raise ValueError(f"no mirror yet; run: sync.py --project {proj.prefix}")
+            tasks = fetch_chosen_tasks(proj, field_gid, only)
+            log.info(f"  {len(tasks)} task(s) chosen.")
+        else:
+            tasks = fetch_tasks(proj, field_gid)
+            log.info(f"  {len(tasks)} task(s) in project.")
         for t in tasks:
             stories = fetch_stories(t["gid"])
             t["_comments"] = human_comments(stories)
@@ -2542,13 +2657,16 @@ def sync_project(proj: ProjectConfig, dry_run=False) -> bool:
         prev_gids    = parse_existing_task_gids(proj)
         curr_gids    = {t["gid"] for t in tasks}
         new_gids     = curr_gids - prev_gids
-        removed_gids = prev_gids - curr_gids
+        removed_gids = set() if only else prev_gids - curr_gids
 
         carried  = parse_existing_mirror(proj)
         sections = fetch_sections(proj)
         log.info(f"  [{proj.prefix}] Sections: {list(sections.keys())}")
 
-        state      = assign_ids(proj, tasks, state, field_gid, dry_run, prefix_owners=prefix_owners())
+        # A chosen task whose ID is already settled needs no pass over the project's IDs.
+        if not only or any(not t["_local_id"] or state["tasks"].get(t["gid"]) != t["_local_id"]
+                           for t in tasks):
+            state = assign_ids(proj, tasks, state, field_gid, dry_run, prefix_owners=prefix_owners())
         gid_to_lid = state.get("tasks", {})
         # Last Synced is stamped near the end of the run, and only on tasks we
         # actually wrote to — see the stamping block after the comment loop.
@@ -2649,8 +2767,7 @@ def sync_project(proj: ProjectConfig, dry_run=False) -> bool:
         # Skip the batch rather than spam every task with the same comment.
         progress_texts = [
             (prev or {}).get("progress", "")
-            for t in tasks
-            for prev in [carried.get(t["gid"])]
+            for prev in (carried.values() if only else [carried.get(t["gid"]) for t in tasks])
             if (prev or {}).get("progress", "") and not PLAIN_CHECK.match((prev or {}).get("progress", ""))
         ]
         from collections import Counter
@@ -2774,6 +2891,24 @@ def sync_project(proj: ProjectConfig, dry_run=False) -> bool:
                 last_sync_times[gid] = _asana_modified(gid) or fallback
             state["last_sync_times"] = last_sync_times
 
+        if only:
+            save_task_state(proj, state, only, dry_run)
+            if dry_run:
+                log.info(f"  [DRY-RUN] {len(tasks)} block(s) would be rewritten in {proj.mirror_file}")
+                return True
+            # Read again: another run may have rewritten the file since.
+            text = splice_mirror(proj.mirror_file.read_text(), [
+                (t["gid"], t.get("completed"), "\n".join(_task_lines(t, carried, gid_to_lid)))
+                for t in tasks])
+            proj.mirror_file.write_text(text)
+            written = parse_existing_mirror(proj)
+            warn_discarded_edits(proj.prefix, pulled_over, written)
+            # Only these: a snapshot of another task would hide an edit waiting there.
+            state["mirror_snapshot"] = {g: mirror_snapshot(written[g]) for g in only if g in written}
+            save_task_state(proj, state, only)
+            log.info(f"  {len(tasks)} block(s) → {proj.mirror_file} | {commented} comment(s) | {pushed} push(es)")
+            return True
+
         save_ids(proj, state, dry_run)
 
         mirror = build_mirror(proj, tasks, carried, gid_to_lid)
@@ -2807,6 +2942,34 @@ def sync_project(proj: ProjectConfig, dry_run=False) -> bool:
     except Exception as e:
         log.error(f"  FAILED: {e}")
         return False
+
+
+def projects_of_task(gid: str, projects: list) -> tuple:
+    """(task, the registered projects it is in). The task carries only what edit_task needs."""
+    task = _get(f"/tasks/{gid}", {
+        "opt_fields": "name,completed,modified_at,memberships.project.gid"})["data"]
+    return task, [p for p in projects if _in_project(task, p)]
+
+
+def sync_tasks(gids: list, prefix: str = "", dry_run=False) -> bool:
+    """Sync the given tasks in every registered project they are in, or in one."""
+    projects = discover_projects(filter_prefix=prefix or None, include_inactive=True, quiet=True)
+    chosen, ok = {}, True
+    for gid in dict.fromkeys(gids):
+        try:
+            _, homes = projects_of_task(gid, projects)
+        except requests.RequestException as e:
+            log.error(f"Could not read task {gid}: {e}")
+            ok = False
+            continue
+        if not homes:
+            log.error(f"Task {gid} is not in {prefix or 'any registered project'}")
+            ok = False
+        for p in homes:
+            chosen.setdefault(p.prefix, (p, []))[1].append(gid)
+    for p, only in chosen.values():
+        ok = sync_project(p, dry_run=dry_run, only=only) and ok
+    return ok
 
 
 # ---------------------------------------------------------------------------
@@ -2928,9 +3091,10 @@ def create_task(project_gid: str, name: str, notes: str = '', assignee_gid: str 
 
 
 def update_task(task_gid: str, name: str = None, notes: str = None,
-                dry_run: bool = False) -> None:
+                dry_run: bool = False, extra: dict = None) -> None:
     """
-    Rewrite a task's name and/or notes in Asana via bainbot.
+    Rewrite a task's name and/or notes in Asana via bainbot. `extra` is further
+    task payload, already resolved, sent in the same write (see edit_task).
 
     Notes are deliberately read-only in the mirror — multi-line content does not
     survive the single-line FIELD_RE parser, so `_push_simple_fields` skips them
@@ -2963,7 +3127,7 @@ def update_task(task_gid: str, name: str = None, notes: str = None,
         log.info(f"  Description is over the {DESCRIPTION_MAX_CHARS}-char limit but shorter "
                  f"than the {len(current.strip())} chars it replaces — allowing the correction.")
 
-    data = {}
+    data = dict(extra or {})
     if name is not None:
         data["name"] = name
     if notes is not None:
@@ -2973,12 +3137,207 @@ def update_task(task_gid: str, name: str = None, notes: str = None,
 
     if dry_run:
         for k, v in data.items():
-            preview = v if len(v) <= 60 else v[:60] + "…"
+            preview = v if not isinstance(v, str) or len(v) <= 60 else v[:60] + "…"
             log.info(f"  [DRY-RUN] Would set {k} on {task_gid} to {preview!r}")
         return
 
     _put(f"/tasks/{task_gid}", {"data": data})
     log.info(f"  Task {task_gid} updated: {', '.join(sorted(data))}")
+
+
+def resolve_user(value: str) -> str:
+    """'me', 'bot' or a user GID, as a GID. Raises ValueError for anything else."""
+    value = (value or "").strip()
+    gid = {"me": USER_GID, "bot": BAINBOT_GID}.get(value.lower(), value)
+    if not gid:
+        raise ValueError(f"{value!r} needs its GID set in studio/.env")
+    if value.lower() not in ("me", "bot") and not value.isdigit():
+        raise ValueError(f"{value!r} is not a user: use 'me', 'bot' or an Asana user GID")
+    return gid
+
+
+def _iso_date(value: str, what: str) -> str:
+    try:
+        if date.fromisoformat(value).isoformat() == value:
+            return value
+    except ValueError:
+        pass
+    raise ValueError(f"{what} takes a date as YYYY-MM-DD, got {value!r}")
+
+
+def _head_lines(block: str) -> dict:
+    """{key: whole line} for the mirror lines above the description."""
+    head = block.partition("\n- **Notes:**")[0]
+    return {_mirror_key(m.group(1)): m.group(0) for m in FIELD_RE.finditer(head)}
+
+
+def _keep_pending(key: str, pending: str, snapshot: str, fresh_line: str) -> str:
+    """The line for a field still holding an unpushed mirror edit.
+
+    A set-valued line is pushed as a whole set, so an edit to it is replayed onto
+    what Asana holds now. Kept as it stands, it would remove a follower Asana
+    added with our own write (a new assignee becomes one).
+    """
+    label = fresh_line.split(":**", 1)[0] + ":** "
+    if key not in ("tags", "followers", "dependencies", "dependents"):
+        return label + pending
+    want, was, now = _parse_refs(pending), _parse_refs(snapshot), _parse_refs(fresh_line[len(label):])
+    merged = {g: n for g, n in now.items() if g in want or g not in was}
+    merged.update({g: n for g, n in want.items() if g not in was})
+    return label + _fmt_refs([{"gid": g, "name": n} for g, n in merged.items()])
+
+
+def refresh_mirror_block(p: ProjectConfig, task: dict, changed: set, before_mod: str) -> bool:
+    """Bring one task's mirror block into line after our own write to it in Asana.
+
+    `task` is the task as Asana holds it now. Its lines are rewritten, except one
+    still holding a mirror edit nobody has pushed: that one waits for the next
+    sync, unless it is a field this write set (`changed`). The snapshot follows,
+    and the last-sync stamp moves to Asana's modified_at, so the next sync
+    neither undoes the write nor pulls over a waiting edit. As in
+    restamp_after_own_write, the stamp stays put when Asana already held a change
+    this project had not pulled. Returns False when the task has no block here.
+    """
+    gid = task["gid"]
+    state = load_ids(p)
+    text = p.mirror_file.read_text() if p.mirror_file.exists() else ""
+    span = _mirror_spans(text).get(gid)
+    entry = parse_existing_mirror(p).get(gid)
+    if not span or not entry:
+        return False
+    _annotate_task(task, p, state.get("custom_field_gid") or SHARED_FIELD_GID)
+    snap    = state.get("mirror_snapshot", {}).get(gid) or {}
+    pending = {k: v for k, v in local_edits(entry, snap).items() if k not in changed}
+    fresh   = "\n".join(_task_lines(task, {gid: entry}, state.get("tasks", {})))
+    fresh_lines = {k: l for k, l in _head_lines(fresh).items() if k not in SNAPSHOT_SKIP}
+
+    head, sep, tail = text[span[0]:span[1]].partition("\n- **Notes:**")
+    lines = head.split("\n")
+    lines[0] = fresh.split("\n", 1)[0]
+    at = {_mirror_key(m.group(1)): i for i, l in enumerate(lines) if (m := FIELD_RE.match(l))}
+    missing = []
+    for key, line in fresh_lines.items():
+        if key in pending:
+            line = _keep_pending(key, pending[key], snap[key], line)
+        if key in at:
+            lines[at[key]] = line
+        else:
+            missing.append(line)    # --create-task writes a shorter block
+    if missing:
+        where = at.get("due", len(lines))
+        lines[where:where] = missing
+    if sep:     # the description ends at the LAST Blockers line, as in _split_description
+        end = tail.rfind("\n- **Blockers:**")
+        if end >= 0:
+            tail = f" {(task.get('notes') or '').strip() or 'No notes.'}" + tail[end:]
+    p.mirror_file.write_text(text[:span[0]] + "\n".join(lines) + sep + tail + text[span[1]:])
+
+    raw = {k: FIELD_RE.match(l).group(2).strip() for k, l in fresh_lines.items()}
+    state.setdefault("mirror_snapshot", {})[gid] = mirror_snapshot(
+        {"_raw": raw, "due": task.get("due_on") or "none"})
+    times = state.setdefault("last_sync_times", {})
+    after = (task.get("modified_at") or "")[:19]
+    if before_mod and after and gid in times and before_mod <= times[gid]:
+        times[gid] = max(times[gid], after)
+    save_task_state(p, state, [gid])
+    return True
+
+
+def _home_project(gid: str, homes: list, prefix: str = ""):
+    """Which of a task's projects a section or custom field is looked up in: the one
+    asked for, else the one whose prefix its local ID carries, else the first."""
+    if prefix:
+        home = next((p for p in homes if p.prefix == prefix), None)
+        if not home:
+            raise ValueError(f"the task is not in {prefix}")
+        return home
+    for p in homes:
+        if re.fullmatch(rf"{re.escape(p.prefix)}-\d+", load_ids(p)["tasks"].get(gid) or ""):
+            return p
+    return homes[0] if homes else None
+
+
+def edit_task(gid: str, name: str = None, notes: str = None, due: str = "", assignee: str = "",
+              section: str = "", fields: list = None, add_followers: list = None,
+              remove_followers: list = None, prefix: str = "", dry_run: bool = False) -> list:
+    """Set fields on one existing task and bring its mirror block into line.
+
+    "none" clears a due date, an assignee or a custom field. Everything is
+    resolved before the first write, so a wrong name changes nothing (ValueError).
+    Raises RuntimeError when Asana took only part of it. Returns the prefixes of
+    the mirrors updated.
+    """
+    task, homes = projects_of_task(gid, discover_projects(include_inactive=True, quiet=True))
+    home = _home_project(gid, homes, prefix)
+    if (section or fields) and not home:
+        raise ValueError("a section or custom field needs a registered project, and the task is in none")
+
+    extra, changed = {}, set()
+    if due:
+        extra["due_on"] = None if due.lower() == "none" else _iso_date(due, "--task-due")
+        changed.add("due")
+    if assignee:
+        extra["assignee"] = None if assignee.lower() == "none" else resolve_user(assignee)
+        changed.add("assignee")
+    if fields:
+        extra["custom_fields"], labels = resolve_task_fields(home, fields, clear=True)
+        changed |= {_mirror_key(spec.split("=", 1)[0]) for spec in fields}
+        for label in labels:
+            log.info(f"  {label}")
+    section_gid = ""
+    if section:
+        by_name = {n.lower(): (n, g) for n, g in fetch_sections(home).items()}
+        # DONE and completion go together, and completing needs a reason on record.
+        if section.upper() == "DONE":
+            raise ValueError("moving to DONE completes the task: use --complete-task with --reason")
+        if section.lower() not in by_name:
+            raise ValueError(f"{home.prefix} has no section {section!r}. "
+                             f"Available: {', '.join(n for n, _ in by_name.values())}")
+        if task.get("completed"):
+            raise ValueError("the task is completed: use --reopen-task with --reason first")
+        section, section_gid = by_name[section.lower()]
+        changed.add("section")
+    follow = [("addFollowers", [resolve_user(u) for u in add_followers or []]),
+              ("removeFollowers", [resolve_user(u) for u in remove_followers or []])]
+    if any(gids for _, gids in follow):
+        changed.add("followers")
+    if name is None and notes is None and not changed:
+        raise ValueError("nothing to set")
+
+    failed, wrote = [], False
+    if name is not None or notes is not None or extra:
+        update_task(gid, name=name, notes=notes, extra=extra, dry_run=dry_run)
+        wrote = True
+    steps = [(f"/tasks/{gid}/{path}", {"followers": gids}, path) for path, gids in follow if gids]
+    if section_gid:
+        steps.append((f"/sections/{section_gid}/addTask", {"task": gid}, f"section {section}"))
+    for path, body, label in steps:
+        if dry_run:
+            log.info(f"  [DRY-RUN] Would set {label} on {gid}")
+            continue
+        try:
+            _post(path, {"data": body})
+            wrote = True
+            log.info(f"  Task {gid}: {label}")
+        except requests.RequestException as e:
+            failed.append(f"{label}: {e}")
+    if dry_run:
+        return []
+
+    done = []
+    if wrote:
+        try:
+            fresh = _get(f"/tasks/{gid}", {"opt_fields": TASK_OPT_FIELDS})["data"]
+            for p in homes:
+                if refresh_mirror_block(p, fresh, changed, (task.get("modified_at") or "")[:19]):
+                    done.append(p.prefix)
+                    log.info(f"  Mirror block updated in {p.prefix}")
+        except (requests.RequestException, OSError) as e:
+            failed.append(f"Asana has the change, but a mirror was not updated ({e}); "
+                          f"the next sync pulls it")
+    if failed:
+        raise RuntimeError("; ".join(failed))
+    return done
 
 
 def assign_to_mark(task_gid: str) -> bool:
@@ -3059,7 +3418,7 @@ def add_to_project(task_gid: str, proj: "ProjectConfig", dry_run: bool = False) 
     return True
 
 
-def resolve_task_fields(proj: ProjectConfig, specs: list) -> tuple:
+def resolve_task_fields(proj: ProjectConfig, specs: list, clear: bool = False) -> tuple:
     """Turn --task-field "Name=Value" strings into a custom_fields payload.
 
     Returns ({field_gid: value}, ["Name: label", ...]). Read-only, so it runs in
@@ -3068,13 +3427,17 @@ def resolve_task_fields(proj: ProjectConfig, specs: list) -> tuple:
 
     enum takes an option name (case-insensitive); reference takes a task as a
     local ID, GID or URL, and the task must exist; text and number take the
-    value as given. Any other type is refused.
+    value as given; date takes YYYY-MM-DD; multi_enum takes option names and
+    people takes users ('me', 'bot' or a GID), comma-separated, each replacing
+    the whole set. A type Asana computes is refused, as are the two fields the
+    sync owns. With `clear`, "none" empties the field, unless it is the name of
+    an option.
     """
     if not specs:
         return {}, []
     settings = _get(f"/projects/{proj.gid}/custom_field_settings", {
         "opt_fields": "custom_field.gid,custom_field.name,custom_field.resource_subtype,"
-                      "custom_field.type,custom_field.enum_options.name,"
+                      "custom_field.type,custom_field.enum_options.gid,custom_field.enum_options.name,"
                       "custom_field.enum_options.enabled",
     })["data"]
     by_name = {(s["custom_field"].get("name") or "").strip().lower(): s["custom_field"]
@@ -3089,18 +3452,31 @@ def resolve_task_fields(proj: ProjectConfig, specs: list) -> tuple:
         if not cf:
             raise ValueError(f"--task-field: {proj.prefix} has no custom field {fname!r}. "
                              f"Fields: {', '.join(sorted(c['name'] for c in by_name.values()))}")
+        if cf["gid"] in _managed_field_gids():
+            raise ValueError(f"--task-field: {cf['name']} belongs to the sync and is not set by hand")
         ftype = _cf_type(cf)
-        if ftype == "enum":
-            # A disabled option is listed by the API but refused on write, so
-            # it is treated as absent here and caught before anything is created.
-            enabled = dict(cf, enum_options=[o for o in cf.get("enum_options") or []
-                                             if o.get("enabled", True)])
-            opt = _enum_option_gid(enabled, value)
-            if not opt:
-                names = ", ".join(o["name"] for o in enabled["enum_options"])
-                raise ValueError(f"--task-field: {cf['name']} has no option {value!r}. "
-                                 f"Options: {names}")
-            payload[cf["gid"]] = opt
+        # A disabled option is listed by the API but refused on write, so
+        # it is treated as absent here and caught before anything is created.
+        options = {(o.get("name") or "").strip().lower(): o for o in cf.get("enum_options") or []
+                   if o.get("enabled", True)}
+        if (clear and value.lower() == "none" and "none" not in options
+                and ftype in PUSHABLE_FIELD_TYPES | {"reference", "people"}):
+            payload[cf["gid"]] = {"text": "", "multi_enum": [], "reference": [], "people": []}.get(ftype)
+            labels.append(f"{cf['name']}: none")
+        elif ftype in ("enum", "multi_enum"):
+            wanted = [value] if ftype == "enum" else [v.strip() for v in value.split(",") if v.strip()]
+            bad = [v for v in wanted if v.lower() not in options]
+            if bad or not wanted:
+                raise ValueError(f"--task-field: {cf['name']} has no option {(bad or [value])[0]!r}. "
+                                 f"Options: {', '.join(o['name'] for o in options.values())}")
+            gids = [options[v.lower()]["gid"] for v in wanted]
+            payload[cf["gid"]] = gids[0] if ftype == "enum" else gids
+            labels.append(f"{cf['name']}: {value}")
+        elif ftype == "date":
+            payload[cf["gid"]] = {"date": _iso_date(value, f"--task-field: {cf['name']}")}
+            labels.append(f"{cf['name']}: {value}")
+        elif ftype == "people":
+            payload[cf["gid"]] = [resolve_user(u) for u in value.split(",") if u.strip()]
             labels.append(f"{cf['name']}: {value}")
         elif ftype == "reference":
             ref_gid = resolve_task_ref(value)
@@ -3124,7 +3500,7 @@ def resolve_task_fields(proj: ProjectConfig, specs: list) -> tuple:
             labels.append(f"{cf['name']}: {value}")
         else:
             raise ValueError(f"--task-field: {cf['name']} is a {ftype} field, which "
-                             f"--create-task does not set")
+                             f"cannot be set")
     return payload, labels
 
 
@@ -3562,6 +3938,9 @@ def main():
     parser = argparse.ArgumentParser(description="Studio Asana sync")
     parser.add_argument("--project", metavar="PREFIX",
                         help="Target a single project by its ASANA_TASK_PREFIX (e.g. MCF)")
+    parser.add_argument("--task", metavar="TASK,TASK", default=None,
+                        help="Sync only these tasks (local IDs, GIDs or URLs, comma-separated): "
+                             "nothing else is read, pushed or rewritten")
     parser.add_argument("--setup", action="store_true",
                         help="Create and attach custom fields, write GIDs to asana-ids.json, then exit")
     parser.add_argument("--dry-run", action="store_true",
@@ -3588,21 +3967,29 @@ def main():
                         help=f"Task description (optional with --create-task). "
                              f"Refused over {DESCRIPTION_MAX_CHARS} chars — see "
                              f"docs/utilities/new-task.md")
-    parser.add_argument("--task-section", metavar="SECTION", default="NEXT UP",
-                        help="Section to place the task in (default: NEXT UP)")
+    parser.add_argument("--task-section", metavar="SECTION", default="",
+                        help="Section to place the task in (--create-task default: NEXT UP), "
+                             "or with --update-task to move it to")
     parser.add_argument("--task-due", metavar="YYYY-MM-DD", default="",
-                        help="Due date for the new task (optional)")
+                        help="Due date for the task. With --update-task, 'none' clears it")
     parser.add_argument("--task-assignee", metavar="GID", default="",
                         help="Assignee GID for --create-task (default: nobody). 'me' is "
                              "ASANA_USER_GID; 'bot' gives it to DevBot, which means the "
-                             "looper works it in its next window")
+                             "looper works it in its next window. With --update-task, "
+                             "'none' unassigns")
+    parser.add_argument("--add-follower", metavar="USER", action="append", default=[],
+                        help="With --update-task: add a follower ('me', 'bot' or a GID). Repeatable")
+    parser.add_argument("--remove-follower", metavar="USER", action="append", default=[],
+                        help="With --update-task: remove a follower. Repeatable")
     parser.add_argument("--task-depends-on", metavar="GID", default="",
                         help="GID of the task this new task unblocks (optional)")
     parser.add_argument("--task-field", metavar="NAME=VALUE", action="append", default=[],
-                        help="With --create-task: set a custom field on the new task. "
+                        help="With --create-task or --update-task: set a custom field. "
                              "Repeatable. Enum takes an option name, reference a task "
-                             "(local ID, GID or URL), text and number the value. "
-                             "Refused before creating if it does not resolve")
+                             "(local ID, GID or URL), date YYYY-MM-DD, text and number the "
+                             "value, multi-enum and people a comma-separated list. "
+                             "With --update-task, 'none' clears it. "
+                             "Refused before any write if it does not resolve")
     parser.add_argument("--follow-up-of", metavar="TASK", default="",
                         help="With --create-task: the task this one follows up (local ID, "
                              "GID or URL). Its description opens with a link to that task, "
@@ -3613,11 +4000,9 @@ def main():
                              "keeping their home project. --task-gid takes local IDs, GIDs or URLs, "
                              "comma-separated")
     parser.add_argument("--update-task", action="store_true",
-                        help="Update an existing task's name and/or notes "
-                             "(requires --task-gid; notes cannot be pushed "
-                             "from the mirror)")
-
-
+                        help="Change one existing task (--task-gid) and its mirror block, with "
+                             "any of --task-name, --task-notes, --task-due, --task-assignee, "
+                             "--task-section, --task-field, --add-follower, --remove-follower")
     parser.add_argument("--complete-task", metavar="TASK", default="",
                         help="Tick a task off (local ID, GID or URL) with --reason; posts the "
                              "reason as a silent comment. Refused with open subtasks")
@@ -3632,7 +4017,8 @@ def main():
     parser.add_argument("--comment", action="store_true",
                         help="Post a comment to an Asana task via bainbot (use with --task-gid and --comment-text)")
     parser.add_argument("--task-gid", metavar="GID", default="",
-                        help="Asana task GID to comment on (required with --comment)")
+                        help="The task to act on: a local ID, GID or URL (required with "
+                             "--comment, --update-task and --create-subtask)")
     parser.add_argument("--story-gid", metavar="GID", default="",
                         help="With --comment: edit this existing bainbot comment in place "
                              "instead of posting a second one (how a note is corrected)")
@@ -3665,6 +4051,21 @@ def main():
 
     if args.get_task:
         sys.exit(get_task(args.get_task))
+
+    if args.task is not None:
+        refs = [r.strip() for r in args.task.split(",") if r.strip()]
+        lid_to_gid = _local_id_maps()[1]
+        gids = [resolve_task_ref(r, lid_to_gid) for r in refs]
+        bad = [r for r, g in zip(refs, gids) if not g]
+        if bad or not refs:
+            parser.error(f"--task: cannot resolve {', '.join(map(repr, bad)) or 'an empty list'} to a task")
+        sys.exit(0 if sync_tasks(gids, prefix=args.project or "", dry_run=args.dry_run) else 1)
+
+    if args.task_gid and (args.comment or args.update_task or args.create_subtask):
+        gid = resolve_task_ref(args.task_gid)
+        if not gid:
+            parser.error(f"--task-gid: cannot resolve {args.task_gid!r} to a task")
+        args.task_gid = gid
 
     if args.add_to_project:
         refs = [r for r in (args.task_gid or "").split(",") if r.strip()]
@@ -3711,15 +4112,23 @@ def main():
     if args.update_task:
         if not args.task_gid:
             parser.error("--update-task requires --task-gid")
-        if not args.task_name and not args.task_notes:
-            parser.error("--update-task requires --task-name and/or --task-notes")
+        if not any([args.task_name, args.task_notes, args.task_due, args.task_assignee,
+                    args.task_section, args.task_field, args.add_follower, args.remove_follower]):
+            parser.error("--update-task requires something to set: --task-name, --task-notes, "
+                         "--task-due, --task-assignee, --task-section, --task-field, "
+                         "--add-follower or --remove-follower")
         try:
-            update_task(args.task_gid,
-                        name=args.task_name or None,
-                        notes=args.task_notes or None,
-                        dry_run=args.dry_run)
+            edit_task(args.task_gid,
+                      name=args.task_name or None, notes=args.task_notes or None,
+                      due=args.task_due, assignee=args.task_assignee,
+                      section=args.task_section, fields=args.task_field,
+                      add_followers=args.add_follower, remove_followers=args.remove_follower,
+                      prefix=args.project or "", dry_run=args.dry_run)
         except ValueError as e:
             log.error(f"Not updating {args.task_gid}: {e}")
+            sys.exit(1)
+        except (requests.RequestException, RuntimeError) as e:
+            log.error(f"Update of {args.task_gid} failed: {e}")
             sys.exit(1)
         sys.exit(0)
 
@@ -3825,7 +4234,7 @@ def main():
             lid = create_task_full(
                 proj=proj,
                 name=args.task_name,
-                section_name=args.task_section,
+                section_name=args.task_section or "NEXT UP",
                 notes=args.task_notes,
                 due=args.task_due,
                 assignee=assignee,

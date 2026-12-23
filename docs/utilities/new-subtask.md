@@ -30,7 +30,7 @@ The GIDs of the new subtasks are printed to stdout, one per line, in the order t
 
 ```
 --create-subtask       Switch into this mode
---task-gid GID         Parent task GID (required). It is the "Asana ID" field of the task in
+--task-gid TASK        Parent task: local ID, GID or URL (required). The GID is the "Asana ID" field of the task in
                        the project's asana-mirror.md
 --subtask-name NAME    Subtask title (required, repeatable). Created in the order given
 --dry-run              Log what would be created without calling Asana; prints placeholder GIDs
