@@ -146,6 +146,8 @@ def build_financial_snapshot(data: dict) -> dict:
         'current_month': current_pl,
         'breakeven_allin': g.get('breakeven_allin', 4115.0),
         'fixed_costs': g.get('fixed_costs', 717.38),
+        'fixed_cost_items': g.get('fixed_cost_items', []),
+        'bills_unmatched': g.get('bills_unmatched', []),
         'owner_draw': g.get('owner_draw', 2566.67),
 
         # Upcoming obligations

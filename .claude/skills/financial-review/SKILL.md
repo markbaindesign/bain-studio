@@ -37,7 +37,7 @@ Extract the key fields from the **Estimate** section:
 
 **Load configuration:**
 - Read `/media/data/Dropbox/Work/Admin/Financial/Accounting/config/rates.yaml` — studio rate (€60/hr), Upwork rate ($65/hr), minimum margin threshold (30%), platform fee structure
-- Read `/media/data/Dropbox/Work/Admin/Financial/Accounting/config/overheads.yaml` — monthly fixed costs (API credits €20, autónomo quota €300)
+- Read `fixed_costs` and `fixed_cost_items` in `/media/data/Dropbox/Work/Admin/Financial/Accounting/accounts.json` — monthly fixed costs, worked out from the list of recurring bills and the book
 
 **Calculate gross revenue:**
 - For fixed-price projects: use the **mid-range estimate** (unless Mark specifies otherwise)
@@ -49,7 +49,7 @@ Extract the key fields from the **Estimate** section:
 - If direct or referral: no platform fee
 
 **Allocate monthly overhead:**
-- Divide total monthly overheads (€320) by estimated active projects
+- Divide total monthly overheads (`fixed_costs`) by estimated active projects
 - For a solo project, allocate full monthly overhead
 - For concurrent projects, allocate proportionally
 
@@ -103,7 +103,7 @@ Key fields to read:
 - `current_month` — current month P&L (may be incomplete)
 - `recent_income` — last 10 income entries (for pipeline context)
 - `breakeven_allin` — €4,115/month (covers all costs + owner's draw)
-- `fixed_costs` — €717.38/month fixed overhead
+- `fixed_costs` — monthly fixed overhead, itemised in `fixed_cost_items`
 
 **Assess capacity and timing:**
 - Is this a solo project (only active engagement right now) or concurrent with other work?
@@ -111,7 +111,7 @@ Key fields to read:
 - Does the project timeline align with when cash is needed? (e.g., long unpaid waiting period is risky)
 
 **Model cashflow risk:**
-- If total monthly revenue across all active projects < €2,000 (covers €320 overhead + living): flag "break-even risk"
+- If total monthly revenue across all active projects < €2,000 (covers the fixed overhead + living): flag "break-even risk"
 - If project is 3+ months with no interim payment milestone: flag "late-payment risk"
 - If project is concurrent with 2+ others at 100% capacity: flag "capacity conflict"
 

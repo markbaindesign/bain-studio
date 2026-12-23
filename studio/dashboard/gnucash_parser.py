@@ -26,26 +26,21 @@ def _finance_data_dir():
 
 
 def _load_overheads():
-    """Fixed costs are itemised by cadence (monthly/quarterly/annual) in
-    overheads.yaml; the monthly-equivalent total is computed here, not read as a
-    separately hand-maintained number -- that drift is exactly how Gestor ended up
-    double-counted as monthly when it's actually quarterly (2026-07-10)."""
+    """(owner's draw, break-even buffer, account the draw leaves) from overheads.yaml.
+
+    The fixed costs themselves are not read from here any more. That file itemised
+    them by hand beside recurring-transactions.yaml, and the two lists drifted apart:
+    a bill on one was missing from the other. _fixed_costs() now takes them from the
+    one list of recurring bills and the amounts in the book."""
     import yaml
     oh_path = _finance_config_dir() / "overheads.yaml"
     if not oh_path.exists():
         raise RuntimeError(f"overheads.yaml not found at {oh_path} -- no hardcoded fallback")
     docs = list(yaml.safe_load_all(oh_path.read_text()))
-    data = next((d for d in docs if isinstance(d, dict) and "monthly_fixed" in d), {})
-
-    monthly_total   = sum(data.get("monthly_fixed", {}).values())
-    quarterly_total = sum(data.get("quarterly_fixed", {}).values()) / 3
-    annual_total    = sum(data.get("annual_fixed", {}).values()) / 12
-    fixed_costs_approx = round(monthly_total + quarterly_total + annual_total, 2)
-
-    owner_draw = data["owner_draw_monthly"]
-    breakeven_allin = round(fixed_costs_approx + owner_draw + data["breakeven_buffer"], 2)
-
-    return (owner_draw, breakeven_allin, fixed_costs_approx,
+    data = next((d for d in docs if isinstance(d, dict) and "owner_draw_monthly" in d), None)
+    if data is None:
+        raise RuntimeError(f"{oh_path}: owner_draw_monthly is missing")
+    return (data["owner_draw_monthly"], data["breakeven_buffer"],
             data.get("owner_draw_account", "BBVA EUR"))
 
 
@@ -90,6 +85,19 @@ def _bill_dates(entry):
     return dates
 
 
+BILL_FOR = ('business', 'client')
+
+
+def _check_bill_words(entry):
+    """`keyword` and each `also` must be a non-empty string. An empty one, or `also`
+    written as a bare string, would match nearly every expense in the book."""
+    keyword, also = entry.get('keyword'), entry.get('also', [])
+    if not isinstance(keyword, str) or not keyword.strip():
+        raise RuntimeError(f"recurring-transactions.yaml: an entry has no keyword ({entry.get('label')!r})")
+    if not isinstance(also, list) or not all(isinstance(w, str) and w.strip() for w in also):
+        raise RuntimeError(f"{keyword}: also must be a list of non-empty strings")
+
+
 def _load_upcoming_patterns():
     """Recurring bill -> billing account map, edited as data, not code -- see
     FINANCE_CONFIG_DIR/recurring-transactions.yaml. No hardcoded fallback: billing-
@@ -104,8 +112,19 @@ def _load_upcoming_patterns():
         raise RuntimeError(f"recurring-transactions.yaml not found at {cfg_path} -- no hardcoded fallback")
     docs = list(yaml.safe_load_all(cfg_path.read_text()))
     data = next((d for d in docs if isinstance(d, dict) and "recurring" in d), {})
+    for e in data["recurring"]:
+        _check_bill_words(e)
+        if e.get("for", "business") not in BILL_FOR:
+            raise RuntimeError(f"{e['keyword']}: for must be one of {', '.join(BILL_FOR)}, not {e['for']!r}")
     return [{
         "keyword":         e["keyword"],
+        "label":           e["label"],
+        # Other wordings of the same bill. A bank that rewords a description adds one
+        # here; replacing `keyword` would lose the charges made under the old wording.
+        "also":            e.get("also", []),
+        # business (the default) or client. A client's bill still leaves the account,
+        # so it is forecast, but it is not one of the studio's fixed costs.
+        "for":             e.get("for", "business"),
         # Match on the expense account instead of the bank description when given:
         # descriptions change with the bank's wording (Movistar became "Adeudo de
         # telefonica" in Sep 2026 and dropped out of the forecast), accounts don't.
@@ -141,7 +160,7 @@ def _get_path(acc_id, accounts, depth=0):
 def parse(filepath, usd_rate=0.92, gbp_rate=1.17, harvest_projects=None):
     """`harvest_projects` (HarvestClient.fetch_all()['projects']) adds unbilled hours to
     forecast income; without it `income_sources_missing` lists 'harvest'."""
-    owner_draw, breakeven_allin, fixed_costs, draw_account = _load_overheads()
+    owner_draw, breakeven_buffer, draw_account = _load_overheads()
 
     opener = gzip.open if _is_gzip(filepath) else open
     with opener(filepath, 'rb') as f:
@@ -178,7 +197,7 @@ def parse(filepath, usd_rate=0.92, gbp_rate=1.17, harvest_projects=None):
     qty_balances = defaultdict(float)
     rows = []
 
-    for trn in book.findall('gnc:transaction', NS):
+    for txn_no, trn in enumerate(book.findall('gnc:transaction', NS)):
         date_el = trn.find('trn:date-posted/ts:date', NS)
         desc_el = trn.find('trn:description', NS)
         txn_date = date_el.text[:10] if date_el is not None else '1970-01-01'
@@ -198,6 +217,7 @@ def parse(filepath, usd_rate=0.92, gbp_rate=1.17, harvest_projects=None):
                 eur = _to_eur(val, cur, usd_rate, gbp_rate)
                 qty_balances[aid2] += qty
                 rows.append({
+                    'txn':  txn_no,   # rows of one transaction share it
                     'date': txn_date,
                     'desc': desc or '',
                     'path': a2['path'] or '',
@@ -234,6 +254,9 @@ def parse(filepath, usd_rate=0.92, gbp_rate=1.17, harvest_projects=None):
             'eur':      round(eur, 2),
             'liquid':   is_liquid,
         })
+
+    fixed_costs, fixed_cost_items, bills_unmatched = _fixed_costs(rows)
+    breakeven_allin = round(fixed_costs + owner_draw + breakeven_buffer, 2)
 
     # --- Monthly P&L (2025 onwards) ---
     monthly_inc = defaultdict(float)
@@ -337,6 +360,8 @@ def parse(filepath, usd_rate=0.92, gbp_rate=1.17, harvest_projects=None):
         'owner_draw':        owner_draw,
         'breakeven_allin': breakeven_allin,
         'fixed_costs':     fixed_costs,
+        'fixed_cost_items': fixed_cost_items,
+        'bills_unmatched': bills_unmatched,
         'transactions':    rows,
     }
 
@@ -559,6 +584,60 @@ def _gestor_upcoming(exp_rows, today):
         q += 1
 
 
+def _expense_rows(rows):
+    return [r for r in rows if r['type'] == 'EXPENSE' and r['val'] > 0 and r['date'] >= '2025-01-01']
+
+
+def _bill_matches(pattern, exp_rows):
+    """The charges in the book that belong to one listed bill."""
+    if pattern['expense_account']:
+        return [r for r in exp_rows if r['path'].endswith(':' + pattern['expense_account'])]
+    words = [w.lower() for w in [pattern['keyword'], *pattern['also']]]
+    return [r for r in exp_rows if any(w in r['desc'].lower() for w in words)]
+
+
+def _fixed_costs(rows):
+    """(monthly total in EUR, the items behind it, labels of listed bills with no charge).
+
+    Each bill on the list counts at its latest actual amount: a monthly bill in full,
+    an annual one at a twelfth, the gestor's quarterly fee at a third. A bill marked
+    `for: client` is left out. A listed bill that matches nothing in the book is
+    returned by label, never dropped in silence: that is how a reworded bank
+    description once took a bill out of every forecast."""
+    exp_rows = _expense_rows(rows)
+    items, unmatched = [], []
+    for pattern in UPCOMING_PATTERNS:
+        matches = _bill_matches(pattern, exp_rows)
+        if not matches:
+            unmatched.append(pattern['label'])
+            continue
+        if pattern['for'] != 'business':
+            continue
+        if pattern['cadence'] == 'annual':
+            found = False
+            for spec, periods in zip(pattern['dates'], _annual_periods(matches, pattern['dates'])):
+                if not periods:
+                    if len(pattern['dates']) > 1:
+                        continue
+                    periods = _monthly_periods(matches)
+                found = True
+                amount = _forecast_amount(periods)['amount']
+                items.append({'label': spec['label'], 'cadence': 'annual',
+                              'amount': amount, 'monthly': round(amount / 12, 2)})
+            if not found:       # charges exist, but none near any of its dates
+                unmatched.append(pattern['label'])
+        else:
+            amount = _forecast_amount(_monthly_periods(matches))['amount']
+            items.append({'label': pattern['label'], 'cadence': 'monthly',
+                          'amount': amount, 'monthly': amount})
+    gestor = [r for r in exp_rows if r['path'].endswith(':Gestor')]
+    if gestor:
+        amount = round(max(gestor, key=lambda r: r['date'])['eur'], 2)
+        items.append({'label': 'Gestor (Accountant)', 'cadence': 'quarterly',
+                      'amount': amount, 'monthly': round(amount / 3, 2)})
+    return round(sum(i['monthly'] for i in items), 2), items, unmatched
+
+
 def _compute_upcoming(rows, today, owner_draw, draw_account='BBVA EUR'):
     upcoming = []
 
@@ -587,18 +666,14 @@ def _compute_upcoming(rows, today, owner_draw, draw_account='BBVA EUR'):
             })
 
     # Pattern-based recurring bills — amounts derived from transaction history
-    exp_rows = [r for r in rows if r['type'] == 'EXPENSE' and r['val'] > 0 and r['date'] >= '2025-01-01']
+    exp_rows = _expense_rows(rows)
 
     for pattern in UPCOMING_PATTERNS:
-        keyword = pattern['keyword']
         dates   = pattern['dates']
 
-        if pattern['expense_account']:
-            matches = [r for r in exp_rows if r['path'].endswith(':' + pattern['expense_account'])]
-        else:
-            matches = [r for r in exp_rows if keyword.lower() in r['desc'].lower()]
+        matches = _bill_matches(pattern, exp_rows)
         if not matches:
-            continue
+            continue    # reported by parse() as bills_unmatched
 
         def bill(spec, d, amount_fields):
             return {

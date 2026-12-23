@@ -24,8 +24,8 @@ Key fields:
 - `upcoming_30d_total` — total obligations next 30 days
 - `balance_after_30d` — cash after 30-day obligations
 - `monthly_pl_recent` — last 3 months income/expenses/net
-- `breakeven_allin` — €4,115/month (all costs + owner's draw)
-- `fixed_costs` — €717.38/month
+- `breakeven_allin` — all costs + owner's draw, per month
+- `fixed_costs` — fixed overhead per month, itemised in `fixed_cost_items`. It already includes the autónomo quota
 
 ### 2. Read the pipeline
 
@@ -41,7 +41,7 @@ Model three months from today. For each month:
 |---|---|---|---|---|---|
 
 - Expected income: invoices likely to be paid + new project starts
-- Fixed costs: €717.38 + autónomo quota €300 = €1,017.38/month
+- Fixed costs: `fixed_costs` as read above. Do not add the autónomo quota again
 - Variable costs: any known one-off expenses
 
 ### 4. Flag risks

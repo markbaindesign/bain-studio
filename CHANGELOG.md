@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.36.0] - 2026-12-23
+
+### Added
+- **The weekly bookkeeping session reviews the recurring bills.** `recurring_review.py` prints each listed bill with its latest charges, each ended bill with any charge since, and recent expenses on neither list. Claude reads it and updates the list; the `bookkeeper` skill has the steps. A list entry takes `also` for other wordings and `for: client`, and stopped bills move to `ended`.
+
+### Changed
+- **Fixed costs come from the list of recurring bills and the book.** `overheads.yaml` no longer itemises them, so the two lists cannot disagree. `accounts.json` gains `fixed_cost_items` and `bills_unmatched`, which names a listed bill with no charge in the book.
+
 ## [2.35.0] - 2026-12-23
 
 ### Added
