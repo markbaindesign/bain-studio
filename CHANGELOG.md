@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.36.0] - 2026-12-23
+
 ### Added
 - **The dashboard can fill three monitors.** A button opens one window on each, every window remembers its screen, and the same button goes back to one. Also `dashboard-app.sh --split`.
 - **The weekly bookkeeping session reviews the recurring bills.** `recurring_review.py` prints each listed bill with its latest charges, each ended bill with any charge since, and recent expenses on neither list. Claude reads it and updates the list; the `bookkeeper` skill has the steps. A list entry takes `also` for other wordings and `for: client`, and stopped bills move to `ended`.
