@@ -95,8 +95,8 @@ answer buttons, because part of the command would be missing. A session outside 
 started by another one can only be read.
 
 **Who can use it.** Typing into a session can run anything as you, so every `/api/agents` request needs a
-key that is made when the server starts, and must be addressed to `localhost`. That keeps other websites
-out. It does not keep out programs on this machine: any of them can ask for the key, and one running as
+key that is made when the server starts, and must be addressed to `localhost`. No page may show the
+dashboard in a frame. That keeps other websites out. It does not keep out programs on this machine: any of them can ask for the key, and one running as
 you could type into tmux without it. Do not put this server behind a proxy or on the network.
 
 **What can break.** Questions are read off the terminal screen, so a Claude Code update that redraws them

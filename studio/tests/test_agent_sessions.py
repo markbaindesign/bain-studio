@@ -103,6 +103,8 @@ def test_the_token_changes_with_the_question_and_not_with_the_cursor():
     moved = PERMISSION.replace(" ❯ 1. Yes", "   1. Yes").replace("   3. No", " ❯ 3. No")
     assert a.read_prompt(moved)["token"] == a.read_prompt(PERMISSION)["token"]
     assert a.read_prompt(PERMISSION.replace("hello.txt", "other.txt"))["token"] != a.read_prompt(PERMISSION)["token"]
+    # What an answer allows can run on to its second line.
+    assert a.read_prompt(PERMISSION.replace("from this project", "from anywhere"))["token"] != a.read_prompt(PERMISSION)["token"]
 
 
 def test_unsent_text_is_told_from_a_suggestion():
@@ -281,6 +283,14 @@ def test_an_own_words_answer_is_refused_once_the_question_has_gone(session, stat
     assert pane.keys == [] and pane.pasted == []
 
 
+@pytest.mark.parametrize("after, why", [(box("half a thought"), "unsent text"), ("$ vim\n", "something else")])
+def test_a_refusal_after_declining_says_the_request_was_declined(session, after, why):
+    pane = session(PERMISSION, after, status="waiting")
+    with pytest.raises(a.Refused, match=f"request was declined, but your message was not sent.*{why}"):
+        a.send("s1", "do not", token(PERMISSION))
+    assert pane.keys == ["Escape"] and pane.pasted == []
+
+
 def test_interrupt_only_while_working(session):
     pane = session(box(""), status="idle")
     with pytest.raises(a.Refused):
@@ -364,6 +374,13 @@ def client(monkeypatch, tmp_path):
     sent = server.app.sent = []
     yield server.app.test_client()
     sys.modules.pop("gnucash_parser", None)
+
+
+@pytest.mark.parametrize("path", ["/", "/screen/2", "/api/agents/key"])
+def test_no_page_can_be_put_in_a_frame(client, path):
+    headers = client.get(path).headers
+    assert headers["X-Frame-Options"] == "DENY"
+    assert headers["Content-Security-Policy"] == "frame-ancestors 'none'"
 
 
 def test_only_the_page_on_this_machine_gets_in(client):

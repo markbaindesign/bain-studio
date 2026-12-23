@@ -103,6 +103,14 @@ def api_windows(action):
 AGENTS_KEY = secrets.token_urlsafe(32)
 
 
+@app.after_request
+def never_framed(response):
+    """Another site could lay this page, invisible, under its own and borrow a click on Yes."""
+    response.headers['X-Frame-Options'] = 'DENY'
+    response.headers['Content-Security-Policy'] = "frame-ancestors 'none'"
+    return response
+
+
 @app.before_request
 def guard_agents():
     if not request.path.startswith('/api/agents'):

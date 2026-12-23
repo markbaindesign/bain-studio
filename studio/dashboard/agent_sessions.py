@@ -250,7 +250,7 @@ def read_prompt(screen):
     if options[0]['label'] == 'Submit answers':
         title, detail = 'Send these answers?', head
     multi = any(o['on'] is not None for o in options)
-    shown = [title, detail, [[o['key'], o['label'], o['on']] for o in options]]
+    shown = [title, detail, [[o['key'], o['label'], o['note'], o['on']] for o in options]]
     return {'title': title, 'detail': '\n'.join(detail), 'multi': multi, 'own': own,
             'options': [o for o in options if o['key'] != own],
             'token': hashlib.sha256(json.dumps(shown).encode()).hexdigest()[:16]}
@@ -357,6 +357,7 @@ def send(session_id, text, token=None):
         raise Refused('There is nothing to send')
     row = ready(session_id)
     pane = row['where']
+    declined = ''   # said first in any refusal once the request itself has been turned down
     if row['status'] == 'waiting':
         prompt = expect(row, token)
         if prompt['multi']:
@@ -367,16 +368,16 @@ def send(session_id, text, token=None):
             paste(pane, text)
             return
         tmux('send-keys', '-t', pane, 'Escape')
-        if not wait_for(lambda: draft(capture(pane, colour=True)) is not None):
-            raise Refused('The request was declined, but your message was not sent')
+        wait_for(lambda: draft(capture(pane, colour=True)) is not None)
+        declined = 'The request was declined, but your message was not sent. '
     elif token:
         # Written as an answer, so it must not arrive as a new instruction.
         raise Refused('That question has already been answered. Read the session again before sending')
     found = draft(capture(pane, colour=True))
     if found is None:
-        raise Refused('The terminal is showing something else. Open it there')
+        raise Refused(declined + 'The terminal is showing something else. Open it there')
     if found:
-        raise Refused('There is unsent text in that terminal. Send or clear it there first')
+        raise Refused(declined + 'There is unsent text in that terminal. Send or clear it there first')
     paste(pane, text)
 
 
