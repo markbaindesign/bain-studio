@@ -28,6 +28,13 @@ The sweeps named by checklist.json items, each a list of hits for the reviewer:
     empty-folders       folders in the zip that hold no files, and a Domain Path header that
                         points at a missing or empty folder (R9.1)
 
+Two more, for recommendations, which take no sweep rows in the notes:
+
+    custom-templates    block templates outside the template hierarchy that theme.json
+                        customTemplates doesn't list with title and postTypes (REC-43)
+    unused-assets       images, icons and fonts that no php, html, json, css or js file
+                        names; the readme doesn't count (REC-44)
+
 A finding starts with where it is (`path` or `path:line`), so the notes can answer it
 by that location.
 
@@ -48,6 +55,7 @@ Stdlib only, plus `msgfmt` from gettext when the theme ships a .po file.
 import argparse
 import html
 import json
+import posixpath
 import re
 import shutil
 import struct
@@ -57,6 +65,7 @@ import tempfile
 import zipfile
 from datetime import date
 from pathlib import Path, PurePosixPath
+from urllib.parse import quote
 
 # The scripts run under `python3 -I`, which leaves this folder off the import path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -66,7 +75,8 @@ TOOL = "tier2.py"
 CHECKS = ("main-landmark", "local-fonts", "msgfmt", "images", "block-delimiters",
           "print-stylesheet", "untranslated-text", "email-domains", "resource-inventory",
           "disallowed-files", "style-headers", "line-endings", "minified-sources",
-          "remote-resources", "plugin-templates", "empty-folders")
+          "remote-resources", "plugin-templates", "empty-folders", "custom-templates",
+          "unused-assets")
 BLOCK_DIRS = ("templates/", "parts/", "patterns/")
 SCREENSHOT_MAX = (1200, 900)
 
@@ -797,15 +807,20 @@ REGISTER_RE = re.compile(r"\bregister_(post_type|taxonomy)\s*\(\s*['\"]([^'\"]+)
 TEMPLATE_NAME_RE = re.compile(r"^[\s*/#@]*Template Name\s*:", re.M | re.I)
 
 
-def custom_templates(files):
-    """Names in theme.json's customTemplates: templates a user picks, whatever their
-    file name starts with."""
+def custom_template_entries(files):
+    """The entries of theme.json's customTemplates; [] when it can't be read."""
     try:
         data = json.loads(text(files.get("theme.json", b"{}")))
     except ValueError:
-        return set()
+        return []
     items = data.get("customTemplates") if isinstance(data, dict) else None
-    return {t.get("name") for t in items or [] if isinstance(t, dict)}
+    return [t for t in items if isinstance(t, dict)] if isinstance(items, list) else []
+
+
+def custom_templates(files):
+    """Names in theme.json's customTemplates: templates a user picks, whatever their
+    file name starts with."""
+    return {t.get("name") for t in custom_template_entries(files)}
 
 
 def check_plugin_templates(files):
@@ -851,6 +866,132 @@ def check_empty_folders(files, empty=()):
                   "%d empty folder(s); Domain Path: %s" % (len(empty), path or "-"))
 
 
+# The names WordPress looks for by itself: whole names, and the start of a name that
+# ends in a slug, a post type or a taxonomy.
+HIERARCHY_NAMES = {"index", "home", "front-page", "singular", "single", "page", "archive", "author",
+                   "category", "tag", "taxonomy", "date", "search", "404", "attachment", "embed",
+                   "privacy-policy"}
+HIERARCHY_PREFIX_RE = re.compile(r"(?:single|page|archive|author|category|tag|taxonomy|embed)-[^/]+$")
+# An attachment's MIME type: image.html, image-png.html.
+HIERARCHY_MIME_RE = re.compile(r"(?:image|video|audio|text|application)(?:-[^/]+)?$")
+
+
+def is_hierarchy_name(name):
+    return (name in HIERARCHY_NAMES or HIERARCHY_PREFIX_RE.match(name) is not None
+            or HIERARCHY_MIME_RE.match(name) is not None)
+
+
+def check_custom_templates(files):
+    """Block templates WordPress never picks by name that customTemplates doesn't list with
+    a title and post types. A name like page-wide passes: it is also the template of a page
+    with the slug `wide`, and the file can't say which was meant."""
+    templates = sorted(p for p in files if p.startswith("templates/") and p.endswith(".html"))
+    if not templates:
+        return result("custom-templates", False, None, [], [], "classic theme: no block templates")
+    entries = {t.get("name"): t for t in custom_template_entries(files)}
+    custom, findings = 0, []
+    for p in templates:
+        name = p[len("templates/"):-len(".html")]
+        if is_hierarchy_name(name):
+            continue
+        custom += 1
+        if name not in entries:
+            findings.append("%s is not a template-hierarchy name and theme.json customTemplates "
+                            "doesn't list it" % p)
+            continue
+        missing = [k for k in ("title", "postTypes") if not entries[name].get(k)]
+        if missing:
+            findings.append("%s is in theme.json customTemplates without %s" % (p, " or ".join(missing)))
+    return result("custom-templates", True, not findings, templates, findings,
+                  "%d template(s) outside the hierarchy" % custom)
+
+
+ASSET_EXT = IMAGE_EXT + (".svg", ".ico", ".avif", ".bmp") + FONT_EXT
+REFERRER_EXT = (".php", ".html", ".json", ".css", ".js")
+CSS_COMMENT_RE = re.compile(r"/\*.*?\*/", re.S)
+# Only a comment that starts its line: a `/*` further in can be a glob in a string. A `#`
+# needs a space after it, or it is an ID selector in an inline <style>.
+LINE_COMMENT_RE = re.compile(r"^[ \t]*(?:/\*.*?\*/|//[^\n]*|#[ \t][^\n]*)", re.S | re.M)
+HTML_COMMENT_RE = re.compile(r"<!--(?!\s*/?wp:).*?-->", re.S)
+
+
+def _blank(m):
+    return re.sub(r"[^\n]", " ", m.group(0))
+
+
+def referrers(files):
+    """{path: source} of the files whose mention of an asset counts as use, comments
+    blanked: an image credit in the style.css header is no more a use than the readme's."""
+    out = {}
+    for p in files:
+        low = p.lower()
+        if not low.endswith(REFERRER_EXT) or PurePosixPath(low).name.startswith("readme."):
+            continue
+        src = text(files[p])
+        if low.endswith(".css"):
+            src = CSS_COMMENT_RE.sub(_blank, src)
+        elif low.endswith((".php", ".js")):
+            src = LINE_COMMENT_RE.sub(_blank, src)
+        if low.endswith((".php", ".html")):
+            src = HTML_COMMENT_RE.sub(_blank, src)
+        # JSON may write / as \/, and block markup writes -- as \u002d\u002d.
+        out[p] = src.replace("\\/", "/").replace("\\u002d", "-")
+    return out
+
+
+def names_asset(src, path):
+    """Whether src names the file at `path`. The folders written before the name have to
+    fit too, so img/a.png does not count as a use of old/a.png."""
+    name = PurePosixPath(path).name
+    for form in {name, quote(name)}:
+        if form not in src:
+            continue
+        for m in re.finditer(re.escape(form) + r"(?!\w|-\w|\.\w)", src):
+            lead = re.search(r"[\w./@~+-]*$", src[max(0, m.start() - 300):m.start()]).group(0)
+            if lead and not lead.endswith("/"):
+                continue  # the end of a longer name: big-a.png
+            before = src[m.start() - len(lead) - 1:m.start() - len(lead)]
+            if before in ("$", "%", ">") and not lead.startswith("/"):
+                lead = lead.partition("/")[2]  # "$dir/a.png", '%s/a.png', "$this->dir/a.png"
+            ref = re.sub(r"^(?:\.\./)+", "", posixpath.normpath(lead + name)).lstrip("/")
+            if ("/" + path).endswith("/" + ref) or ("/" + ref).endswith("/" + path):
+                return True
+    return False
+
+
+def built_path(sources, path):
+    """`path:line` of code that puts a file name together in the asset's folder
+    ('icons/' . $name), which may reach it without naming it. "" when there is none."""
+    folder = PurePosixPath(path).parent.name
+    if not folder:
+        return ""
+    rx = re.compile(r"(?<![\w-])" + re.escape(folder) + r"/(?=['\"`$%{*]|<\?)")
+    for p in sorted(sources):
+        if p.lower().endswith((".php", ".js")):
+            m = rx.search(sources[p])
+            if m:
+                return "%s:%d" % (p, line_of(sources[p], m.start()))
+    return ""
+
+
+def check_unused_assets(files):
+    """Images, icons and fonts that no PHP, HTML, JSON, CSS or JS file names. The root
+    screenshot is left out: WordPress shows it without the theme naming it."""
+    assets = sorted(p for p in files if p.lower().endswith(ASSET_EXT)
+                    and not ("/" not in p and PurePosixPath(p).stem.lower() == "screenshot"))
+    sources = referrers(files)
+    findings = []
+    for p in assets:
+        if any(names_asset(src, p) for src in sources.values()):
+            continue
+        at = built_path(sources, p)
+        findings.append("%s is not named in any php, html, json, css or js file%s"
+                        % (p, "; %s builds a path in that folder, so check whether it reaches this file" % at
+                           if at else ""))
+    return result("unused-assets", True, not findings, assets, findings,
+                  "%d image(s), icon(s) and font(s)" % len(assets))
+
+
 # --------------------------------------------------------------------------
 
 def run_checks(files, msgfmt=None, slug=None, empty=()):
@@ -871,6 +1012,8 @@ def run_checks(files, msgfmt=None, slug=None, empty=()):
         "remote-resources": check_remote_resources(files),
         "plugin-templates": check_plugin_templates(files),
         "empty-folders": check_empty_folders(files, empty),
+        "custom-templates": check_custom_templates(files),
+        "unused-assets": check_unused_assets(files),
     }
 
 
