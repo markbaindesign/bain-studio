@@ -49,6 +49,29 @@ Each item in `dates` takes a day (`day_of_month` or `day_rule`), `month_of_year`
 
 A working day is Monday to Friday. Public holidays are not modelled.
 
+An entry also takes:
+
+| Field | Meaning |
+|---|---|
+| `also` | A list of other wordings of the same bill in the bank description. Add to it when a bank rewords a charge; replacing `keyword` loses the earlier charges |
+| `for` | `business` (default) or `client`. A client's bill is forecast, since it still leaves the account, but is not a fixed cost |
+
+Bills that have stopped move to a second list, `ended:`, with `keyword`, optional `also` and `expense_account`, `label` and `ended` (the date of the last charge). They are not forecast.
+
+## One list, reviewed every week
+
+This file is the only list of recurring bills. `overheads.yaml` used to itemise the same costs a second time for the fixed-cost total, and the two drifted apart: a subscription ran for a year on neither, and others sat on one only. `overheads.yaml` now holds the owner's draw, its account and the break-even buffer, and nothing else is read from it.
+
+**Fixed costs** (`fixed_costs`, `fixed_cost_items` and so `breakeven_allin` in `accounts.json`) are worked out from this list and the book: a monthly bill at its latest amount, an annual one at a twelfth, the gestor's fee at a third. `for: client` bills are left out. A listed bill with no charge in the book is named in `bills_unmatched`.
+
+**The list is kept right by reading, not by code.** Whether a charge is a known bill under a new name, a price rise, a new subscription or a one-off is plain to a reader and was brittle every time it was scripted. So the weekly [bookkeeper](bookkeeper.md) session ends with a review:
+
+```bash
+python3 studio/dashboard/recurring_review.py [--days 45]
+```
+
+It prints each listed bill with its latest charges and the account that paid, each ended bill with any charge after its end date, and recent expenses on neither list, each with the dates of earlier charges whose description starts with the same word. It decides nothing. Claude reads it, edits the list, and asks Mark only what the book cannot say: whose cost it is, and whether and how often it recurs. The steps are in the `bookkeeper` skill.
+
 ## Amounts
 
 The amount is the latest actual billing period, never an average.
@@ -69,4 +92,4 @@ The `/account-forecast` skill and the daily Slack forecast show the last three b
 
 ## Tests
 
-`studio/tests/test_gnucash_parser_bills.py`
+`studio/tests/test_gnucash_parser_bills.py`, which covers the fixed-cost total and the review as well.
