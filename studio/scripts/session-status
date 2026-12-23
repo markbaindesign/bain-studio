@@ -516,6 +516,10 @@ def collect():
                 "cwd": s.get("cwd", ""),
                 "name": s.get("name", ""),
                 "kind": s.get("kind", ""),
+                # For the dashboard's Agents page.
+                "session_id": s.get("sessionId", ""),
+                "waiting_for": s.get("waitingFor", ""),
+                "transcript": path,
                 # Carried so a key can signal the session. Read from the row
                 # that was on screen when the key was pressed, never looked up
                 # again afterwards: the list re-sorts every poll.

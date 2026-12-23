@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import os
+import secrets
 import subprocess
 import sys
 import threading
@@ -18,6 +19,7 @@ sys.path.insert(0, str(HERE))
 # claude_pace lives a level up, with the studio's other shared logic: the
 # session dash uses it too, and the budget rules must not exist twice.
 sys.path.insert(0, str(HERE.parent))
+import agent_sessions
 import claude_pace
 import gnucash_parser
 import income_forecast
@@ -91,6 +93,81 @@ def api_windows(action):
         return jsonify({'error': 'The windows took too long to open'}), 504
     if run.returncode:
         return jsonify({'error': (run.stderr.strip().splitlines() or ['The windows did not open'])[-1]}), 500
+    return jsonify({'ok': True})
+
+
+# The Agents page can type into Claude sessions, which can run anything. So every one of its
+# requests carries a key that another website cannot read, and must be addressed to this machine
+# by name: a website that points its own name here is refused. This keeps websites out, not local
+# programs: one running as Mark can ask for the key, and could type into tmux without it anyway.
+AGENTS_KEY = secrets.token_urlsafe(32)
+
+
+@app.after_request
+def never_framed(response):
+    """Another site could lay this page, invisible, under its own and borrow a click on Yes."""
+    response.headers['X-Frame-Options'] = 'DENY'
+    response.headers['Content-Security-Policy'] = "frame-ancestors 'none'"
+    return response
+
+
+@app.before_request
+def guard_agents():
+    if not request.path.startswith('/api/agents'):
+        return None
+    if request.host.rsplit(':', 1)[0] not in ('localhost', '127.0.0.1'):
+        return jsonify({'error': 'Only this machine can use the Agents page'}), 403
+    if request.path == '/api/agents/key':
+        ok = request.headers.get('X-Dashboard') == '1'
+    else:
+        ok = secrets.compare_digest(request.headers.get('X-Agents-Key', '').encode(), AGENTS_KEY.encode())
+    return None if ok else (jsonify({'error': 'Only the dashboard page can do this'}), 403)
+
+
+@app.route('/api/agents/key')
+def api_agents_key():
+    return jsonify({'key': AGENTS_KEY})
+
+
+@app.route('/api/agents')
+def api_agents():
+    return jsonify(agent_sessions.listing())
+
+
+@app.route('/api/agents/<session_id>')
+def api_agent(session_id):
+    try:
+        found = agent_sessions.detail(session_id)
+    except LookupError as e:
+        return jsonify({'error': str(e.args[0])}), 404
+    if request.args.get('version') == found['version']:
+        return jsonify({'same': True, 'seconds': found['seconds']})
+    return jsonify(found)
+
+
+@app.route('/api/agents/<session_id>/<action>', methods=['POST'])
+def api_agent_action(session_id, action):
+    body = request.get_json(silent=True) or {}
+    try:
+        if action == 'send':
+            agent_sessions.send(session_id, body.get('text', ''), body.get('token'))
+        elif action == 'answer':
+            agent_sessions.answer(session_id, body.get('token'), body.get('choice'))
+        elif action == 'interrupt':
+            agent_sessions.interrupt(session_id)
+        elif action == 'terminal':
+            pid = agent_sessions.show_terminal(session_id)
+            # The tmux window is already switched; raising the desktop window is a bonus.
+            subprocess.run([str(HERE.parent / 'scripts' / 'dashboard_screens.py'), 'raise', str(pid)],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+        else:
+            return jsonify({'error': 'Unknown action'}), 404
+    except LookupError as e:
+        return jsonify({'error': str(e.args[0])}), 404
+    except agent_sessions.Refused as e:
+        return jsonify({'error': str(e)}), 409
+    except subprocess.TimeoutExpired:
+        return jsonify({'error': 'The terminal did not answer'}), 504
     return jsonify({'ok': True})
 
 
