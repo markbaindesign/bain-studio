@@ -33,6 +33,7 @@ clients also pay invoices straight to the bank. BSTD-900.
 """
 
 import os
+import re
 import sys
 from datetime import datetime
 from fractions import Fraction
@@ -125,6 +126,90 @@ def invoices(start: str, end: str, receivable: str = RECEIVABLE,
         out.append(txn)
 
     return out
+
+
+# ------------------------------------- invoices already booked in another form
+
+# An entry with no invoice number is matched on client and amount instead, this
+# many days either side of the issue date.
+UNNUMBERED_WINDOW = 60
+
+# Income typed in from the bank line is short by the provider's charge (6.11 on
+# a Wise USD receipt), so allow for one that was never split out.
+MAX_BANK_FEE = 10
+
+_NUMBER = r"#?[A-Za-z-]*\d[\w-]*"
+_NAMED = re.compile(r"\binvoices?\s+(%s(?:\s*(?:\+|&|,|and)\s*%s)*)"
+                    % (_NUMBER, _NUMBER), re.I)
+_INVOICE_NUM = re.compile(r"\d{1,6}|[A-Za-z]+-\d{4}-\d+")
+_COMMON_WORDS = {"from", "invoice", "deposit", "draw", "retainer", "project",
+                 "payment"}
+
+
+def invoice_numbers(num: str, description: str) -> set:
+    """The invoice numbers a book entry carries, in its Num field or its text.
+
+    The bank's own references (TRANSFER-1879313573) also land in Num, and are
+    not invoice numbers.
+    """
+    found = {num.lower()} if _INVOICE_NUM.fullmatch(num) else set()
+    for group in _NAMED.findall(description):
+        found.update(n.lstrip("#").lower() for n in re.findall(_NUMBER, group))
+    found.update(re.findall(r"#(\d+)", description))
+    return found
+
+
+def _words(text: str) -> set:
+    return set(re.findall(r"[^\W\d_]{4,}", text.lower())) - _COMMON_WORDS
+
+
+def find_booked(txn: Txn, entries, claimed: set,
+                match_unnumbered: bool = True) -> Optional[str]:
+    """Say where an invoice is already booked, or None if it is not.
+
+    `entries` is `Book.sales_entries()`. The invoice number decides it when the
+    entry has one, whatever the date, account or amount: a retainer draw is
+    booked from Client Deposits weeks after the invoice, under its number.
+
+    An entry with no number needs the client's name and the amount to agree.
+    The amount alone is not enough, because round figures recur across
+    clients. Each such entry answers for one invoice only; `claimed` records
+    the ones used.
+    """
+    number = (txn.source_id or "").lower()
+    unnumbered = []
+    for index, entry in enumerate(entries):
+        numbers = invoice_numbers(entry.num, entry.description)
+        if number and number in numbers:
+            return "invoice %s is already in the book on %s (%s)" % (
+                txn.source_id, entry.date, entry.description)
+        if not numbers and index not in claimed:
+            unnumbered.append((index, entry))
+
+    if not match_unnumbered:
+        return None
+
+    # The receivable is the total; the income and deposit legs are net of tax.
+    wanted = {(abs(leg.amount), leg.currency) for leg in txn.legs
+              if leg is txn.primary or leg.account.startswith(INCOME)}
+    client = _words(txn.counterparty or "")
+    due = txn.primary.amount
+    hits = []
+    for index, entry in unnumbered:
+        gap = abs((entry.date - txn.date).days)
+        if gap > UNNUMBERED_WINDOW or not client & _words(entry.description):
+            continue
+        short_by_fee = any(
+            currency == txn.currency and 0 < due - amount <= MAX_BANK_FEE
+            for amount, currency in entry.bank_income)
+        if wanted & entry.amounts or short_by_fee:
+            hits.append((gap, index, entry))
+    if not hits:
+        return None
+    _, index, entry = min(hits, key=lambda hit: hit[:2])
+    claimed.add(index)
+    return ("same client and amount already in the book on %s (%s), with no "
+            "invoice number" % (entry.date, entry.description))
 
 
 # ------------------------------------------------------- Upwork mirror invoices

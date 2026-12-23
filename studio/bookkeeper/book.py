@@ -9,7 +9,7 @@ import os
 import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from fractions import Fraction
 from typing import Dict, List, Optional, Set, Tuple
 
@@ -24,6 +24,17 @@ NS = {
 
 # Account types that represent real money and can therefore anchor an import.
 BANKISH = {"BANK", "CASH", "CREDIT", "ASSET", "LIABILITY"}
+
+
+@dataclass
+class SalesEntry:
+    """A booked transaction that recognises a sale or moves a client deposit."""
+
+    date: date
+    num: str
+    description: str
+    amounts: Set[Tuple]        # (absolute amount, currency) of each sales leg
+    bank_income: Set[Tuple]    # income posted straight from a bank, same shape
 
 
 @dataclass
@@ -52,6 +63,7 @@ class Book:
         # settled it, and exact-date matching would re-post all of those.
         self.by_amount: Dict[Tuple, List] = {}
         self.txn_count = 0
+        self._sales: Optional[List[SalesEntry]] = None
         self._load()
 
     # ------------------------------------------------------------------ load
@@ -194,6 +206,49 @@ class Book:
                     income, currency,
                 ))
         out.sort(key=lambda row: (row[0], row[1]))
+        return out
+
+    def sales_entries(self) -> List[SalesEntry]:
+        """Every entry that could be an invoice already booked.
+
+        That is one with an income leg, a Client Deposits leg, or a debit to
+        Accounts Receivable. A payment that only clears a receivable is left
+        out even when it names the invoice: it says the money arrived, not that
+        the sale was booked. Upwork earnings are left out too; the Upwork
+        screen compares invoices with those.
+        """
+        if self._sales is not None:
+            return self._sales
+        root = ET.fromstring(self._read_bytes(self.path))
+        out: List[SalesEntry] = []
+        for txn in root.iter("{%s}transaction" % NS["gnc"]):
+            posted = txn.find("trn:date-posted/ts:date", NS)
+            if posted is None:
+                continue
+            amounts, income = set(), set()
+            has_bank = on_platform = False
+            for split in txn.iter("{%s}split" % NS["trn"]):
+                acc = self.accounts.get(split.find("split:account", NS).text)
+                if acc is None:
+                    continue
+                qty = Fraction(split.find("split:quantity", NS).text)
+                on_platform = on_platform or "Funds Upwork" in acc.path
+                has_bank = has_bank or acc.type == "BANK"
+                if acc.type == "INCOME":
+                    income.add((abs(qty), acc.currency))
+                elif ":Client Deposits" in acc.path or (
+                        ":Accounts Receivable" in acc.path and qty > 0):
+                    amounts.add((abs(qty), acc.currency))
+            if on_platform or not (amounts or income):
+                continue
+            out.append(SalesEntry(
+                date=datetime.strptime(posted.text[:10], "%Y-%m-%d").date(),
+                num=(txn.findtext("trn:num", "", NS) or "").strip(),
+                description=(txn.findtext("trn:description", "", NS) or "").strip(),
+                amounts=amounts | income,
+                bank_income=income if has_bank else set(),
+            ))
+        self._sales = out
         return out
 
     def contains(self, txn) -> bool:
