@@ -68,6 +68,9 @@ cite the follow-up's local ID in the handover note, which `sync.py` links.
                        The description opens "Follow-up to {ID}." linking that
                        task. Nothing is posted on the original, so its
                        collaborators get no notification
+--task-field NAME=VAL  Set a custom field; repeatable. Enum takes an option name,
+                       reference a task (local ID, GID or URL), date YYYY-MM-DD,
+                       multi-enum and people a comma-separated list
 --dry-run              Preview without creating anything
 ```
 
@@ -142,9 +145,20 @@ replaces it wholesale — read the current text first:
 
 ```bash
 python3 studio/sync.py --get-task BSTD-856
-python3 studio/sync.py --update-task --task-gid {GID} \
+python3 studio/sync.py --update-task --task-gid BSTD-856 \
   --task-notes "Corrected description."
 ```
+
+## Changing a task later
+
+`--update-task` also sets the due date, assignee, section, followers and custom fields of an existing
+task, and updates its mirror block at once:
+
+```bash
+python3 studio/sync.py --update-task --task-gid NORE-042 --task-section "DOING" --task-due 2027-01-15
+```
+
+`none` clears a value. See [sync](../gods/hermes/sync.md#setting-fields-on-a-task).
 
 ## Notes
 
