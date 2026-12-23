@@ -106,8 +106,9 @@ A File cell is one path, a comma list, or a glob with its count:
 
 ## The handover page
 
-`--handover` replaces three things in the page's data: `review`, `review_note`, and the
-**Full-review definition** group, rebuilt from the gate's rows. It appends a
+`--handover` replaces four things in the page's data: `review`, `review_note`, `files` (the
+full paths of the notes and the comment, the comment empty when there is no such file), and
+the **Full-review definition** group, rebuilt from the gate's rows. It appends a
 **Review gate (date)** group with every row and sets the Workflow item "Review gate
 run" to pass. Everything else on the page is left alone, and running it twice gives
 the same page. Statuses are `pass` and `fail`, plus `na` for a row that does not apply

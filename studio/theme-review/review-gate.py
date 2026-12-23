@@ -44,7 +44,7 @@ a skipped one: a gate that passes what it could not check is worse than no gate.
 `--handover-json` writes the handover page's JSON fragment built from these results
 (review type, review note, the definition group, the gate group). `--handover`
 writes the same fragment into an existing handover page's `handover-data` block,
-replacing those keys and leaving everything else on the page alone.
+with the paths of the notes and the comment, replacing those keys and leaving everything else on the page alone.
 """
 import argparse
 import fnmatch
@@ -672,7 +672,10 @@ def handover_fragment(result):
 HANDOVER_RE = re.compile(r'(<script type="application/json" id="handover-data">)(.*?)(</script>)', re.S)
 
 
-def write_handover(page, fragment):
+def write_handover(page, fragment, notes, comment):
+    """Write the gate's results into the page. `files` is set here too: the page shows
+    both paths, and one written by hand without them came out blank. A comment that does
+    not exist (a pre-submission review has none) is "", so the page offers no dead link."""
     text = page.read_text()
     m = HANDOVER_RE.search(text)
     if not m:
@@ -682,6 +685,9 @@ def write_handover(page, fragment):
     data["review_note"] = fragment["review_note"]
     if "ticket" in fragment:
         data["ticket"] = fragment["ticket"]
+    data["files"] = {**(data.get("files") or {}),
+                     "comment": str(Path(comment).resolve()) if Path(comment).is_file() else "",
+                     "notes": str(Path(notes).resolve())}
     keep = [g for g in data.get("groups", [])
             if g.get("name") != "Full-review definition" and not g.get("name", "").startswith("Review gate")]
     for g in keep:
@@ -746,7 +752,7 @@ def main(argv=None):
         Path(a.handover_json).write_text(json.dumps(fragment, indent=1, ensure_ascii=False) + "\n")
         print("handover json written to %s" % a.handover_json)
     if a.handover:
-        write_handover(Path(a.handover), fragment)
+        write_handover(Path(a.handover), fragment, notes, comment)
         print("handover page updated: %s" % a.handover)
     return 0 if result["postable"] else 1
 
