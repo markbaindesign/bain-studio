@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **The dashboard can fill three monitors.** A button opens one window on each, every window remembers its screen, and the same button goes back to one. Also `dashboard-app.sh --split`.
+
+### Changed
+- **The studio dashboard is redesigned as a web app, with day and night colours.** An icon menu runs down the left side. Home opens on available cash, the forecast and what needs attention. Money has an Accounts screen, a day-by-day Cashflow timeline, Income and projects, and Configs. Each movement shows the amount in its own currency and any price change. Old addresses still work, and the charts no longer load a library from the internet.
+
 ## [2.36.0] - 2026-12-23
 
 ### Added
