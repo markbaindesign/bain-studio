@@ -55,3 +55,27 @@ def test_account_missing_from_the_snapshot_is_at_zero_not_unassigned():
     short, tables, unassigned = cashflow.build_forecast(d, END)
     assert (short, unassigned) == ([], [])
     assert rows_for(tables, "Business (EUR)")[-1][3:5] == (-90, 0)
+
+
+def test_a_bill_carries_its_own_currency_and_price_change():
+    d = data(1000, 10, 500, ("App", "2026-10-10", 41.10, "Wise Business (USD)"),
+             ("Rent", "2026-10-11", 90, "BBVA EUR"))
+    d["upcoming_all"][0].update(source_amount=48.35, source_currency="USD", price_change_pct=12)
+    d["upcoming_all"][1].update(source_amount=90, source_currency="EUR")
+    _, tables, _ = cashflow.build_forecast(d, END)
+    assert rows_for(tables, "Business (USD)")[0][6] == "USD 48.35, price changed +12%"
+    assert rows_for(tables, "BBVA (EUR)")[0][6] == ""
+
+
+def test_the_daily_report_shows_both(monkeypatch, tmp_path):
+    monkeypatch.setenv("FINANCE_DATA_DIR", str(tmp_path))
+    monkeypatch.syspath_prepend(str(Path(__file__).parent.parent / "scripts"))
+    import account_forecast_report as report
+    d = data(1000, 10, 500, ("App", "2026-10-10", 41.10, "Wise Business (USD)"),
+             ("Mystery", "2026-10-12", 5, "Unknown"))
+    for bill in d["upcoming_all"]:
+        bill.update(source_amount=48.35, source_currency="USD", price_change_pct=-15)
+    _, tables, unassigned = cashflow.build_forecast(d, END)
+    assert "(USD 48.35, price changed -15%)" in report.format_table(*tables[0])
+    assert report.format_unassigned(unassigned) == (
+        "2026-10-12  Mystery  €5.00  (USD 48.35, price changed -15%)")

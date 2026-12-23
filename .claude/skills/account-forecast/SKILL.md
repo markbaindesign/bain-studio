@@ -20,7 +20,7 @@ Read `/media/data/Dropbox/Work/Admin/Financial/Accounting/accounts.json`. If mor
 
 Key fields:
 - `bank_balances` — current balance per account
-- `upcoming_all` — every predicted transaction, each with `date`, `label`, `amount`, `type` (`fixed`, `tax`, `draw`, `income`, ...), and `account`. Income entries also carry a `tier`.
+- `upcoming_all` — every predicted transaction, each with `date`, `label`, `amount`, `type` (`fixed`, `tax`, `draw`, `income`, ...), and `account`. Income entries also carry a `tier`. `amount` is always EUR. `source_amount` and `source_currency`, when present, are what is really charged or paid. `price_change_pct`, when present, means a bill's latest charge is that far from its recent average.
 
 ### 1b. Check there is income — stop if there isn't
 
@@ -74,6 +74,10 @@ Then, per account, a table:
 
 | Date | Label | Type | Amount | Running balance |
 |---|---|---|---|---|
+
+When `source_currency` is not EUR, show both in the Amount column, e.g. `€41.10 (USD 48.35)`. The running balance stays in EUR.
+
+List each bill with a `price_change_pct` once, under the tables: its label, the change and the new amount. The forecast already uses the new figure.
 
 Mark the row where balance goes negative clearly (e.g. `⚠ SHORTFALL`).
 
