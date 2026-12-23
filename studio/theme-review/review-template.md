@@ -93,6 +93,27 @@ function an earlier review dissected. The third item, the mobile menu's focus
 trap, sat on this template's own "Still needs a human" list through all three
 passes and never got a verdict.
 
+**Describe the problem, not the code.** A Trac comment does not give ready-to-paste
+CSS, PHP or JS. For each item, required or recommended, it gives:
+
+1. What is wrong, and the exact steps to see it: the settings, the menu or content,
+   the window width.
+2. The cause, with file and line.
+3. What a working fix must do, as a condition the author can test and the next
+   review can check. For example: "every submenu link is readable at any width above
+   768px, under the first and the last menu item, with and without the Contact Us
+   button".
+
+It may name a direction ("list the third level inside the dropdown"). Give exact
+code only when there is one obvious answer, such as removing a line that does
+nothing. Still try a fix privately, to confirm the cause and that the condition can
+be met, and record it in the notes, not in the comment.
+
+Mark's decision, 2026-12-23. One review gave the CSS for a submenu fault. The author
+pasted it exactly as written, and it moved the fault to the other edge of the screen
+in a setup the review had not tested. When we supply the code, the author stops
+testing and we own the result.
+
 ## Where a handbook sentence is narrower than it reads
 
 Section 9 says "only one type of line ending is used", which reads theme-wide.
@@ -536,8 +557,10 @@ characters and should have been 3,500. A reviewer has not got time to write down
 everything they did or everything that is wrong, and an author has not got time to
 read it. Detail earns its place in a comment only when the author needs it to act.
 
-Per item, the author needs four things: what the code does and where, the rule it
-breaches quoted with its URL, and what would resolve it. That is all.
+Per item, the author needs four things: what is wrong and the steps to see it, the
+cause with file and line, the rule it breaches quoted with its URL, and what a working
+fix must do, as a testable condition. That is all. The code for the fix is not one of
+them: see "Describe the problem, not the code" under Rules.
 
 Leave out of the comment: how the finding was reached, what was measured and what
 the numbers were, which core function proves it and at what line, how many
@@ -690,8 +713,9 @@ are <n> required items.
 
 '''1. <One-line statement of the defect>'''
 
-<What the code does, at file:line. The rule it breaches, quoted, with the
-handbook URL. What would resolve it.>
+<What is wrong, and the exact steps to see it. The cause, at file:line. The rule it
+breaches, quoted, with the handbook URL. What a working fix must do, as a testable
+condition.>
 
 == Recommended ==
 

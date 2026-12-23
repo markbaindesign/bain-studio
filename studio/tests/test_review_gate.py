@@ -478,7 +478,7 @@ def test_handover_fragment_and_page(tmp_path):
                        {"name": "Workflow", "items": [{"label": "Review gate run", "status": "na", "note": ""}]}]}
     page.write_text('<p>keep</p><script type="application/json" id="handover-data">%s</script><p>tail</p>'
                     % json.dumps(data))
-    gate.write_handover(page, frag)
+    gate.write_handover(page, frag, tmp_path / "notes.md", tmp_path / "comment.txt")
     text = page.read_text()
     assert text.startswith("<p>keep</p>") and text.endswith("<p>tail</p>")
     new = json.loads(gate.HANDOVER_RE.search(text).group(2))
@@ -488,9 +488,26 @@ def test_handover_fragment_and_page(tmp_path):
     assert names[2].startswith("Review gate")
     assert new["groups"][1]["items"][0]["status"] == "pass"  # partial, but postable
     assert "ready to post: yes" in new["groups"][1]["items"][0]["note"]
-    gate.write_handover(page, frag)  # idempotent: no second gate group
+    gate.write_handover(page, frag, tmp_path / "notes.md", tmp_path / "comment.txt")  # idempotent: no second gate group
     again = json.loads(gate.HANDOVER_RE.search(page.read_text()).group(2))
     assert len(again["groups"]) == 3
+
+
+@pytest.mark.parametrize("old", [{}, {"files": None}, {"files": {"comment": "old.txt", "notes": "old.md"}}])
+def test_cli_handover_sets_the_file_paths(tmp_path, old):
+    notes, z, comment, ev, mirror = build(tmp_path)
+    page = tmp_path / "page.html"
+    page.write_text('<script type="application/json" id="handover-data">%s</script>' % json.dumps(old))
+    args = [str(notes), "--zip", str(z), "--mirror", str(mirror), "--handover", str(page)]
+
+    def files():
+        return json.loads(gate.HANDOVER_RE.search(page.read_text()).group(2))["files"]
+
+    gate.main(args)
+    assert files() == {"comment": str(comment.resolve()), "notes": str(notes.resolve())}
+    comment.unlink()
+    gate.main(args)
+    assert files() == {"comment": "", "notes": str(notes.resolve())}
 
 
 def test_cli_exit_status(tmp_path, monkeypatch):
@@ -514,7 +531,7 @@ def test_handover_gate_item_fails_when_not_postable(tmp_path):
     page = tmp_path / "page.html"
     data = {"groups": [{"name": "Workflow", "items": [{"label": "Review gate run", "status": "na"}]}]}
     page.write_text('<script type="application/json" id="handover-data">%s</script>' % json.dumps(data))
-    gate.write_handover(page, frag)
+    gate.write_handover(page, frag, tmp_path / "notes.md", tmp_path / "comment.txt")
     new = json.loads(gate.HANDOVER_RE.search(page.read_text()).group(2))
     item = new["groups"][1]["items"][0]
     assert item["status"] == "fail" and "ready to post: no" in item["note"]
@@ -554,7 +571,7 @@ def test_pre_submission_handover_has_no_ticket(tmp_path):
     data = {"ticket": 4242, "groups": [{"name": "Workflow",
                                         "items": [{"label": "Review gate run", "status": "na"}]}]}
     page.write_text('<script type="application/json" id="handover-data">%s</script>' % json.dumps(data))
-    gate.write_handover(page, frag)
+    gate.write_handover(page, frag, tmp_path / "notes.md", tmp_path / "comment.txt")
     new = json.loads(gate.HANDOVER_RE.search(page.read_text()).group(2))
     assert new["ticket"] == 0
     assert "ready to submit: yes" in new["groups"][1]["items"][0]["note"]
