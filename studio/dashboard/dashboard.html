@@ -11,26 +11,30 @@
 <link rel="stylesheet" href="/static/dashboard.css">
 </head>
 <body>
-<header class="top">
-  <a class="brand" href="#home">Bain Design</a>
+<header class="rail">
+  <a class="brand" href="#home" aria-label="Bain Design, home">Bd</a>
   <nav class="tabs" id="tabs" aria-label="Main"></nav>
-  <div class="top-end">
+  <div class="rail-end">
     <span class="status" id="status" role="status">Loading</span>
-    <button class="icon-btn" id="refresh" type="button" aria-label="Refresh" title="Refresh">
-      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 8A5.5 5.5 0 1 1 11.6 3.8L13.5 5.5M13.5 2v3.5H10"/></svg>
-    </button>
-    <button class="icon-btn" id="windows" type="button">
-      <svg width="20" height="16" viewBox="0 0 20 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M1 3h5v8H1zM7.5 3h5v8h-5zM14 3h5v8h-5zM2 14h3M8.5 14h3M15 14h3"/></svg>
-    </button>
+    <div class="tools">
+      <button class="icon-btn" id="refresh" type="button" aria-label="Refresh" title="Refresh">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 8A5.5 5.5 0 1 1 11.6 3.8L13.5 5.5M13.5 2v3.5H10"/></svg>
+      </button>
+      <button class="icon-btn" id="windows" type="button">
+        <svg width="20" height="16" viewBox="0 0 20 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M1 3h5v8H1zM7.5 3h5v8h-5zM14 3h5v8h-5zM2 14h3M8.5 14h3M15 14h3"/></svg>
+      </button>
+    </div>
     <button class="theme" id="themeSwitch" type="button" role="switch" aria-checked="false" aria-label="Night colours">
       <span class="d"><svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="2.6"/><path d="M7 1v1M7 12v1M1 7h1M12 7h1M2.8 2.8l.7.7M10.5 10.5l.7.7M2.8 11.2l.7-.7M10.5 3.5l.7-.7"/></svg>Day</span>
       <span class="n"><svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M12 8.6A5.3 5.3 0 0 1 5.4 2 5.3 5.3 0 1 0 12 8.6z"/></svg>Night</span>
     </button>
   </div>
 </header>
+<div class="content">
 <nav class="subnav" id="subnav" aria-label="Screens" hidden></nav>
 <div class="banner" id="banner" role="alert" hidden></div>
 <main id="screen" tabindex="-1"></main>
+</div>
 <script type="module" src="/static/js/app.js"></script>
 </body>
 </html>

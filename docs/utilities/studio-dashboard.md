@@ -25,6 +25,9 @@ The server reads the finance config files once, when it starts. **Restart it aft
 
 ## Tabs and screens
 
+The tabs are the icon menu down the left side, with Refresh, the monitor split and the day and night
+switch at its foot. On a phone the menu is a bar across the top.
+
 A screen's address is `#<tab>/<screen>` (e.g. `#finance/cashflow`); a bare `#<tab>` is its first
 screen. Addresses from before the redesign (`#highlights`, `#finance/overview`) still work.
 
@@ -91,7 +94,7 @@ No build step: `dashboard.html` is the page frame and `static/js/` holds plain E
 
 | File | Holds |
 |---|---|
-| `app.js` | The tabs and screens (`TABS`), addresses, loading, errors, the five-minute refresh |
+| `app.js` | The tabs, their icons and screens (`TABS`), addresses, loading, errors, the five-minute refresh |
 | `home.js`, `accounts.js`, `cashflow.js`, `income.js`, `configs.js`, `kf.js`, `pipeline.js`, `ops.js` | One screen each: `load(params)` fetches, `render(el, data, params)` draws |
 | `charts.js` | The charts, drawn as SVG with no library |
 | `util.js` | Formatting, dates, account names and colours, daily balances |

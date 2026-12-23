@@ -13,12 +13,12 @@ import ops from './ops.js';
    asOf is when the data was made, where that is not data.generated_at.
    auto: false keeps it out of the five-minute refresh. */
 const TABS = {
-  home:     { label: 'Home',     screens: { overview: ['Home', home] } },
-  finance:  { label: 'Money',    screens: { accounts: ['Accounts', accounts], cashflow: ['Cashflow', cashflow],
+  home:     { label: 'Home',     icon: 'M3 9l7-6 7 6v8H3z', screens: { overview: ['Home', home] } },
+  finance:  { label: 'Money',    icon: 'M3 15l4-5 4 3 6-8', screens: { accounts: ['Accounts', accounts], cashflow: ['Cashflow', cashflow],
                                             income: ['Income and projects', income], configs: ['Configs', configs] } },
-  kf:       { label: 'KF hours', screens: { overview: ['KF hours', kf] } },
-  pipeline: { label: 'Pipeline', screens: { overview: ['Pipeline', pipeline] } },
-  ops:      { label: 'Ops',      screens: { overview: ['Ops', ops] } },
+  kf:       { label: 'KF hours', icon: 'M10 3a7 7 0 100 14 7 7 0 000-14zM10 6v4l3 2', screens: { overview: ['KF hours', kf] } },
+  pipeline: { label: 'Pipeline', icon: 'M3 4h14l-5 6v6l-4-2v-4z', screens: { overview: ['Pipeline', pipeline] } },
+  ops:      { label: 'Ops',      icon: 'M4 4h12v5H4zM4 11h12v5H4z', screens: { overview: ['Ops', ops] } },
 };
 // Addresses from before the redesign, so old bookmarks still land.
 const MOVED = { highlights: 'home', 'finance/overview': 'finance/income' };
@@ -45,7 +45,7 @@ function route() {
 }
 
 function navigation(r) {
-  $('tabs').innerHTML = Object.entries(TABS).map(([id, t]) => link('#' + id, t.label, id === r.tab)).join('');
+  $('tabs').innerHTML = Object.entries(TABS).map(([id, t]) => link('#' + id, `<svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${t.icon}"/></svg>${t.label}`, id === r.tab)).join('');
   const screens = Object.entries(TABS[r.tab].screens);
   $('subnav').hidden = screens.length < 2;
   $('subnav').innerHTML = screens.map(([id, [label]]) => link(`#${r.tab}/${id}`, label, id === r.screen)).join('');
