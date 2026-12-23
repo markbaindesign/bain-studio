@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.34.0] - 2026-12-23
+
+### Changed
+- **A theme review comment describes the problem, not the code.** The review template asks for the steps to see each fault, its cause, and what a working fix must do as a testable condition. The reviewer's own trial fix stays in the notes (BSTD-995).
+
+### Fixed
+- **A handover page always names its notes and comment.** `review-gate.py --handover` writes both paths itself, so a page made without them is no longer blank (BSTD-995).
+
 ## [2.33.0] - 2026-12-22
 
 ### Added
