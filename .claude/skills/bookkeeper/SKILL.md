@@ -78,27 +78,31 @@ never list either as a feed to chase or as outstanding work.
 9. **Commit** with `--commit`. Report what was written, the backup path, and the
    verified closing balances.
 10. **Review the recurring bills.** Once every feed is committed, run
-    `python3 studio/dashboard/recurring_review.py`. It prints three things from the
+    `python3 /media/data/dev/bain-studio/studio/dashboard/recurring_review.py`. It prints three things from the
     book and decides nothing: each bill on the list with its latest charges, each ended
     bill with any charge since, and the last 45 days of expenses that are on neither
     list. Read it the way Mark would read a statement, then edit
     `Accounting/config/recurring-transactions.yaml` to match what happened. This is
     judgement, on purpose: do not ask for a script to do it.
     - **Settle the obvious yourself and say so in one line each.** A bill charged under
-      a new wording (add the wording to `also`), a moved billing account, a changed day,
-      a price rise. Amounts are never stored, so a new price needs no edit.
+      a new wording (add the wording to `also`), a changed day, a price rise, or a moved
+      billing account. The report flags a moved account itself ("BUT THE LIST SAYS")
+      and prints the name to use; `billing_account` only ever takes a name the report
+      prints that way, never the book's own account name. Amounts are never stored, so a new price needs no edit.
     - **A listed bill with no charge when one was due** (a monthly bill over about 40
       days old, an annual one past its date): ask whether it was cancelled. If so, move
       it to `ended` with the date of its last charge.
-    - **An ended bill charged again:** tell Mark first, before anything else in the
-      report. The cancellation did not take.
+    - **An ended bill charged again:** read the description first, since the match is
+      on a word and may be another merchant. If it is that bill, tell Mark before
+      anything else in the report: the cancellation did not take.
     - **An unlisted expense that looks like a bill:** a charge a month or a year after
       an earlier one from the same merchant, or anything in a software or services
       account. Bank fees, tax payments, payroll and plain purchases are not bills.
     - **Ask Mark in one batch** only what the book cannot say: is it the studio's cost
       or a client's (`for: client`), is it one-off or recurring, and on what schedule.
       Give your own answer with each question. A one-off needs no entry.
-    Then report `fixed_costs` if the total moved. Fields and reasoning:
+    The report's first line gives the fixed-cost total. Say so if it differs from
+    `fixed_costs` in `Accounting/accounts.json`. Fields and reasoning:
     `docs/utilities/recurring-costs.md`.
 11. **Report what is still outstanding** — held-back lines, feeds not yet pulled.
 12. **Tidy the old statements**, once every feed is committed. Run `tidy-statements`,

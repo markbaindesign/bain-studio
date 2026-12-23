@@ -85,6 +85,19 @@ def _bill_dates(entry):
     return dates
 
 
+BILL_FOR = ('business', 'client')
+
+
+def _check_bill_words(entry):
+    """`keyword` and each `also` must be a non-empty string. An empty one, or `also`
+    written as a bare string, would match nearly every expense in the book."""
+    keyword, also = entry.get('keyword'), entry.get('also', [])
+    if not isinstance(keyword, str) or not keyword.strip():
+        raise RuntimeError(f"recurring-transactions.yaml: an entry has no keyword ({entry.get('label')!r})")
+    if not isinstance(also, list) or not all(isinstance(w, str) and w.strip() for w in also):
+        raise RuntimeError(f"{keyword}: also must be a list of non-empty strings")
+
+
 def _load_upcoming_patterns():
     """Recurring bill -> billing account map, edited as data, not code -- see
     FINANCE_CONFIG_DIR/recurring-transactions.yaml. No hardcoded fallback: billing-
@@ -99,6 +112,10 @@ def _load_upcoming_patterns():
         raise RuntimeError(f"recurring-transactions.yaml not found at {cfg_path} -- no hardcoded fallback")
     docs = list(yaml.safe_load_all(cfg_path.read_text()))
     data = next((d for d in docs if isinstance(d, dict) and "recurring" in d), {})
+    for e in data["recurring"]:
+        _check_bill_words(e)
+        if e.get("for", "business") not in BILL_FOR:
+            raise RuntimeError(f"{e['keyword']}: for must be one of {', '.join(BILL_FOR)}, not {e['for']!r}")
     return [{
         "keyword":         e["keyword"],
         "label":           e["label"],
@@ -597,14 +614,18 @@ def _fixed_costs(rows):
         if pattern['for'] != 'business':
             continue
         if pattern['cadence'] == 'annual':
+            found = False
             for spec, periods in zip(pattern['dates'], _annual_periods(matches, pattern['dates'])):
                 if not periods:
                     if len(pattern['dates']) > 1:
                         continue
                     periods = _monthly_periods(matches)
+                found = True
                 amount = _forecast_amount(periods)['amount']
                 items.append({'label': spec['label'], 'cadence': 'annual',
                               'amount': amount, 'monthly': round(amount / 12, 2)})
+            if not found:       # charges exist, but none near any of its dates
+                unmatched.append(pattern['label'])
         else:
             amount = _forecast_amount(_monthly_periods(matches))['amount']
             items.append({'label': pattern['label'], 'cadence': 'monthly',

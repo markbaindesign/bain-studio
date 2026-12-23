@@ -174,7 +174,7 @@ def _rows(*charges):
     for txn, day, desc, leaf, amount in charges:
         rows.append({"txn": txn, "date": day, "desc": desc, "path": "Root Account:Expenses:" + leaf,
                      "type": "EXPENSE", "cur": "EUR", "val": amount, "qty": amount, "eur": amount})
-        rows.append({"txn": txn, "date": day, "desc": desc, "path": "Root Account:Assets:Bank One",
+        rows.append({"txn": txn, "date": day, "desc": desc, "path": "Root Account:Assets:Current Assets:BBVA (EUR) ...0000",
                      "type": "BANK", "cur": "EUR", "val": -amount, "qty": -amount, "eur": -amount})
     return rows
 
@@ -216,9 +216,57 @@ def test_review_lists_what_the_book_says(parser, tmp_path, monkeypatch):
     got = recurring_review.review(_rows(*BOOK, (9, "2027-01-04", "Oldplan", "Software", 20.0)),
                                   parser.UPCOMING_PATTERNS, ended, dt.date(2027, 1, 5))
     acme = got["bills"][0]
-    assert (acme["last"]["date"], acme["last"]["paid_from"], acme["days_since"]) == ("2026-11-01", "Bank One", 65)
+    # The book's own account name is shown as the label the list uses, so a bill that
+    # has not moved is not reported as moved.
+    assert (acme["last"]["date"], acme["last"]["paid_from"], acme["days_since"]) == ("2026-11-01", "BBVA EUR", 65)
+    assert not acme["account_differs"]
     assert got["bills"][3]["last"] is None
     assert [c["date"] for c in got["ended"][0]["charged_after"]] == ["2027-01-04"]
     # Only the charge on neither list, with the year-earlier one that suggests it is annual.
     assert [(c["desc"], c["earlier"]) for c in got["unlisted"]] == [("Fonts renewal", ["2025-12-12"])]
-    assert "CHARGED AFTER IT ENDED" in recurring_review.render(got, 45)
+    text = recurring_review.render(got, 45, 204.67, ["Gone"])
+    assert 'AFTER IT ENDED (check it is this bill): 2027-01-04 20.00 EUR "Oldplan"' in text
+    assert "204.67 EUR a month" in text and "nothing in the book matches: Gone" in text
+
+
+def test_a_new_direct_debit_does_not_borrow_another_bills_history(parser, tmp_path, monkeypatch):
+    import recurring_review
+    _list(parser, tmp_path, monkeypatch, "recurring: []\n")
+    rows = _rows((1, "2026-11-01", "Adeudo de telefonica 77", "Phone", 124.0),
+                 (2, "2026-12-01", "Adeudo de gimnasio 12", "Misc", 30.0))
+    got = recurring_review.review(rows, [], [], dt.date(2026, 12, 2), days=5)
+    assert [(c["desc"], c["earlier"]) for c in got["unlisted"]] == [("Adeudo de gimnasio 12", [])]
+
+
+def test_the_larger_outflow_is_the_paying_account():
+    import recurring_review
+    rows = [{"txn": 1, "type": "BANK", "val": -1.0, "path": "A:Wise (Personal):Wise Main (USD)"},
+            {"txn": 1, "type": "BANK", "val": -49.0, "path": "A:BBVA (EUR) ...0000"}]
+    assert recurring_review._list_name(recurring_review._paid_from(rows)[1]) == "BBVA EUR"
+
+
+@pytest.mark.parametrize("entry", [
+    "keyword: Acme, also: Fonts", "keyword: Acme, also: ['']", "keyword: '', also: []",
+    "keyword: Acme, for: Business"])
+def test_a_list_entry_that_would_match_everything_is_refused(parser, tmp_path, entry):
+    (tmp_path / "recurring-transactions.yaml").write_text(
+        "recurring:\n  - {%s, label: Acme, type: fixed, billing_account: BBVA EUR, day_of_month: 1}\n" % entry)
+    with pytest.raises(RuntimeError):
+        parser._load_upcoming_patterns()
+
+
+@pytest.mark.parametrize("ended", ["2026-12", "soon"])
+def test_an_ended_bill_needs_a_full_date(parser, tmp_path, ended):
+    import recurring_review
+    (tmp_path / "recurring-transactions.yaml").write_text(
+        "recurring: []\nended:\n  - {keyword: Old, label: Old, ended: %s}\n" % ended)
+    with pytest.raises(RuntimeError):
+        recurring_review._load_ended(tmp_path)
+
+
+def test_an_annual_bill_with_no_charge_near_any_date_is_named(parser, tmp_path, monkeypatch):
+    _list(parser, tmp_path, monkeypatch, """recurring:
+  - {keyword: Names, label: Names, type: fixed, billing_account: BBVA EUR, cadence: annual, dates: [
+      {day_of_month: 25, month_of_year: 1}, {day_of_month: 24, month_of_year: 8}]}
+""")
+    assert parser._fixed_costs(_rows((1, "2026-05-04", "Names", "Domains", 80.0))) == (0, [], ["Names"])
