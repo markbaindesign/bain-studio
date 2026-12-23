@@ -89,12 +89,14 @@ is also under Needs you on Home.
 
 **When it will not send.** It checks the pane again first and refuses, saying why, when the question on
 screen is no longer the one you saw, when there is unsent text in the terminal's own input box, or when
-the terminal shows something it does not know. A session outside tmux, a background agent and a session
+the terminal shows something it does not know. A request too long for the terminal's screen has no
+answer buttons, because part of the command would be missing. A session outside tmux, a background agent and a session
 started by another one can only be read.
 
 **Who can use it.** Typing into a session can run anything as you, so every `/api/agents` request needs a
-key that is made when the server starts and given only to the dashboard's own page, and must be addressed
-to `localhost`. Do not put this server behind a proxy or on the network.
+key that is made when the server starts, and must be addressed to `localhost`. That keeps other websites
+out. It does not keep out programs on this machine: any of them can ask for the key, and one running as
+you could type into tmux without it. Do not put this server behind a proxy or on the network.
 
 **What can break.** Questions are read off the terminal screen, so a Claude Code update that redraws them
 can stop the answer buttons. The page then says to answer in the terminal. `read_prompt()` and `draft()`

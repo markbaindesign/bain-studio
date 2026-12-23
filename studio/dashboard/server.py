@@ -97,8 +97,9 @@ def api_windows(action):
 
 
 # The Agents page can type into Claude sessions, which can run anything. So every one of its
-# requests carries a key that only a page this server sent can read, and must be addressed to
-# this machine by name: a website that points its own name here is refused.
+# requests carries a key that another website cannot read, and must be addressed to this machine
+# by name: a website that points its own name here is refused. This keeps websites out, not local
+# programs: one running as Mark can ask for the key, and could type into tmux without it anyway.
 AGENTS_KEY = secrets.token_urlsafe(32)
 
 

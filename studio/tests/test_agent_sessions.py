@@ -113,6 +113,44 @@ def test_unsent_text_is_told_from_a_suggestion():
     assert a.draft(PERMISSION) is None
 
 
+DIVIDED = f"""  harmless
+{RULE}
+ Bash command
+ Tidy up
+{"╌" * 60}
+ │ rm -rf important
+ │ cat > x <<'X'
+ │ {"─" * 58}
+ {"─" * 59}
+ │  harmless
+ │ X
+{"╌" * 60}
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+ tab to amend · esc to cancel
+"""
+
+
+def test_dashes_in_a_command_do_not_hide_what_is_above_them():
+    p = a.read_prompt(DIVIDED)
+    assert "rm -rf important" in p["detail"] and p["detail"].startswith("Bash command")
+
+
+def test_a_request_that_does_not_fit_on_the_screen_is_not_offered():
+    cut = PERMISSION.split(RULE + "\n")[1]
+    assert a.read_prompt(cut) is None
+    assert a.read_prompt(cut.replace(" tab to amend", " ↑ 36 more lines\n tab to amend")) is None
+    assert a.read_prompt(PERMISSION.replace(" tab to amend", " ↑ 1 more line\n tab to amend")) is None
+
+
+def test_words_that_start_with_ask_are_kept():
+    p = a.read_prompt(QUESTION.replace("  Tea or coffee?\n  ❯", "  Ask the client first?\n  ❯"))
+    assert p["title"] == "Ask the client first?"
+    p = a.read_prompt(PERMISSION.replace(" Create empty file hello.txt", " Ask the server for its version"))
+    assert "Ask the server for its version" in p["detail"]
+
+
 # --- Reading a conversation ---
 
 def user(content, kind="human", **more):
@@ -262,6 +300,42 @@ def test_a_closed_session(session):
     session(box(""))
     with pytest.raises(LookupError):
         a.send("gone", "hello")
+
+
+@pytest.fixture
+def clients(session, monkeypatch):
+    """tmux clients as (last used, pid, name, session); returns what was switched."""
+    def attach(*attached, **row):
+        session(box(""), **row)
+        switched = []
+
+        def tmux(*args, text=None):
+            if args[0] == "list-clients":
+                return "".join("\t".join(map(str, c)) + "\n" for c in attached)
+            switched.append(args)
+            return ""
+        monkeypatch.setattr(a, "tmux", tmux)
+        return switched
+    return attach
+
+
+def test_show_in_terminal_prefers_the_client_already_there(clients):
+    switched = clients((100, 11, "/dev/pts/1", "w"), (900, 22, "/dev/pts/2", "other"))
+    assert a.show_terminal("s1") == 11
+    assert switched == [("switch-client", "-c", "/dev/pts/1", "-t", "w:0.0")]
+
+
+def test_show_in_terminal_otherwise_takes_the_one_used_last(clients):
+    switched = clients((900, 22, "/dev/pts/2", "other"), (1000, 33, "/dev/pts/3", "third"))
+    assert a.show_terminal("s1") == 33
+    assert switched[0][2] == "/dev/pts/3"
+
+
+def test_show_in_terminal_needs_a_client_and_a_session_in_tmux(clients):
+    for switched in (clients(), clients((1, 11, "/dev/pts/1", "w"), where="-")):
+        with pytest.raises(a.Refused):
+            a.show_terminal("s1")
+        assert switched == []
 
 
 # --- Who may ask ---

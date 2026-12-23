@@ -2,6 +2,7 @@
 The JavaScript checks need node and are skipped where it is not installed."""
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -234,6 +235,37 @@ def test_join_opens_the_single_window_before_closing_the_others(screens):
     assert desk.calls[0] == ("open", "localhost")
     assert [c[0] for c in desk.calls[1:]] == ["close"] * 3
     assert desk.windows == {"localhost"}
+
+
+class DesktopWindow:
+    def __init__(self, pid):
+        self.pid, self.raised = pid, False
+
+    def get_pid(self):
+        return self.pid
+
+    def activate(self, when):
+        self.raised = True
+
+
+def test_the_nearest_parents_window_is_raised(screens, monkeypatch):
+    monkeypatch.setattr(screens, "ancestors", lambda pid: [pid, 50, 40, 30])
+    near, far, other = DesktopWindow(40), DesktopWindow(30), DesktopWindow(7)
+    desk = FakeDesktop(THREE)
+    desk.settle = lambda seconds=0: None
+    desk.windows = lambda: [far, other, near]
+    screens.raise_window(desk, 60)
+    assert (near.raised, far.raised, other.raised) == (True, False, False)
+    desk.windows = lambda: [other]
+    with pytest.raises(SystemExit):
+        screens.raise_window(desk, 60)
+    assert not other.raised
+
+
+def test_ancestors_start_with_the_process_itself(screens):
+    chain = screens.ancestors(os.getpid())
+    assert chain[0] == os.getpid() and os.getppid() in (chain[1:2] or [os.getppid()])
+    assert screens.ancestors(2 ** 30) == [2 ** 30]
 
 
 def test_the_windows_button_reports_success_and_failure(client, monkeypatch):

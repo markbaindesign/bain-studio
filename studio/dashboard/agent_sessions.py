@@ -205,14 +205,18 @@ def conversation(path):
 
 _OPTION = re.compile(r'^\s*(?:❯\s*)?(\d)\.\s+(?:\[(.)\]\s+)?(\S.*)$')
 _FOOT = re.compile(r'esc to cancel')
-_RULE = re.compile(r'^\s*[─━]{20,}\s*$')
+# Claude draws its own rules from the first column. Everything inside a request is indented, so
+# a line of dashes in a command cannot pass for one and hide what stands above it.
+_RULE = re.compile(r'^─{20,}$')
+_CUT = re.compile(r'^\s*[↑↓] \d+ more lines?\b')
 _DOTS = re.compile(r'^\s*[╌┄]{20,}\s*$')
-_TABS = re.compile(r'^\s*Ask\b')
+_TABS = re.compile(r'^\s*Ask(?: · \S.*|  .*\S  +Submit)$')   # the bar over a question, not its words
 OWN_WORDS = 'Type something'
 
 
 def read_prompt(screen):
-    """The numbered question at the foot of the screen, or None when there is none.
+    """The numbered question at the foot of the screen, or None when there is none or when
+    part of it is out of sight: nobody should say yes to half a command.
 
     {title, detail, options: [{key, label, note, on}], multi, own, token}. `own` is the key
     of the "Type something else" option. `token` changes whenever the question does."""
@@ -220,8 +224,12 @@ def read_prompt(screen):
     foot = next((i for i in range(len(lines) - 1, -1, -1) if _FOOT.search(lines[i])), None)
     if foot is None:
         return None
-    top = next((i for i in range(foot - 1, -1, -1) if _RULE.match(lines[i])), -1)
+    top = next((i for i in range(foot - 1, -1, -1) if _RULE.match(lines[i])), None)
+    if top is None or any(_CUT.match(l) for l in lines[top:foot]):
+        return None
     body = [l for l in lines[top + 1:foot] if l.strip() and not _DOTS.match(l)]
+    if body and _TABS.match(body[0]):
+        body = body[1:]
 
     # The options are the last run that counts 1, 2, 3: a command may itself hold a numbered list.
     start = next((i for i in range(len(body) - 1, -1, -1)
@@ -236,7 +244,7 @@ def read_prompt(screen):
                             'on': None if m.group(2) is None else m.group(2) != ' '})
         elif line.strip() not in ('Next', 'Submit'):
             options[-1]['note'] = (options[-1]['note'] + ' ' + line.strip()).strip()
-    head = [l.strip() for l in body[:start] if not _TABS.match(l)]
+    head = [re.sub(r'^\s*│ ?', '', l).strip() for l in body[:start]]
     own = next((o['key'] for o in options if o['label'].startswith(OWN_WORDS)), None)
     title, detail = (head[-1], head[:-1]) if head else ('', [])
     if options[0]['label'] == 'Submit answers':
