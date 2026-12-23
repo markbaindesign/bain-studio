@@ -302,11 +302,11 @@ def api_cashflow():
             'accounts': [{
                 'name': name, 'start': round(start, 2),
                 'rows': [{'date': dt, 'label': lb, 'type': ty, 'amount': round(delta, 2),
-                          'balance': round(run, 2), 'shortfall': flag}
-                         for dt, lb, ty, delta, run, flag in rows],
+                          'balance': round(run, 2), 'shortfall': flag, 'note': note}
+                         for dt, lb, ty, delta, run, flag, note in rows],
             } for name, start, rows in sorted(tables)],
             'unassigned': [{'date': t['date'], 'label': t['label'], 'amount': t['amount'],
-                            'type': t.get('tier') or t.get('type')}
+                            'type': t.get('tier') or t.get('type'), 'note': cashflow.charge_note(t)}
                            for t in unassigned if t['date'] <= str(window_end)],
         }
 

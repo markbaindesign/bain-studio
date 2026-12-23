@@ -56,13 +56,20 @@ never list either as a feed to chase or as outstanding work.
    statement files by hand, and never delete the old ones before the import.
 2. **Check the book is closed.** A `.LCK` beside `accounts.gnucash` means GnuCash has
    it open; the tool refuses and is right to. Ask Mark to close it.
-3. **Dry run** each feed with the `import` line step 1 printed. Report the five
-   counts: ready, needs review, possible duplicates, already in book, unbalanced.
+3. **Dry run** each feed with the `import` line step 1 printed. Report the six
+   counts: ready, needs review, possible duplicates, partly booked, already in book,
+   unbalanced.
 4. **Work the possible-duplicates list first.** These are same-amount entries a few
    days either side of one already booked — nearly always the same transaction
    hand-entered on a different date. Check each against the book before assuming it
    is new. Getting this wrong double-counts income. Once confirmed as already
    booked, re-run with `--acknowledge-duplicates` so they are not listed again.
+   **Then the partly booked list:** card payments paid from several balances, with only
+   some of them in the book. Neither `--acknowledge-duplicates` nor `--date-tolerance 0`
+   settles one. Correct the date of a balance booked on another day, and enter each one
+   that is not in the book with `journal`, as in "Partly booked payments"
+   in `/media/data/dev/bain-studio/docs/utilities/bookkeeper.md`, and dry run again: the
+   payment then counts as already in book.
 5. **Work the review queue.** For each unmatched merchant, propose an account **with
    your reasoning**, and ask Mark to confirm in **one batch** — never one question per
    line. State what you inferred from: currency, date, amount, what else was happening
@@ -77,8 +84,40 @@ never list either as a feed to chase or as outstanding work.
 8. **Re-run the dry run** until review holds only things that genuinely need Mark.
 9. **Commit** with `--commit`. Report what was written, the backup path, and the
    verified closing balances.
-10. **Report what is still outstanding** — held-back lines, feeds not yet pulled.
-11. **Tidy the old statements**, once every feed is committed. Run `tidy-statements`,
+10. **Review the recurring bills.** Once every feed is committed, run
+    `python3 /media/data/dev/bain-studio/studio/dashboard/recurring_review.py`. It prints three things from the
+    book and decides nothing: each bill on the list with its latest charges, each ended
+    bill with any charge since, and the last 45 days of expenses that are on neither
+    list. Read it the way Mark would read a statement, then edit
+    `Accounting/config/recurring-transactions.yaml` to match what happened. This is
+    judgement, on purpose: do not ask for a script to do it.
+    - **Settle the obvious yourself and say so in one line each.** A bill charged under
+      a new wording (add the wording to `also`), a changed day, a price rise, or a moved
+      billing account. The report flags a moved account itself ("BUT THE LIST SAYS")
+      and prints the account that paid. `billing_account` takes only one of the six
+      names in `ACCOUNT_LABEL_MAP` in `studio/dashboard/cashflow.py`; any other name,
+      or `?`, is a question for Mark, as is a single charge paid from elsewhere while
+      the earlier ones were not. Amounts are never stored, so a new price needs no edit.
+    - **A listed bill with no charge when one was due** (a monthly bill over about 40
+      days old, an annual one past its date): ask whether it was cancelled. If so, move
+      it to `ended` with the date of its last charge.
+    - **An ended bill charged again:** read the description first, since the match is
+      on a word and may be another merchant. If it is that bill, tell Mark before
+      anything else in the report: the cancellation did not take.
+    - **An unlisted expense that looks like a bill:** a charge a month or a year after
+      an earlier one from the same merchant, or anything in a software or services
+      account. Bank fees, tax payments, payroll and plain purchases are not bills.
+    - **Ask Mark in one batch** only what the book cannot say: is it the studio's cost
+      or a client's (`for: client`), is it one-off or recurring, and on what schedule.
+      Give your own answer with each question. A one-off needs no entry.
+    Run the report again after editing the list: a mistyped entry is refused there,
+    before the scheduled forecast meets it. The report opens with the fixed-cost
+    total, at fixed exchange rates, so compare it with last week's report and not with
+    `accounts.json`. A running dashboard keeps the list it started with: restart it
+    after an edit. Fields and reasoning:
+    `docs/utilities/recurring-costs.md`.
+11. **Report what is still outstanding** — held-back lines, feeds not yet pulled.
+12. **Tidy the old statements**, once every feed is committed. Run `tidy-statements`,
     then again with `--commit`. It keeps the newest file per account and sends the ones
     it replaces to the system trash, along with leftover copies in Downloads. An account
     with anything unbooked is skipped. If all that is left is lines Mark has chosen to

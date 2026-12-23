@@ -42,6 +42,17 @@ def _bank_name(balances, label):
     return next((n for n in balances if match and match in n), None)
 
 
+def charge_note(txn):
+    """What a EUR figure hides: the amount in its own currency, and a price change."""
+    parts = []
+    amount, currency = txn.get("source_amount"), txn.get("source_currency")
+    if amount is not None and currency and currency != "EUR":
+        parts.append(f"{currency} {amount:,.2f}")
+    if txn.get("price_change_pct"):
+        parts.append(f"price changed {txn['price_change_pct']:+d}%")
+    return ", ".join(parts)
+
+
 def build_forecast(data, window_end, income_tiers=None):
     """Income entries outside `income_tiers` are left out (None keeps every tier).
     Untiered income, e.g. hand-dated expected_income.yaml entries, always counts."""
@@ -114,7 +125,8 @@ def build_forecast(data, window_end, income_tiers=None):
                 first_negative = (t["date"], t["label"], running)
             txn_date = datetime.strptime(t["date"], "%Y-%m-%d").date()
             if txn_date <= window_end:
-                rows.append((t["date"], t["label"], t.get("tier") or t.get("type", ""), delta, running, went_negative))
+                rows.append((t["date"], t["label"], t.get("tier") or t.get("type", ""), delta, running,
+                             went_negative, charge_note(t)))
 
         if first_negative:
             shortfalls.append((short_name, *first_negative))

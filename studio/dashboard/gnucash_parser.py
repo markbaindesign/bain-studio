@@ -1,3 +1,4 @@
+import calendar
 import gzip
 import xml.etree.ElementTree as ET
 from fractions import Fraction
@@ -25,26 +26,21 @@ def _finance_data_dir():
 
 
 def _load_overheads():
-    """Fixed costs are itemised by cadence (monthly/quarterly/annual) in
-    overheads.yaml; the monthly-equivalent total is computed here, not read as a
-    separately hand-maintained number -- that drift is exactly how Gestor ended up
-    double-counted as monthly when it's actually quarterly (2026-07-10)."""
+    """(owner's draw, break-even buffer, account the draw leaves) from overheads.yaml.
+
+    The fixed costs themselves are not read from here any more. That file itemised
+    them by hand beside recurring-transactions.yaml, and the two lists drifted apart:
+    a bill on one was missing from the other. _fixed_costs() now takes them from the
+    one list of recurring bills and the amounts in the book."""
     import yaml
     oh_path = _finance_config_dir() / "overheads.yaml"
     if not oh_path.exists():
         raise RuntimeError(f"overheads.yaml not found at {oh_path} -- no hardcoded fallback")
     docs = list(yaml.safe_load_all(oh_path.read_text()))
-    data = next((d for d in docs if isinstance(d, dict) and "monthly_fixed" in d), {})
-
-    monthly_total   = sum(data.get("monthly_fixed", {}).values())
-    quarterly_total = sum(data.get("quarterly_fixed", {}).values()) / 3
-    annual_total    = sum(data.get("annual_fixed", {}).values()) / 12
-    fixed_costs_approx = round(monthly_total + quarterly_total + annual_total, 2)
-
-    owner_draw = data["owner_draw_monthly"]
-    breakeven_allin = round(fixed_costs_approx + owner_draw + data["breakeven_buffer"], 2)
-
-    return (owner_draw, breakeven_allin, fixed_costs_approx,
+    data = next((d for d in docs if isinstance(d, dict) and "owner_draw_monthly" in d), None)
+    if data is None:
+        raise RuntimeError(f"{oh_path}: owner_draw_monthly is missing")
+    return (data["owner_draw_monthly"], data["breakeven_buffer"],
             data.get("owner_draw_account", "BBVA EUR"))
 
 
@@ -57,40 +53,87 @@ NS = {
     'cmdty': 'http://www.gnucash.org/XML/cmdty',
 }
 
+# Named alternatives to a fixed day_of_month in recurring-transactions.yaml.
+DAY_RULES = ('last_working_day',)
+
+
+def _bill_dates(entry):
+    """The date specs of one config entry: its `dates` list, or its own top-level fields
+    as a list of one. `day_rule` wins over day_of_month when both are present."""
+    keyword = entry['keyword']
+    annual = entry.get('cadence', 'monthly') == 'annual'
+    if 'dates' in entry and not annual:
+        raise RuntimeError(f"{keyword}: dates requires cadence: annual")
+    specs = entry.get('dates', [entry])
+    if not specs:
+        raise RuntimeError(f"{keyword}: dates is empty")
+    dates = []
+    for spec in specs:
+        rule = spec.get('day_rule')
+        if rule is not None and rule not in DAY_RULES:
+            raise RuntimeError(f"{keyword}: unknown day_rule {rule!r}, expected one of {', '.join(DAY_RULES)}")
+        if rule is None and 'day_of_month' not in spec:
+            raise RuntimeError(f"{keyword}: needs day_of_month or day_rule")
+        if annual and 'month_of_year' not in spec:
+            raise RuntimeError(f"{keyword}: annual cadence requires month_of_year")
+        dates.append({
+            'day_of_month':  spec.get('day_of_month'),
+            'day_rule':      rule,
+            'month_of_year': spec.get('month_of_year'),
+            'label':         spec.get('label', entry['label']),
+        })
+    return dates
+
+
+BILL_FOR = ('business', 'client')
+
+
+def _check_bill_words(entry):
+    """`keyword` and each `also` must be a non-empty string. An empty one, or `also`
+    written as a bare string, would match nearly every expense in the book."""
+    keyword, also = entry.get('keyword'), entry.get('also', [])
+    if not isinstance(keyword, str) or not keyword.strip():
+        raise RuntimeError(f"recurring-transactions.yaml: an entry has no keyword ({entry.get('label')!r})")
+    if not isinstance(also, list) or not all(isinstance(w, str) and w.strip() for w in also):
+        raise RuntimeError(f"{keyword}: also must be a list of non-empty strings")
+
+
 def _load_upcoming_patterns():
     """Recurring bill -> billing account map, edited as data, not code -- see
     FINANCE_CONFIG_DIR/recurring-transactions.yaml. No hardcoded fallback: billing-
     account moves (BBVA -> Wise etc.) must be reflected there, not silently guessed.
 
     Each entry's cadence is 'monthly' (default) or 'annual'. Annual entries need
-    month_of_year in addition to day_of_month -- a fixed day-of-month alone isn't
-    enough to place a once-a-year bill."""
+    month_of_year in addition to the day -- a day alone isn't enough to place a
+    once-a-year bill. Fields: docs/utilities/recurring-costs.md."""
     import yaml
     cfg_path = _finance_config_dir() / "recurring-transactions.yaml"
     if not cfg_path.exists():
         raise RuntimeError(f"recurring-transactions.yaml not found at {cfg_path} -- no hardcoded fallback")
     docs = list(yaml.safe_load_all(cfg_path.read_text()))
     data = next((d for d in docs if isinstance(d, dict) and "recurring" in d), {})
-    entries = data["recurring"]
-    patterns = []
-    for e in entries:
-        cadence = e.get("cadence", "monthly")
-        if cadence == "annual" and "month_of_year" not in e:
-            raise RuntimeError(f"{e['keyword']}: annual cadence requires month_of_year")
-        patterns.append({
-            "keyword":        e["keyword"],
-            # Match on the expense account instead of the bank description when given:
-            # descriptions change with the bank's wording (Movistar became "Adeudo de
-            # telefonica" in Sep 2026 and dropped out of the forecast), accounts don't.
-            "expense_account": e.get("expense_account"),
-            "label":          e["label"],
-            "day_of_month":   e["day_of_month"],
-            "type":           e["type"],
-            "billing_account": e["billing_account"],
-            "cadence":        cadence,
-            "month_of_year":  e.get("month_of_year"),
-        })
-    return patterns
+    for e in data["recurring"]:
+        _check_bill_words(e)
+        if e.get("for", "business") not in BILL_FOR:
+            raise RuntimeError(f"{e['keyword']}: for must be one of {', '.join(BILL_FOR)}, not {e['for']!r}")
+    return [{
+        "keyword":         e["keyword"],
+        "label":           e["label"],
+        # Other wordings of the same bill. A bank that rewords a description adds one
+        # here; replacing `keyword` would lose the charges made under the old wording.
+        "also":            e.get("also", []),
+        # business (the default) or client. A client's bill still leaves the account,
+        # so it is forecast, but it is not one of the studio's fixed costs.
+        "for":             e.get("for", "business"),
+        # Match on the expense account instead of the bank description when given:
+        # descriptions change with the bank's wording (Movistar became "Adeudo de
+        # telefonica" in Sep 2026 and dropped out of the forecast), accounts don't.
+        "expense_account": e.get("expense_account"),
+        "type":            e["type"],
+        "billing_account": e["billing_account"],
+        "cadence":         e.get("cadence", "monthly"),
+        "dates":           _bill_dates(e),
+    } for e in data["recurring"]]
 
 
 UPCOMING_PATTERNS = _load_upcoming_patterns()
@@ -117,7 +160,7 @@ def _get_path(acc_id, accounts, depth=0):
 def parse(filepath, usd_rate=0.92, gbp_rate=1.17, harvest_projects=None):
     """`harvest_projects` (HarvestClient.fetch_all()['projects']) adds unbilled hours to
     forecast income; without it `income_sources_missing` lists 'harvest'."""
-    owner_draw, breakeven_allin, fixed_costs, draw_account = _load_overheads()
+    owner_draw, breakeven_buffer, draw_account = _load_overheads()
 
     opener = gzip.open if _is_gzip(filepath) else open
     with opener(filepath, 'rb') as f:
@@ -154,7 +197,7 @@ def parse(filepath, usd_rate=0.92, gbp_rate=1.17, harvest_projects=None):
     qty_balances = defaultdict(float)
     rows = []
 
-    for trn in book.findall('gnc:transaction', NS):
+    for txn_no, trn in enumerate(book.findall('gnc:transaction', NS)):
         date_el = trn.find('trn:date-posted/ts:date', NS)
         desc_el = trn.find('trn:description', NS)
         txn_date = date_el.text[:10] if date_el is not None else '1970-01-01'
@@ -174,6 +217,7 @@ def parse(filepath, usd_rate=0.92, gbp_rate=1.17, harvest_projects=None):
                 eur = _to_eur(val, cur, usd_rate, gbp_rate)
                 qty_balances[aid2] += qty
                 rows.append({
+                    'txn':  txn_no,   # rows of one transaction share it
                     'date': txn_date,
                     'desc': desc or '',
                     'path': a2['path'] or '',
@@ -210,6 +254,9 @@ def parse(filepath, usd_rate=0.92, gbp_rate=1.17, harvest_projects=None):
             'eur':      round(eur, 2),
             'liquid':   is_liquid,
         })
+
+    fixed_costs, fixed_cost_items, bills_unmatched = _fixed_costs(rows)
+    breakeven_allin = round(fixed_costs + owner_draw + breakeven_buffer, 2)
 
     # --- Monthly P&L (2025 onwards) ---
     monthly_inc = defaultdict(float)
@@ -313,6 +360,8 @@ def parse(filepath, usd_rate=0.92, gbp_rate=1.17, harvest_projects=None):
         'owner_draw':        owner_draw,
         'breakeven_allin': breakeven_allin,
         'fixed_costs':     fixed_costs,
+        'fixed_cost_items': fixed_cost_items,
+        'bills_unmatched': bills_unmatched,
         'transactions':    rows,
     }
 
@@ -321,59 +370,81 @@ def _quarter_start(d):
     return date(d.year, ((d.month - 1) // 3) * 3 + 1, 1)
 
 
-def _latest_monthly_amount(matches):
-    """Total of the most recent COMPLETE month, in EUR.
+def _bill_day(year, month, spec):
+    """The date a bill falls on in a given month.
+
+    Working day means Monday to Friday: public holidays are not modelled."""
+    d = date(year, month, calendar.monthrange(year, month)[1])
+    if spec['day_rule'] == 'last_working_day':
+        return d - timedelta(days=max(0, d.weekday() - 4))
+    return d.replace(day=min(spec['day_of_month'], d.day))
+
+
+def _monthly_periods(matches):
+    """[(month, charges)], oldest first, for COMPLETE months only.
 
     "Complete" means a month whose charge count matches the modal count across
     history. That stops a partially-billed current month from dragging the figure
     down -- Movistar bills twice a month, so a month showing only one charge so far
-    is not representative.
-
-    Returns (amount, basis_string).
-    """
-    totals = defaultdict(float)
-    counts = defaultdict(int)
+    is not representative."""
+    months = defaultdict(list)
     for r in matches:
-        m = r['date'][:7]
-        totals[m] += r['eur']
-        counts[m] += 1
-
-    modal = Counter(counts.values()).most_common(1)[0][0]
-    complete = [m for m in sorted(totals) if counts[m] >= modal]
-    chosen = complete[-1] if complete else sorted(totals)[-1]
-    n = counts[chosen]
-    return totals[chosen], f"actual {chosen}" + (f" ({n} charges)" if n > 1 else "")
+        months[r['date'][:7]].append(r)
+    modal = Counter(len(charges) for charges in months.values()).most_common(1)[0][0]
+    return [(m, months[m]) for m in sorted(months) if len(months[m]) >= modal]
 
 
-def _latest_annual_amount(matches, month_of_year, typical_day, window_days=20):
-    """Total of the most recent occurrence near the configured annual date, in EUR.
+def _annual_periods(matches, dates, window_days=20):
+    """One [(year, charges)] list, oldest first, per annual date in `dates`.
 
-    Restricting to a window around the configured date matters when one keyword
-    matches several unrelated charges: Namecheap renews six products on four
-    different dates, and Harvest has an off-cycle add-on. Without the window the
-    figure would be a whole year of unrelated spend.
-
-    Returns (amount, basis_string).
-    """
-    import calendar
-    by_year = defaultdict(float)
-    counts = defaultdict(int)
+    A charge counts towards the nearest date only, so a vendor's renewals are never
+    counted twice, and towards none when it is over `window_days` from all of them:
+    Namecheap renews on several dates and Harvest has an off-cycle add-on, and neither
+    may turn one bill into a year of unrelated spend."""
+    by_date = [defaultdict(list) for _ in dates]
     for r in matches:
         d = date.fromisoformat(r['date'])
-        for y in (d.year - 1, d.year, d.year + 1):
-            max_day = calendar.monthrange(y, month_of_year)[1]
-            anchor = date(y, month_of_year, min(typical_day, max_day))
-            if abs((d - anchor).days) <= window_days:
-                by_year[y] += r['eur']
-                counts[y] += 1
-                break
+        distance, i, year = min(
+            (abs((d - _bill_day(y, spec['month_of_year'], spec)).days), i, y)
+            for i, spec in enumerate(dates)
+            for y in (d.year - 1, d.year, d.year + 1)
+        )
+        if distance <= window_days:
+            by_date[i][year].append(r)
+    return [sorted(years.items()) for years in by_date]
 
-    if not by_year:                       # nothing near the configured date
-        return _latest_monthly_amount(matches)
 
-    chosen = sorted(by_year)[-1]
-    n = counts[chosen]
-    return by_year[chosen], f"actual {chosen}" + (f" ({n} charges)" if n > 1 else "")
+# A bill this far from its recent average has probably changed price.
+PRICE_CHANGE_THRESHOLD = 0.10
+
+
+def _forecast_amount(periods):
+    """Amount fields for a bill: the most recent ACTUAL billing period, not an average.
+    Averaging understated everything whose price had risen -- Autonomos forecast at
+    380.12 against an actual 380.88, Movistar at 104.16 against 119.77.
+
+    `amount` is EUR. source_amount/source_currency give what is really charged, and are
+    left out when one period mixes currencies. price_change_pct appears only when the
+    amount is over PRICE_CHANGE_THRESHOLD from the mean of the three periods before it;
+    three rather than all, so the flag clears once the new price is the normal one."""
+    name, charges = periods[-1]
+    amount = sum(r['eur'] for r in charges)
+    fields = {
+        'amount':       round(amount, 2),
+        'amount_basis': f"actual {name}" + (f" ({len(charges)} charges)" if len(charges) > 1 else ""),
+        'currency':     'EUR',
+    }
+    currencies = {r['cur'] for r in charges}
+    if len(currencies) == 1:
+        # qty, not val: val is in the transaction's currency, which can differ.
+        fields['source_amount'] = round(sum(r['qty'] for r in charges), 2)
+        fields['source_currency'] = currencies.pop()
+    earlier = [sum(r['eur'] for r in c) for _, c in periods[-4:-1]]
+    if earlier:
+        change = amount / (sum(earlier) / len(earlier)) - 1
+        if abs(change) > PRICE_CHANGE_THRESHOLD:
+            fields['price_change_pct'] = round(change * 100)
+    return fields
 
 
 # --- Mod 130 estimation -----------------------------------------------------
@@ -436,7 +507,6 @@ def _mod130_correction(rows, confirmed_filings):
     data point. Q2 2026 alone gives 553.00/629.38 = 0.879, i.e. the raw calculation
     runs ~14% high, most likely deductibility calls the ledger does not capture.
     """
-    import calendar
     ratios = []
     for f in confirmed_filings:
         conf = f.get('mod130')
@@ -456,7 +526,6 @@ def _mod130_correction(rows, confirmed_filings):
 
 def _next_mod130_filing(today):
     """(quarter_end, filing_date) for the next Mod 130 still to be filed."""
-    import calendar
     for y in (today.year, today.year + 1):
         for q in (1, 2, 3, 4):
             fm, fd = _QUARTER_DEADLINE[q]
@@ -515,6 +584,60 @@ def _gestor_upcoming(exp_rows, today):
         q += 1
 
 
+def _expense_rows(rows):
+    return [r for r in rows if r['type'] == 'EXPENSE' and r['val'] > 0 and r['date'] >= '2025-01-01']
+
+
+def _bill_matches(pattern, exp_rows):
+    """The charges in the book that belong to one listed bill."""
+    if pattern['expense_account']:
+        return [r for r in exp_rows if r['path'].endswith(':' + pattern['expense_account'])]
+    words = [w.lower() for w in [pattern['keyword'], *pattern['also']]]
+    return [r for r in exp_rows if any(w in r['desc'].lower() for w in words)]
+
+
+def _fixed_costs(rows):
+    """(monthly total in EUR, the items behind it, labels of listed bills with no charge).
+
+    Each bill on the list counts at its latest actual amount: a monthly bill in full,
+    an annual one at a twelfth, the gestor's quarterly fee at a third. A bill marked
+    `for: client` is left out. A listed bill that matches nothing in the book is
+    returned by label, never dropped in silence: that is how a reworded bank
+    description once took a bill out of every forecast."""
+    exp_rows = _expense_rows(rows)
+    items, unmatched = [], []
+    for pattern in UPCOMING_PATTERNS:
+        matches = _bill_matches(pattern, exp_rows)
+        if not matches:
+            unmatched.append(pattern['label'])
+            continue
+        if pattern['for'] != 'business':
+            continue
+        if pattern['cadence'] == 'annual':
+            found = False
+            for spec, periods in zip(pattern['dates'], _annual_periods(matches, pattern['dates'])):
+                if not periods:
+                    if len(pattern['dates']) > 1:
+                        continue
+                    periods = _monthly_periods(matches)
+                found = True
+                amount = _forecast_amount(periods)['amount']
+                items.append({'label': spec['label'], 'cadence': 'annual',
+                              'amount': amount, 'monthly': round(amount / 12, 2)})
+            if not found:       # charges exist, but none near any of its dates
+                unmatched.append(pattern['label'])
+        else:
+            amount = _forecast_amount(_monthly_periods(matches))['amount']
+            items.append({'label': pattern['label'], 'cadence': 'monthly',
+                          'amount': amount, 'monthly': amount})
+    gestor = [r for r in exp_rows if r['path'].endswith(':Gestor')]
+    if gestor:
+        amount = round(max(gestor, key=lambda r: r['date'])['eur'], 2)
+        items.append({'label': 'Gestor (Accountant)', 'cadence': 'quarterly',
+                      'amount': amount, 'monthly': round(amount / 3, 2)})
+    return round(sum(i['monthly'] for i in items), 2), items, unmatched
+
+
 def _compute_upcoming(rows, today, owner_draw, draw_account='BBVA EUR'):
     upcoming = []
 
@@ -523,7 +646,6 @@ def _compute_upcoming(rows, today, owner_draw, draw_account='BBVA EUR'):
     # booking date (confirmed by Mark 2026-07-27). Forecast the pay date so cash-flow
     # projections don't flag a shortfall a week early. range(-1, 3) covers a draw
     # still due from last month if today falls before this month's 7th.
-    import calendar
     for delta_months in range(-1, 3):
         m = today.month + delta_months
         y = today.year + (m - 1) // 12
@@ -544,79 +666,51 @@ def _compute_upcoming(rows, today, owner_draw, draw_account='BBVA EUR'):
             })
 
     # Pattern-based recurring bills — amounts derived from transaction history
-    exp_rows = [r for r in rows if r['type'] == 'EXPENSE' and r['val'] > 0 and r['date'] >= '2025-01-01']
-
-    import calendar
+    exp_rows = _expense_rows(rows)
 
     for pattern in UPCOMING_PATTERNS:
-        keyword         = pattern['keyword']
-        label           = pattern['label']
-        typical_day     = pattern['day_of_month']
-        bill_type       = pattern['type']
-        billing_account = pattern['billing_account']
-        cadence         = pattern['cadence']
+        dates   = pattern['dates']
 
-        if pattern['expense_account']:
-            matches = [r for r in exp_rows if r['path'].endswith(':' + pattern['expense_account'])]
-        else:
-            matches = [r for r in exp_rows if keyword.lower() in r['desc'].lower()]
+        matches = _bill_matches(pattern, exp_rows)
         if not matches:
-            continue
-        last = max(matches, key=lambda x: x['date'])
-        last_date = date.fromisoformat(last['date'])
+            continue    # reported by parse() as bills_unmatched
 
-        # Amount: the most recent ACTUAL billing period, not a full-history average.
-        # Averaging understated everything whose price had risen -- Autonomos forecast
-        # at 380.12 against an actual 380.88, Movistar at 104.16 against 119.77.
-        if cadence == 'annual':
-            amt, amt_basis = _latest_annual_amount(
-                matches, pattern['month_of_year'], typical_day)
-        else:
-            amt, amt_basis = _latest_monthly_amount(matches)
+        def bill(spec, d, amount_fields):
+            return {
+                'label':   spec['label'],
+                'date':    str(d),
+                **amount_fields,
+                'type':    pattern['type'],
+                'account': pattern['billing_account'],
+                'days':    (d - today).days,
+            }
 
-        if cadence == 'annual':
-            month_of_year = pattern['month_of_year']
-            max_day = calendar.monthrange(today.year, month_of_year)[1]
-            d = date(today.year, month_of_year, min(typical_day, max_day))
-            if d <= today:
-                max_day = calendar.monthrange(today.year + 1, month_of_year)[1]
-                d = date(today.year + 1, month_of_year, min(typical_day, max_day))
-            upcoming.append({
-                'label':        label,
-                'date':         str(d),
-                'amount':       round(amt, 2),
-                'amount_basis': amt_basis,
-                'currency':     'EUR',
-                'type':         bill_type,
-                'account':      billing_account,
-                'days':         (d - today).days,
-            })
+        if pattern['cadence'] == 'annual':
+            for spec, periods in zip(dates, _annual_periods(matches, dates)):
+                if not periods:
+                    if len(dates) > 1:
+                        continue    # the vendor's other charges say nothing about this one
+                    periods = _monthly_periods(matches)
+                d = _bill_day(today.year, spec['month_of_year'], spec)
+                if d <= today:
+                    d = _bill_day(today.year + 1, spec['month_of_year'], spec)
+                upcoming.append(bill(spec, d, _forecast_amount(periods)))
             continue
 
         # Every occurrence in the forecast window, not just the next one: a single
         # Autonomos entry left later months short by 380.88 each.
+        spec = dates[0]
+        amount_fields = _forecast_amount(_monthly_periods(matches))
+        last_date = date.fromisoformat(max(r['date'] for r in matches))
         horizon = today + timedelta(days=income_forecast.HORIZON_DAYS)
-        delta = 0
+        months = last_date.year * 12 + last_date.month - 1
         while True:
-            m = last_date.month + delta
-            y = last_date.year + (m - 1) // 12
-            m = ((m - 1) % 12) + 1
-            delta += 1
-            max_day = calendar.monthrange(y, m)[1]
-            d = date(y, m, min(typical_day, max_day))
+            d = _bill_day(months // 12, months % 12 + 1, spec)
+            months += 1
             if d > horizon:
                 break
             if d > today:
-                upcoming.append({
-                    'label':        label,
-                    'date':         str(d),
-                    'amount':       round(amt, 2),
-                    'amount_basis': amt_basis,
-                    'currency':     'EUR',
-                    'type':         bill_type,
-                    'account':      billing_account,
-                    'days':         (d - today).days,
-                })
+                upcoming.append(bill(spec, d, amount_fields))
 
     upcoming += _gestor_upcoming(exp_rows, today)
 
@@ -686,7 +780,6 @@ def _compute_upcoming(rows, today, owner_draw, draw_account='BBVA EUR'):
         matches = [r for r in exp_rows if keyword.lower() in r['desc'].lower() or keyword.lower() in r['path'].lower()]
         if not matches:
             continue
-        import calendar
 
         last = max(matches, key=lambda x: x['date'])
         last_date = date.fromisoformat(last['date'])

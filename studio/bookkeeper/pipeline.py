@@ -18,6 +18,9 @@ class Result:
     duplicates: List[Txn] = field(default_factory=list)
     unbalanced: List[Txn] = field(default_factory=list)
     possible_duplicates: List[Txn] = field(default_factory=list)
+    # Apart from possible_duplicates because everything in that list can be
+    # acknowledged as already in the book, and part of each of these is not.
+    part_booked: List[Txn] = field(default_factory=list)
 
     @property
     def counts(self) -> Dict[str, int]:
@@ -27,7 +30,12 @@ class Result:
             "duplicates": len(self.duplicates),
             "unbalanced": len(self.unbalanced),
             "possible_duplicates": len(self.possible_duplicates),
+            "part_booked": len(self.part_booked),
         }
+
+
+# How far off a booked balance may be dated and still count as part of a payment.
+PART_BOOKED_DAYS = 3
 
 
 def run(txns: List[Txn], book: Book, rules: Rules, date_tolerance: int = 3,
@@ -75,6 +83,15 @@ def run(txns: List[Txn], book: Book, rules: Rules, date_tolerance: int = 3,
             result.duplicates.append(txn)
             continue
 
+        # One card payment, several balances, and only some of them booked.
+        # Writing it would book those twice; skipping it would lose the rest.
+        if book.contains_part(txn):
+            txn.needs_review = True
+            txn.review_reason = _part_booked_reason(book.missing_legs(
+                txn, max(date_tolerance, PART_BOOKED_DAYS), claimed))
+            result.part_booked.append(txn)
+            continue
+
         # An invoice may be in the book on another date or against another
         # account: a retainer draw comes out of Client Deposits and never
         # touches the receivable this leads with, so neither the signature nor
@@ -93,7 +110,24 @@ def run(txns: List[Txn], book: Book, rules: Rules, date_tolerance: int = 3,
         # transaction hand-entered on a different date — but N identical small
         # fares are genuinely ambiguous, so this is surfaced for a human rather
         # than silently written or silently dropped.
-        near = book.near_duplicate(txn, date_tolerance, claimed)
+        #
+        # A payment from several balances is looked at over the usual window
+        # whatever the tolerance. The tolerance covers the whole run, so 0 for
+        # one line would otherwise release a partly booked payment elsewhere in
+        # it, and write its booked balance a second time.
+        days = date_tolerance
+        if txn.bank_leg_count > 1:
+            wide = book.near_legs(txn, max(days, PART_BOOKED_DAYS), set(claimed))
+            if None in wide and any(wide):
+                days = max(days, PART_BOOKED_DAYS)
+        nears = book.near_legs(txn, days, claimed)
+        near = next((day for day in nears if day is not None), None)
+        if near is not None and None in nears:
+            # Partly booked as above, but with the booked part on another day.
+            txn.needs_review = True
+            txn.review_reason = _part_booked_reason(zip(txn.bank_legs, nears))
+            result.part_booked.append(txn)
+            continue
         if near is not None:
             txn.needs_review = True
             shift = (near - txn.date).days
@@ -135,15 +169,36 @@ def summarise(result: Result) -> Dict[str, Dict[str, float]]:
     }
 
 
+def _amounts(legs) -> str:
+    return "; ".join("%.2f %s" % (float(leg.amount), leg.currency) for leg in legs)
+
+
+def _part_booked_reason(legs) -> str:
+    """What to settle: (bank leg, date it may be booked on or None) pairs."""
+    legs = list(legs)
+    said = []
+    missing = [leg for leg, day in legs if day is None]
+    if missing:
+        said.append("Not in the book: %s" % _amounts(missing))
+    said += ["%s may already be booked, on %s" % (_amounts([leg]), day)
+             for leg, day in legs if day is not None]
+    return ". ".join(said)
+
+
+def _paid(txn: Txn) -> str:
+    """What left or reached the bank: one figure per balance involved."""
+    return _amounts(txn.bank_legs)
+
+
 def review_sheet(result: Result) -> str:
     """A markdown sheet of everything a human needs to decide on."""
     lines = ["# Bookkeeper review", ""]
     counts = result.counts
     lines.append(
         "ready: %d | needs review: %d | possible duplicates: %d | "
-        "already in book: %d | unbalanced: %d"
+        "partly booked: %d | already in book: %d | unbalanced: %d"
         % (counts["ready"], counts["review"], counts["possible_duplicates"],
-           counts["duplicates"], counts["unbalanced"])
+           counts["part_booked"], counts["duplicates"], counts["unbalanced"])
     )
     lines.append("")
 
@@ -159,13 +214,36 @@ def review_sheet(result: Result) -> str:
                   "| Date | Description | Amount | Already in book |",
                   "|---|---|---|---|"]
         for txn in result.possible_duplicates:
-            leg = txn.primary
             already = txn.review_reason.replace("Possible duplicate: ", "").replace(
                 "same amount already in the book on ", "").replace("|", "/")
             lines.append(
-                "| %s | %s | %.2f %s | %s |"
-                % (txn.date, txn.description.replace("|", "/"), float(leg.amount),
-                   leg.currency, already)
+                "| %s | %s | %s | %s |"
+                % (txn.date, txn.description.replace("|", "/"), _paid(txn), already)
+            )
+        lines.append("")
+
+    if result.part_booked:
+        lines += ["## Partly booked — held back", "",
+                  "One card payment, paid from several balances, and not all of "
+                  "them are in the book on its date. `--acknowledge-duplicates` "
+                  "and an import's `--date-tolerance` leave these alone.", "",
+                  "1. Where a balance may already be booked on another day, look at "
+                  "that entry. If it is this payment, correct its date in GnuCash to "
+                  "the one below and do not enter it again. If it is a different "
+                  "payment, treat the balance as not in the book.",
+                  "2. Enter each balance not in the book with its own `journal` "
+                  "entry, on the date below, with the Wise account and that "
+                  "balance's amount as the first `--leg`. Add `--date-tolerance 0` "
+                  "to it only when step 1 showed the nearby entry is a different "
+                  "payment.", "",
+                  "The payment then counts as already in the book.", "",
+                  "| Date | Description | Amount | To settle |",
+                  "|---|---|---|---|"]
+        for txn in result.part_booked:
+            lines.append(
+                "| %s | %s | %s | %s |"
+                % (txn.date, txn.description.replace("|", "/"), _paid(txn),
+                   txn.review_reason)
             )
         lines.append("")
 
@@ -177,9 +255,9 @@ def review_sheet(result: Result) -> str:
         for txn in result.review:
             leg = txn.primary
             lines.append(
-                "| %s | %s | %.2f %s | %s | %s |"
-                % (txn.date, txn.description.replace("|", "/"), float(leg.amount),
-                   leg.currency, leg.account.split(":")[-1], txn.review_reason)
+                "| %s | %s | %s | %s | %s |"
+                % (txn.date, txn.description.replace("|", "/"), _paid(txn),
+                   leg.account.split(":")[-1], txn.review_reason)
             )
         lines.append("")
 
@@ -198,12 +276,11 @@ def review_sheet(result: Result) -> str:
         lines += ["## Ready to write", "",
                   "| Date | Description | Amount | Posting |", "|---|---|---|---|"]
         for txn in result.ready:
-            leg = txn.primary
-            contra = "; ".join(l.account for l in txn.legs[1:]) or "(none)"
+            contra = "; ".join(
+                l.account for l in txn.legs[txn.bank_leg_count:]) or "(none)"
             lines.append(
-                "| %s | %s | %.2f %s | %s |"
-                % (txn.date, txn.description.replace("|", "/"), float(leg.amount),
-                   leg.currency, contra)
+                "| %s | %s | %s | %s |"
+                % (txn.date, txn.description.replace("|", "/"), _paid(txn), contra)
             )
         lines.append("")
 
