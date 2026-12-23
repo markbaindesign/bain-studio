@@ -12,7 +12,7 @@ checklist that repeats, such as testing a release: the template holds the steps 
 and a second file holds the ones specific to this run.
 
 For a single task use [new-task](new-task.md). For a few plain steps under a task that already
-exists use [new-subtask](new-subtask.md).
+exists, where the order does not matter, use [new-subtask](new-subtask.md).
 
 ## Usage
 
@@ -89,8 +89,8 @@ TEMPLATE               The YAML template (required)
 --items FILE           YAML list spliced in at "- insert: items"
 --section NAME         Section for the new task (default: NEXT UP)
 --due YYYY-MM-DD       Due date of the new task
---assignee GID         Assignee of the new task (default: Mark). A GID only: the
-                       'me' and 'bot' of --create-task do not work here
+--assignee GID         Assignee of the new task (default: Mark). A GID only.
+                       Never 'me' or 'bot', see the notes below
 --blocks TASK_GID      The new task blocks this task
 --under TASK_GID       Add the subtasks to this task and create no parent.
                        --project, --section, --due, --assignee and --blocks are ignored
@@ -102,6 +102,9 @@ TEMPLATE               The YAML template (required)
 - The parent is created by the same code as `sync.py --create-task`: it gets a local ID and a
   mirror entry, and the title and description rules in [new-task](new-task.md) apply to it.
 - Subtasks are assigned to nobody, belong to no project and stay out of the mirror.
+- Never pass `--assignee me` or `--assignee bot`. They go to Asana as typed. Asana reads `me` as
+  the bainbot account, so the task goes to DevBot and the looper works it. `bot` fails after the
+  task has been created, which leaves it with no subtasks. Omit the flag for Mark, or pass a GID.
 - Subtasks appear in Asana in template order. Asana puts each new subtask at the top, so the
   script places every one after the one before it. With `--under`, they follow the subtasks
   already there, and numbering still starts at 1.
