@@ -37,7 +37,7 @@ Extract the key fields from the **Estimate** section:
 
 **Load configuration:**
 - Read `/media/data/Dropbox/Work/Admin/Financial/Accounting/config/rates.yaml` — studio rate (€60/hr), Upwork rate ($65/hr), minimum margin threshold (30%), platform fee structure
-- Read `/media/data/Dropbox/Work/Admin/Financial/Accounting/config/overheads.yaml` — monthly fixed costs (API credits €20, autónomo quota €300)
+- Read `fixed_costs` and `fixed_cost_items` in `/media/data/Dropbox/Work/Admin/Financial/Accounting/accounts.json` — monthly fixed costs, worked out from the list of recurring bills and the book
 
 **Calculate gross revenue:**
 - For fixed-price projects: use the **mid-range estimate** (unless Mark specifies otherwise)
