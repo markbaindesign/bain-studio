@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import os
+import subprocess
 import sys
 import threading
 import webbrowser
@@ -23,7 +24,7 @@ import income_forecast
 import ops_status
 from harvest_client import HarvestClient
 
-app = Flask(__name__)
+app = Flask(__name__, static_folder=str(HERE / 'static'), static_url_path='/static')
 
 GNUCASH_PATH = os.environ['GNUCASH_FILE']  # no hardcoded fallback — must be set in studio/.env
 HARVEST_TOKEN      = os.getenv('HARVEST_TOKEN', '')
@@ -66,8 +67,31 @@ KF_SNAPSHOT = _STUDIO_CONTENT_DIR / 'projects' / 'kf' / 'time_snapshot.json'
 
 
 @app.route('/')
-def index():
+@app.route('/screen/<int:number>')
+def index(number=None):
     return send_file(HERE / 'dashboard.html')
+
+
+@app.route('/api/windows/<action>', methods=['POST'])
+def api_windows(action):
+    """Spread the dashboard over the monitors ('split') or bring it back to one ('join')."""
+    if action not in ('split', 'join'):
+        return jsonify({'error': 'Unknown action'}), 404
+    # Another website can post here, but it cannot set this header without permission.
+    if request.headers.get('X-Dashboard') != '1':
+        return jsonify({'error': 'Only the dashboard page can do this'}), 403
+    script = HERE.parent / 'scripts' / 'dashboard_screens.py'
+    # The port this server really listens on, never the address the request claims. Always
+    # localhost: the script finds its windows by that name.
+    env = {**os.environ, 'DASHBOARD_URL': f"http://localhost:{request.environ['SERVER_PORT']}"}
+    try:
+        run = subprocess.run([str(script), action], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             text=True, timeout=60, env=env)
+    except subprocess.TimeoutExpired:
+        return jsonify({'error': 'The windows took too long to open'}), 504
+    if run.returncode:
+        return jsonify({'error': (run.stderr.strip().splitlines() or ['The windows did not open'])[-1]}), 500
+    return jsonify({'ok': True})
 
 
 @app.route('/api/fx')
