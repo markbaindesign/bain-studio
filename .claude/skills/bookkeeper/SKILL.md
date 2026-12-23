@@ -66,7 +66,8 @@ never list either as a feed to chase or as outstanding work.
    booked, re-run with `--acknowledge-duplicates` so they are not listed again.
    **Then the partly booked list:** card payments paid from several balances, with only
    some of them in the book. Neither `--acknowledge-duplicates` nor `--date-tolerance 0`
-   settles one. Enter each missing balance with `journal`, as in "Partly booked payments"
+   settles one. Correct the date of a balance booked on another day, and enter each one
+   that is not in the book with `journal`, as in "Partly booked payments"
    in `/media/data/dev/bain-studio/docs/utilities/bookkeeper.md`, and dry run again: the
    payment then counts as already in book.
 5. **Work the review queue.** For each unmatched merchant, propose an account **with

@@ -265,9 +265,12 @@ class Book:
         found = self._legs_found(txn)
         return any(found) and not all(found)
 
-    def missing_legs(self, txn) -> list:
-        """The bank legs with no entry in the book on any of their dates."""
-        return [leg for leg, found in zip(txn.bank_legs, self._legs_found(txn))
+    def missing_legs(self, txn, days: int = 3, claimed=None) -> list:
+        """The bank legs with no entry in the book on any of their dates, each
+        with the date of a same-amount entry within `days`, or None."""
+        claimed = claimed if claimed is not None else set()
+        return [(leg, self._near_leg(txn, leg, days, claimed))
+                for leg, found in zip(txn.bank_legs, self._legs_found(txn))
                 if not found]
 
     def _legs_found(self, txn) -> List[bool]:

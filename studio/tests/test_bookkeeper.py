@@ -1164,7 +1164,21 @@ def test_split_payment_partly_booked_on_another_day_is_not_a_possible_duplicate(
     assert result.possible_duplicates == []
     txn, = result.part_booked
     assert txn.review_reason == (
-        "Not in the book: -646.10 GBP. The rest may be, on 2026-09-01")
+        "Not in the book: -646.10 GBP. "
+        "-1034.31 USD may already be booked, on 2026-09-01")
+
+
+@pytest.mark.parametrize("tolerance", [3, 0])
+def test_split_payment_with_one_balance_a_day_off_names_that_day(
+        book_path, book, rules, tolerance):
+    """Called missing, it would be entered again and booked twice."""
+    usd, gbp = _split_payment()
+    gbp["Finished on"] = "2026-09-02 01:00:00"
+    commit(book_path, run(_parse([usd]) + _parse([gbp]), book, rules).ready, book)
+    result = run(_parse(_split_payment()), Book(book_path), rules,
+                 date_tolerance=tolerance)
+    txn, = result.part_booked
+    assert txn.review_reason == "-646.10 GBP may already be booked, on 2026-09-02"
 
 
 @pytest.mark.parametrize("booked", [0, 1])

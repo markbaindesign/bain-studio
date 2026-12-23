@@ -87,8 +87,8 @@ def run(txns: List[Txn], book: Book, rules: Rules, date_tolerance: int = 3,
         # Writing it would book those twice; skipping it would lose the rest.
         if book.contains_part(txn):
             txn.needs_review = True
-            txn.review_reason = (
-                "Not in the book: %s" % _amounts(book.missing_legs(txn)))
+            txn.review_reason = _part_booked_reason(book.missing_legs(
+                txn, max(date_tolerance, PART_BOOKED_DAYS), claimed))
             result.part_booked.append(txn)
             continue
 
@@ -125,9 +125,7 @@ def run(txns: List[Txn], book: Book, rules: Rules, date_tolerance: int = 3,
         if near is not None and None in nears:
             # Partly booked as above, but with the booked part on another day.
             txn.needs_review = True
-            txn.review_reason = "Not in the book: %s. The rest may be, on %s" % (
-                _amounts(leg for leg, day in zip(txn.bank_legs, nears)
-                         if day is None), near)
+            txn.review_reason = _part_booked_reason(zip(txn.bank_legs, nears))
             result.part_booked.append(txn)
             continue
         if near is not None:
@@ -175,6 +173,18 @@ def _amounts(legs) -> str:
     return "; ".join("%.2f %s" % (float(leg.amount), leg.currency) for leg in legs)
 
 
+def _part_booked_reason(legs) -> str:
+    """What to settle: (bank leg, date it may be booked on or None) pairs."""
+    legs = list(legs)
+    said = []
+    missing = [leg for leg, day in legs if day is None]
+    if missing:
+        said.append("Not in the book: %s" % _amounts(missing))
+    said += ["%s may already be booked, on %s" % (_amounts([leg]), day)
+             for leg, day in legs if day is not None]
+    return ". ".join(said)
+
+
 def _paid(txn: Txn) -> str:
     """What left or reached the bank: one figure per balance involved."""
     return _amounts(txn.bank_legs)
@@ -214,18 +224,20 @@ def review_sheet(result: Result) -> str:
 
     if result.part_booked:
         lines += ["## Partly booked — held back", "",
-                  "One card payment, paid from several balances, and only some of "
-                  "them are in the book. `--acknowledge-duplicates` leaves these "
-                  "alone. If the booked part is on another day, first correct its "
-                  "date in GnuCash to the one below; if that entry is a different "
-                  "payment, leave it and treat every balance as missing. Then "
-                  "enter each missing balance's part with its own `journal` entry, "
-                  "on the date below, with the Wise account and that balance's "
-                  "amount as the first `--leg`. If `journal` itself holds an entry as "
-                  "a possible duplicate, add `--date-tolerance 0` to that `journal` "
-                  "command. On an import the flag does not release these. The payment then counts as already in the "
-                  "book.", "",
-                  "| Date | Description | Amount | Missing |",
+                  "One card payment, paid from several balances, and not all of "
+                  "them are in the book on its date. `--acknowledge-duplicates` "
+                  "and an import's `--date-tolerance` leave these alone.", "",
+                  "1. Where a balance may already be booked on another day, look at "
+                  "that entry. If it is this payment, correct its date in GnuCash to "
+                  "the one below and do not enter it again. If it is a different "
+                  "payment, treat the balance as not in the book.",
+                  "2. Enter each balance not in the book with its own `journal` "
+                  "entry, on the date below, with the Wise account and that "
+                  "balance's amount as the first `--leg`. Add `--date-tolerance 0` "
+                  "to it only when step 1 showed the nearby entry is a different "
+                  "payment.", "",
+                  "The payment then counts as already in the book.", "",
+                  "| Date | Description | Amount | To settle |",
                   "|---|---|---|---|"]
         for txn in result.part_booked:
             lines.append(

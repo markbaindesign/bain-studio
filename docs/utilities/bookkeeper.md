@@ -335,15 +335,16 @@ being permanent noise:
 ### Partly booked payments
 
 A card payment paid from several balances, with only some of them in the book, is listed
-under its own heading, naming the balance that is missing. `--acknowledge-duplicates`
+under its own heading, naming each balance to settle. `--acknowledge-duplicates`
 never records one: the payment would count as already in the book and the missing balance
 would never be booked. To settle it:
 
-1. If the booked part is on another day, correct its date in GnuCash to the date on the
-   sheet. If that entry is a different payment, leave it and treat every balance as missing.
+1. Where the sheet says a balance may already be booked on another day, look at that entry. If
+   it is this payment, correct its date in GnuCash to the date on the sheet and do not enter it
+   again. If it is a different payment, leave it and treat the balance as not in the book.
    `--date-tolerance 0` on an import does not release a partly booked payment: it covers the
    whole run, so it could book another one's balance twice.
-2. Enter each missing balance's part with its own `journal` entry, on the date on the sheet. The first
+2. Enter each balance not in the book with its own `journal` entry, on the date on the sheet. The first
    `--leg` must be the Wise account with the missing amount as listed (it includes the
    fee), because the next import matches on that leg. A leg in another currency takes a
    fourth field, its value in the first leg's currency:
@@ -355,9 +356,9 @@ python3 -m studio.bookkeeper journal --date 2026-09-01 --description "Example sh
     --leg "Expenses:Software|750.95|EUR|643.98"
 ```
 
-Add `--commit` to write it. If `journal` holds the entry as a possible duplicate of the
-different payment in step 1, add `--date-tolerance 0` to that one command: it writes only the
-entry you typed. The payment then counts as already in the book.
+Add `--commit` to write it. If `journal` holds the entry as a possible duplicate, go back
+to step 1. Only when the nearby entry is a different payment, add `--date-tolerance 0` to that one
+command: it writes only the entry you typed. The payment then counts as already in the book.
 
 ### Wise profile
 
