@@ -158,3 +158,26 @@ def test_a_movement_shows_its_currency_and_price_change_only_when_there_is_one()
         noted({{ label: 'Bill', note: 'price changed -5% <b>' }}), noted({{ label: 'Bill', note: '' }}), noted({{ label: 'Bill' }})]));""")
     assert out == ["Bill<small>USD 48.35, price changed +12%</small>",
                    "Bill<small>Price changed -5% &lt;b&gt;</small>", "Bill", "Bill"]
+
+
+def test_a_failed_connects_save_can_be_sent_again_unchanged():
+    out = run_js(f"""
+      import {{ edit }} from '{JS / "pipeline.js"}';
+      let invalid = '', shown = '', posts = 0;
+      const input = {{ value: '9', select() {{}}, setCustomValidity(m) {{ invalid = m; }}, reportValidity() {{ shown = invalid; }} }};
+      const save = {{}}, form = {{ querySelector: q => q === 'input' ? input : q === '[type=submit]' ? save : {{}} }};
+      globalThis.fetch = async () => {{ posts++; return {{ ok: false }}; }};
+      edit({{ firstChild: form }}, {{ connects: 6, thread_id: 't' }});
+      // A browser fires submit only while the input is valid.
+      for (let i = 0; i < 2; i++) {{ save.onclick?.(); if (!invalid) await form.onsubmit({{ preventDefault() {{}} }}); }}
+      console.log(JSON.stringify([posts, shown]));""")
+    assert out[0] == 2
+    assert "Not saved" in out[1]
+
+
+def test_corrected_connects_differ_from_the_default():
+    out = run_js(f"""
+      import {{ connects }} from '{JS / "pipeline.js"}';
+      console.log(JSON.stringify([connects({{ connects: 6 }}), connects({{ connects: 26 }})]));""")
+    assert 'class="connects"' in out[0] and "Default" in out[0]
+    assert 'class="connects set"' in out[1] and "Corrected by hand" in out[1]

@@ -72,7 +72,7 @@ Over by more than 5 points is amber, more than 15 is red.
 
 ### Day and night
 
-The switch is at the top right. The choice is kept in the browser; until one is made, the computer's
+The switch is at the foot of the menu (top right on a phone). The choice is kept in the browser; until one is made, the computer's
 own setting decides. Every colour is a token in `static/dashboard.css` with a day and a night value,
 so a screen never names a colour itself.
 

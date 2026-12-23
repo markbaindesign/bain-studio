@@ -49,14 +49,17 @@ function render(el, d, params) {
   });
 }
 
-const connects = b => `<button class="connects" type="button" aria-label="Change connects, now ${esc(b.connects)}">${esc(b.connects)}</button>`;
+// Every brief starts at 6 connects, so any other number was corrected by hand.
+export const connects = b => { const set = b.connects !== 6; return `<button class="connects${set ? ' set' : ''}" type="button" title="${set ? 'Corrected by hand' : 'Default'}" aria-label="Change connects, now ${esc(b.connects)}, ${set ? 'corrected by hand' : 'the default'}">${esc(b.connects)}</button>`; };
 
-function edit(cell, brief) {
+export function edit(cell, brief) {
   cell.innerHTML = `<form class="edit"><input type="number" min="1" max="100" required value="${esc(brief.connects)}" aria-label="Connects"><button type="submit">Save</button><button type="button">Cancel</button></form>`;
   const form = cell.firstChild, input = form.querySelector('input');
   const close = () => { cell.innerHTML = connects(brief); cell.firstChild.focus(); };
   input.select();
   form.querySelector('[type=button]').onclick = close;
+  // Or the last failure blocks saving the same number again. Enter clicks this too.
+  form.querySelector('[type=submit]').onclick = () => input.setCustomValidity('');
   form.onkeydown = e => { if (e.key === 'Escape') close(); };
   form.onsubmit = async e => {
     e.preventDefault();
