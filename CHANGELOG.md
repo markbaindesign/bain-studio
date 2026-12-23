@@ -9,16 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **The weekly bookkeeping session reviews the recurring bills.** `recurring_review.py` prints each listed bill with its latest charges, each ended bill with any charge since, and recent expenses on neither list. Claude reads it and updates the list; the `bookkeeper` skill has the steps. A list entry takes `also` for other wordings and `for: client`, and stopped bills move to `ended`.
-- **One task can be synced, or changed, without reading its whole project.** `sync.py --task PSK-230,PSK-152` syncs only those tasks. `--update-task` now also sets the due date, assignee, section, followers and any custom field that can be set, and updates the mirror block at once so the next sync does not undo it. `--comment`, `--update-task` and `--create-subtask` take a local ID or URL as well as a GID. Two commands on one `sync.py` line, or a command given an empty value, are now refused (BSTD-948, BSTD-813).
-- **A theme review reports unlisted custom templates and unused assets.** `tier2.py` lists the block templates outside the template hierarchy that `theme.json` doesn't list with a title and post types, and the images, icons and fonts that no code file names. Both are recommendations, REC-43 and REC-44. Checklist 1.3.0 (BSTD-944).
-- **A recurring bill can fall on the last working day, or on several dates a year.** `recurring-transactions.yaml` takes `day_rule: last_working_day`, and an annual entry takes a `dates` list, with each charge counted towards one date only (BSTD-778).
-- **A forecast bill carries its own currency and flags a price change.** `accounts.json` has the amount really charged beside the EUR figure, and a flag when it is over 10% from the three bills before it (BSTD-778).
 
 ### Changed
 - **Fixed costs come from the list of recurring bills and the book.** `overheads.yaml` no longer itemises them, so the two lists cannot disagree. `accounts.json` gains `fixed_cost_items` and `bills_unmatched`, which names a listed bill with no charge in the book.
 
+## [2.35.0] - 2026-12-23
+
+### Added
+- **Harvest timers can be run from the command line.** `harvest_timer.py` lists, starts, stops and switches timers by task ID, and splits an entry between tasks. A split only previews unless `--apply` is given.
+- **One task can be synced, or changed, without reading its whole project.** `sync.py --task PSK-230,PSK-152` syncs only those tasks. `--update-task` now also sets the due date, assignee, section, followers and any custom field that can be set, and updates the mirror block at once so the next sync does not undo it. `--comment`, `--update-task` and `--create-subtask` take a local ID or URL as well as a GID. Two commands on one `sync.py` line, or a command given an empty value, are now refused (BSTD-948, BSTD-813).
+- **A theme review reports unlisted custom templates and unused assets.** `tier2.py` lists the block templates outside the template hierarchy that `theme.json` doesn't list with a title and post types, and the images, icons and fonts that no code file names. Both are recommendations, REC-43 and REC-44. Checklist 1.3.0 (BSTD-944).
+- **A recurring bill can fall on the last working day, or on several dates a year.** `recurring-transactions.yaml` takes `day_rule: last_working_day`, and an annual entry takes a `dates` list, with each charge counted towards one date only (BSTD-778).
+- **A forecast bill carries its own currency and flags a price change.** `accounts.json` has the amount really charged beside the EUR figure, and a flag when it is over 10% from the three bills before it. The daily Slack forecast and `/account-forecast` show both (BSTD-778).
+- **`task_from_template.py` has a guide and tests.** The guides also warn that `--assignee me` gives the task to DevBot, and that `sync.py --create-subtask` shows subtasks in reverse (BSTD-829).
+
 ### Fixed
-- **A Wise card payment is booked in the merchant's currency.** The expense is the total the merchant charged, in one transaction, even when several balances paid it. It was posted in the currency of each balance, and held when no such expense account existed (BSTD-812).
+- **A Wise card payment is booked in the merchant's currency.** The expense is the total the merchant charged, in one transaction, even when several balances paid it. It was posted in the currency of each balance, and held when no such expense account existed. A payment with only some of its balances in the book is held as partly booked, with the steps to settle it (BSTD-812).
+- **A Harvest invoice already in the book in another form is held.** The import recognises it by its number on any date or account, or by client and amount within 60 days, so a wide pull no longer books it twice (BSTD-935).
 
 ## [2.34.0] - 2026-12-23
 
