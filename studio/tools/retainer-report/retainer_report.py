@@ -321,6 +321,9 @@ def main():
         sys.exit(f"Unknown client {key!r}. Known: {', '.join(sorted(conf))}")
     cfg = conf[key]
     cfg["_prefix"] = key
+    if cfg.get("kind", "bank") != "bank":
+        sys.exit(f"{key} is a {cfg['kind']} retainer with no monthly cycle, so it has no monthly "
+                 "report. Its hours are on the dashboard's Time page.")
 
     today = date.fromisoformat(args.today) if args.today else date.today()
     rep = build(cfg, excluded, load_env(), args.cycle, today)

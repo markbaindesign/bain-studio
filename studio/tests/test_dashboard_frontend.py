@@ -119,7 +119,7 @@ def test_timeline_items_never_overlap_or_leave_the_edge():
 
 def test_urgent_items_come_first_and_a_failed_source_is_named():
     got = run_js(f"import {{ attention }} from '{JS / 'home.js'}'; {flow_js()}"
-                 "console.log(JSON.stringify(attention({ flow, briefs: [{ status: 'pending', score: 9 }], failed: { kf: 'no snapshot' } })))")
+                 "console.log(JSON.stringify(attention({ flow, briefs: [{ status: 'pending', score: 9 }], time: { retainers: [], errors: [{ source: 'KF', message: 'no snapshot' }] }, failed: {} })))")
     assert [i["act"] for i in got] == [True, False, False]
     assert "Wise USD runs short" in got[0]["title"]
     assert any(i["title"] == "KF hours did not load" and i["sub"] == "no snapshot" for i in got)
@@ -312,3 +312,31 @@ def test_a_waiting_session_is_on_home():
       const s = (name, status) => ({{ id: name, name, status, waiting_for: 'permission prompt' }});
       console.log(JSON.stringify(attention({{ agents: {{ sessions: [s('One', 'waiting'), s('Two', 'working')] }}, failed: {{}} }})));""")
     assert [(i["title"], i["href"], i["act"]) for i in out] == [("One is waiting for you", "#agents?s=One", True)]
+
+
+RETAINERS = """[
+  { id: 'KF', kind: 'annual', name: 'Yearly', year: 2026, current_month: '2026-12', month_hours_logged: 12, monthly_hours_target: 17.2,
+    paced_monthly_target: 20, month_hours_remaining: 8, month_expected_by_today: 14, by_month: {}, annual_hours_target: 206, year_hours_logged: 190, rate_usd: 1 },
+  { id: 'A', kind: 'bank', name: '<b>Acme</b>', hours_month: 3, left: -0.5, next_topup: '2027-01-03', free: 0.25, before: 0,
+    cycles: [{ start: '2026-12-03', end: '2027-01-02', opening: 0, added: 3, used: 3.5, closing: -0.5 }] },
+  { id: 'B', kind: 'prepaid', name: 'Birch', bought: 10, used: 4, left: 6, since: '2026-04-02', months: [] },
+  { id: 'C', kind: 'bank', name: 'Not yet', hours_month: 2, left: 0, next_topup: '2027-02-01', free: 0, before: 0, cycles: [] }]"""
+
+
+def test_every_kind_of_retainer_is_in_the_table():
+    out = run_js(f"""
+      import {{ summary, table }} from '{JS / "time.js"}';
+      const all = {RETAINERS};
+      console.log(JSON.stringify([all.map(summary), table(all, 'A')]));""")
+    assert [(s["used"], s["left"], s["ok"], s["state"]) for s in out[0]] == [
+        ("12.0h", "8.0h to work", False, "Behind pace"), ("3.50h", "−0.50h", False, "Overdrawn"),
+        ("4.00h", "6.00h", True, "In credit"), ("0.00h", "0.00h", True, "Not started")]
+    assert "&lt;b&gt;Acme" in out[1] and out[1].count('aria-current="true"') == 1
+
+
+def test_an_overdrawn_client_is_on_home():
+    out = run_js(f"""
+      import {{ attention }} from '{JS / "home.js"}';
+      console.log(JSON.stringify(attention({{ time: {{ retainers: {RETAINERS}, errors: [] }}, failed: {{}} }})));""")
+    urgent = [i for i in out if i["act"]]
+    assert [(i["title"], i["href"]) for i in urgent] == [("<b>Acme</b> has used 0.50h more than was paid for", "#time?c=A")]

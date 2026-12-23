@@ -30,6 +30,17 @@ EXAMPLE:
   cc:            []
   greeting:      Firstname
 
+# A block of hours paid for once and drawn down. It has no monthly cycle and so no monthly
+# report; the dashboard's Time page shows what is left.
+# hours          What was available on start.
+EXAMPLE2:
+  client_name:   Another Client
+  legal_name:    Another Client Ltd
+  kind:          prepaid             # left out = bank, the monthly kind above
+  harvest_project: 00000000
+  hours:         20.0
+  start:         2026-01-03
+
 # Harvest task types that do NOT draw down the bank. Everything else does,
 # calls, email and meetings included: they are maintenance work and are
 # charged. See maintenance-plans.md 1.2 and 1.6.

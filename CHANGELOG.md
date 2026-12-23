@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **The dashboard's KF hours page is now Time, and shows every retainer client.** Each has its hours used and left, with the detail for one below. A client who has used more than was paid for also shows under Needs you on Home. A block of hours paid for once can be listed in the retainer config as `kind: prepaid` (BSTD-1000).
+
 ## [2.38.0] - 2026-12-23
 
 ### Added
