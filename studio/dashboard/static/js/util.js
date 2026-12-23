@@ -22,6 +22,10 @@ export const weekdayDate = fmtDate({ weekday: 'short', day: 'numeric', month: 's
 export const when = v => v ? new Date(v).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'never';
 export const clock = v => new Date(v).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
+/* When the data was made, not when the page fetched it: a snapshot from a collector that
+   stopped must look old. The date is added when it is not today. */
+export const dataTime = v => new Date(v).toDateString() === new Date().toDateString() ? clock(v) : when(v);
+
 export async function get(url) {
   const r = await fetch(url);
   let body;

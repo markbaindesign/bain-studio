@@ -26,8 +26,8 @@ function render(el, d, params) {
   const n = v => v ?? 0;
 
   el.innerHTML = `<div class="stats"><h1>Pipeline</h1>
-      <div class="stat"><small>In play</small><b>${inPlay.length}</b></div>
-      <div class="stat"><small>Won, of ${n(o.applied)} applied</small><b>${n(o.won)}</b></div>
+      <div class="stat"><small>In play</small><b>${inPlay.length}</b><small>${inPlay.filter(b => b.score >= 8).length} scored 8 or more, ${inPlay.filter(b => b.status === 'proposal_sent').length} sent, ${inPlay.filter(b => b.status === 'nudged').length} nudged</small></div>
+      <div class="stat"><small>Won, of ${n(o.applied)} applied</small><b>${n(o.won)}</b><small>${o.applied > 0 ? `${Math.round(n(o.won) / o.applied * 100)}% win rate` : 'No applications yet'}</small></div>
       <div class="stat"><small>Connects spent</small><b>${spent}</b></div>
       <div class="segs"><div class="seg">${link(href({ days: '7' }), '7 days', days(params) === '7')}${link(href({ days: '30' }), '30 days', days(params) === '30')}</div></div></div>
     <section class="two"><div><h2>Last ${days(params)} days</h2><table><tbody>
@@ -73,4 +73,4 @@ function edit(cell, brief) {
     }
   };
 }
-export default { load, render, key: days };
+export default { load, render, key: days, asOf: d => d.status.updated_at };

@@ -1,4 +1,4 @@
-import { esc, clock, link } from './util.js';
+import { esc, clock, dataTime, link } from './util.js';
 import home from './home.js';
 import accounts from './accounts.js';
 import cashflow from './cashflow.js';
@@ -8,8 +8,9 @@ import kf from './kf.js';
 import pipeline from './pipeline.js';
 import ops from './ops.js';
 
-/* A screen is { load(params), render(el, data, params), key(params)?, auto? }.
+/* A screen is { load(params), render(el, data, params), key(params)?, asOf(data)?, auto? }.
    key says which params need a new fetch; any other change re-renders what is loaded.
+   asOf is when the data was made, where that is not data.generated_at.
    auto: false keeps it out of the five-minute refresh. */
 const TABS = {
   home:     { label: 'Home',     screens: { overview: ['Home', home] } },
@@ -69,7 +70,7 @@ function paint(r, data, at) {
   const errors = data.errors || [];
   $('banner').hidden = !errors.length;
   $('banner').textContent = errors.map(e => `${e.source}: ${e.message}`).join('. ');
-  $('status').textContent = `Updated ${clock(at)}`;
+  $('status').textContent = `Updated ${dataTime(r.impl.asOf?.(data) || data.generated_at || at)}`;
 }
 
 async function show(fresh = false) {

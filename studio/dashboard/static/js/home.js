@@ -1,5 +1,5 @@
 import { get, esc, eur, signed, native, hours, plural, shortDate, longDate, addDays, dayIndex, isoToday,
-         accountName, balances, sumSeries, shortfalls, lowest, lowestText, label, isUpside } from './util.js';
+         accountName, balances, sumSeries, shortfalls, lowest, lowestText, label, isUpside, dataTime } from './util.js';
 import { balanceChart } from './charts.js';
 
 const SOURCES = { fin: '/api/data', flow: '/api/cashflow', kf: '/api/kf', ops: '/api/ops', briefs: '/api/pipeline/briefs', claude: '/api/claude' };
@@ -104,7 +104,8 @@ function thisMonth(d) {
     out.push(meter('Money in', eur(inn), inn / g.breakeven_allin * 100, gap > 0 ? `${eur(gap)} under break-even of ${eur(g.breakeven_allin)}` : `${eur(-gap)} over break-even of ${eur(g.breakeven_allin)}`, gap > 0 ? '' : 'good'));
     const now = new Date(), end = n => dayIndexOfMonthEnd(now, n);
     const bills = g.upcoming.filter(u => u.type !== 'income'), sum = (a, b) => bills.filter(u => u.days > a && u.days <= b).reduce((s, u) => s + u.amount, 0);
-    out.push(`<div class="meter"><p>Still to pay</p><b>${eur(sum(-1, end(1)))}</b><p>${eur(sum(end(1), end(2)))} next month</p></div>`);
+    const due = sum(-1, end(1)), left = g.liquid_eur - due;
+    out.push(`<div class="meter"><p>Still to pay</p><b>${eur(due)}</b><p><span class="${left < 0 ? 'bad' : ''}">${eur(left)} left after that</span>, then ${eur(sum(end(1), end(2)))} next month</p></div>`);
   }
   if (h?.earnings && !h.error) {
     const e = h.earnings;
@@ -113,7 +114,7 @@ function thisMonth(d) {
   if (d.kf) {
     const k = d.kf, target = k.paced_monthly_target ?? k.monthly_hours_target;
     const pace = k.month_expected_by_today === undefined ? k.month_variance >= 0 : k.month_hours_logged >= k.month_expected_by_today;
-    out.push(meter('KF hours', `${k.month_hours_logged.toFixed(1)} of ${target.toFixed(1)}`, k.month_hours_logged / target * 100, `${pace ? 'On pace' : 'Behind pace'}${k.month_days_left === undefined ? '' : `, ${plural(k.month_days_left, 'day')} left`}`, pace ? '' : 'bad'));
+    out.push(meter('KF hours', `${k.month_hours_logged.toFixed(1)} of ${target.toFixed(1)}`, k.month_hours_logged / target * 100, `${pace ? 'On pace' : 'Behind pace'}${k.month_days_left === undefined ? '' : `, ${plural(k.month_days_left, 'day')} left`}${k.generated_at ? `. Updated ${dataTime(k.generated_at)}` : ''}`, pace ? '' : 'bad'));
   }
   if (d.claude) {
     const when = ts => ts ? `, resets ${new Date(ts * 1000).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}` : '';

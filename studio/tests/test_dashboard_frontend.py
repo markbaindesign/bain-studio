@@ -59,17 +59,23 @@ def test_another_website_cannot_move_the_windows(client, monkeypatch):
     assert ran == []
 
 
-def test_windows_go_left_to_right_on_at_most_three_monitors():
-    sys.path.insert(0, str(DASH.parent / "scripts"))
-    import dashboard_screens as s
+@pytest.fixture
+def screens(monkeypatch):
+    monkeypatch.syspath_prepend(str(DASH.parent / "scripts"))
+    import dashboard_screens
+    return dashboard_screens
+
+
+def test_windows_go_left_to_right_on_at_most_three_monitors(screens):
+    s = screens
     a, b, c, d = [(x, 0, 1920, 1080) for x in (0, 1920, 3840, 5760)]
     assert s.plan([c, a, b]) == [(1, a), (2, b), (3, c)]
     assert s.plan([b, a]) == [(1, a), (2, b)]
     assert len(s.plan([a, b, c, d])) == 3
 
 
-def test_only_the_dashboards_own_windows_are_matched():
-    import dashboard_screens as s
+def test_only_the_dashboards_own_windows_are_matched(screens):
+    s = screens
     assert s.window_name("screen/2") == "localhost__screen_2"
     assert s.is_dashboard("localhost", "Home | Bain Design", s.window_name())
     assert not s.is_dashboard("localhost", "Another local app", s.window_name())
@@ -121,3 +127,25 @@ def test_urgent_items_come_first_and_a_failed_source_is_named():
 def test_job_titles_are_escaped():
     assert run_js(f"import {{ esc }} from '{JS / 'util.js'}';"
                   "console.log(JSON.stringify(esc('<img src=x onerror=\"a\">')))") == "&lt;img src=x onerror=&quot;a&quot;&gt;"
+
+
+def test_old_data_shows_its_date():
+    out = run_js(f"""
+      import {{ dataTime, clock }} from '{JS / "util.js"}';
+      const now = new Date(), old = new Date(now); old.setDate(old.getDate() - 3);
+      console.log(JSON.stringify([dataTime(now) === clock(now), dataTime(old), dataTime(old) === clock(old)]));""")
+    assert out[0] is True
+    assert re.match(r"\d+ \w+", out[1]) and out[2] is False
+
+
+def test_pipeline_shows_win_rate_and_what_is_in_play():
+    out = run_js(f"""
+      import p from '{JS / "pipeline.js"}';
+      const el = {{ addEventListener() {{}} }}, b = (status, score) => ({{ status, score, hours: 1, title: 't', budget: '' }});
+      const d = {{ status: {{ outcomes: {{ won: 1, applied: 4 }}, updated_at: '2026-01-02T10:00:00' }},
+                   briefs: [b('pending', 9), b('nudged', 5), b('proposal_sent', 8), b('lost', 9)] }};
+      p.render(el, d, {{}});
+      console.log(JSON.stringify([el.innerHTML, p.asOf(d)]));""")
+    assert "25% win rate" in out[0]
+    assert "2 scored 8 or more, 1 sent, 1 nudged" in out[0]
+    assert out[1] == "2026-01-02T10:00:00"

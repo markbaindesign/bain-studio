@@ -282,8 +282,8 @@ reports green at 95% on a Friday afternoon, because spending the last of the wee
 day is exactly on budget - and that is the moment the warning is most wanted.
 `claude_pace.colour_state` is where that floor lives.
 
-`server.py` now serves `five_pace` and `weekly_pace` from the same module and `dashboard.html`
-renders them, so the two displays cannot drift apart. The port was checked against the
+`server.py` now serves `five_pace` and `weekly_pace` from the same module and the
+dashboard's `static/js/home.js` renders them, so the two displays cannot drift apart. The port was checked against the
 JavaScript it replaced on 40 randomised cases before the JavaScript was deleted: no
 disagreement in either `expected` or `state`.
 
