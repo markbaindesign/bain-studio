@@ -38,7 +38,7 @@ python3 -m studio.bookkeeper pull   --source wise --from 2026-08-05 --commit
 | `--file` | CSV to import (required for every source but `wise`) |
 | `--from` / `--to` | Date range. Windows an API pull, and filters the rows of an `import` file (a whole-history export is otherwise read in full) |
 | `--profile` | `business` or `personal`; both if omitted. Warns when the other choice would match far more rows already in the book (see Wise profile below) |
-| `--acknowledge-duplicates` | Record this run's possible duplicates as already in the book, so they stop being listed |
+| `--acknowledge-duplicates` | Record this run's possible duplicates as already in the book, so they stop being listed. Never records a partly booked payment |
 | `--type` | `accounts`: filter by type, comma-separated |
 | `--replace` | `add-rule`: overwrite an existing rule of the same scope |
 | `--account` | Override the target account path |
@@ -122,6 +122,12 @@ source adapter -> normalise -> dedupe -> resolve accounts -> categorise -> verif
 - **Fees.** Providers report the amount *net* of their charge; the real movement is that
   figure plus the fee. A $1,000 inbound transfer with a $6.11 fee appears as $993.89 and is
   written as bank +993.89, charges +6.11, income −1,000.00.
+- **Card payments in another currency.** The expense is in the merchant's currency, for the
+  total the merchant charged, whichever Wise balances paid. Wise exports one row per balance
+  with the same ID; they become one transaction. A 1,649.00 EUR purchase paid from USD and
+  GBP is one 1,649.00 EUR expense, a USD and a GBP bank leg, and a Bank Fees split in each of
+  those currencies. If only some of those balances are already in the book, the payment is
+  held as [partly booked](#partly-booked-payments). Transfers out are not affected.
 - **Account resolution.** The book keeps per-currency leaves
   (`Expenses:Bank Fees:Bank Fees (USD)`). Rules name a *family* and the currency picks the
   leaf. No leaf in the needed currency means the line is held, never posted to a mismatched
@@ -168,6 +174,10 @@ rules:
 Also accepts `regex: true`, `from:`/`to:` (date window), `currency:`, `account_contains:`
 (scope to one bank account), a `csv_profiles:` block overriding a provisional column map,
 and `wise_accounts:` for renamed accounts.
+
+For a card payment, `currency:` and a fallback's `max_amount:` are about the purchase, in the
+merchant's currency, not about the balance that paid. A purchase in a currency the target
+account has no leaf for (CZK, say) is held until the leaf is created.
 
 ### Fallbacks
 
@@ -321,6 +331,34 @@ being permanent noise:
   counted as already in the book. It is deliberately not automatic for Wise: a one-day
   gap is flagged in the reason as typical of UTC vs local dates, but auto-suppressing it
   would absorb genuinely new identical fares.
+
+### Partly booked payments
+
+A card payment paid from several balances, with only some of them in the book, is listed
+under its own heading, naming each balance to settle. `--acknowledge-duplicates`
+never records one: the payment would count as already in the book and the missing balance
+would never be booked. To settle it:
+
+1. Where the sheet says a balance may already be booked on another day, look at that entry. If
+   it is this payment, correct its date in GnuCash to the date on the sheet and do not enter it
+   again. If it is a different payment, leave it and treat the balance as not in the book.
+   `--date-tolerance 0` on an import does not release a partly booked payment: it covers the
+   whole run, so it could book another one's balance twice.
+2. Enter each balance not in the book with its own `journal` entry, on the date on the sheet. The first
+   `--leg` must be the Wise account with the missing amount as listed (it includes the
+   fee), because the next import matches on that leg. A leg in another currency takes a
+   fourth field, its value in the first leg's currency:
+
+```bash
+python3 -m studio.bookkeeper journal --date 2026-09-01 --description "Example shop" \
+    --leg "Assets:Wise Business (GBP)|-646.10|GBP" \
+    --leg "Expenses:Bank Fees|2.12|GBP" \
+    --leg "Expenses:Software|750.95|EUR|643.98"
+```
+
+Add `--commit` to write it. If `journal` holds the entry as a possible duplicate, go back
+to step 1. Only when the nearby entry is a different payment, add `--date-tolerance 0` to that one
+command: it writes only the entry you typed. The payment then counts as already in the book.
 
 ### Wise profile
 

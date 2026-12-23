@@ -252,11 +252,34 @@ class Book:
         return out
 
     def contains(self, txn) -> bool:
-        """True if a transaction with this signature is already in the book."""
-        return any(sig in self.signatures for sig in txn.signatures())
+        """True if a transaction with this signature is already in the book.
 
-    def near_duplicate(self, txn, days: int = 3, claimed=None):
-        """Find a book entry with the same amount within `days` of this one.
+        A payment funded from several balances is only there if every one of
+        them is: matching the first alone would drop the others unbooked.
+        """
+        found = self._legs_found(txn)
+        return bool(found) and all(found)
+
+    def contains_part(self, txn) -> bool:
+        """True if some, but not all, of the balances that paid are booked."""
+        found = self._legs_found(txn)
+        return any(found) and not all(found)
+
+    def missing_legs(self, txn, days: int = 3, claimed=None) -> list:
+        """The bank legs with no entry in the book on any of their dates, each
+        with the date of a same-amount entry within `days`, or None."""
+        claimed = claimed if claimed is not None else set()
+        return [(leg, self._near_leg(txn, leg, days, claimed))
+                for leg, found in zip(txn.bank_legs, self._legs_found(txn))
+                if not found]
+
+    def _legs_found(self, txn) -> List[bool]:
+        return [any(sig in self.signatures for sig in sigs)
+                for sigs in txn.signatures()]
+
+    def near_legs(self, txn, days: int = 3, claimed=None) -> list:
+        """Per bank leg, the date of a book entry with the same amount within
+        `days` of this one, or None.
 
         Hand-entered transactions are frequently dated a day or two off what the
         bank reports — the day they were typed rather than the day they settled.
@@ -267,11 +290,11 @@ class Book:
         transaction, so N identical amounts in the book can absorb at most N
         incoming rows rather than suppressing every one of them.
         """
-        leg = txn.primary
-        if leg is None:
-            return None
-        key = (leg.account, leg.amount, leg.currency)
         claimed = claimed if claimed is not None else set()
+        return [self._near_leg(txn, leg, days, claimed) for leg in txn.bank_legs]
+
+    def _near_leg(self, txn, leg, days: int, claimed: Set):
+        key = (leg.account, leg.amount, leg.currency)
         mine = [txn.date] + list(txn.alt_dates)
 
         def gap(d):
