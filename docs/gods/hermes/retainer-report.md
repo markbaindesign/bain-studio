@@ -111,6 +111,13 @@ the first cycle start date, and the recipients. Terms come from the signed
 contract in `Dropbox/Work/clients/<Client>/Admin/Contracts/`, not
 from the price list.
 
+The dashboard's Time page ([[studio-dashboard]]) reads the same config and shows every client in it,
+so a client added here appears there within five minutes.
+
+**A block of hours paid for once** takes `kind: prepaid`, with `hours` and `start` in place of the
+monthly terms (see `clients.example.yaml`). It is shown on the Time page only: this tool refuses it,
+because there is no monthly cycle to report.
+
 ## Related
 
 - `maintenance-plans.md` (Dropbox, studio internal) is the product thinking

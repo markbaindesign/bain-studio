@@ -5,7 +5,7 @@ import accounts from './accounts.js';
 import cashflow from './cashflow.js';
 import income from './income.js';
 import configs from './configs.js';
-import kf from './kf.js';
+import time from './time.js';
 import pipeline from './pipeline.js';
 import ops from './ops.js';
 
@@ -18,12 +18,12 @@ const TABS = {
   agents:   { label: 'Agents',   icon: 'M3 4h14v9H9l-4 3v-3H3zM7 8h6', screens: { overview: ['Agents', agents] } },
   finance:  { label: 'Money',    icon: 'M3 15l4-5 4 3 6-8', screens: { accounts: ['Accounts', accounts], cashflow: ['Cashflow', cashflow],
                                             income: ['Income and projects', income], configs: ['Configs', configs] } },
-  kf:       { label: 'KF hours', icon: 'M10 3a7 7 0 100 14 7 7 0 000-14zM10 6v4l3 2', screens: { overview: ['KF hours', kf] } },
+  time:     { label: 'Time',     icon: 'M10 3a7 7 0 100 14 7 7 0 000-14zM10 6v4l3 2', screens: { overview: ['Time', time] } },
   pipeline: { label: 'Pipeline', icon: 'M3 4h14l-5 6v6l-4-2v-4z', screens: { overview: ['Pipeline', pipeline] } },
   ops:      { label: 'Ops',      icon: 'M4 4h12v5H4zM4 11h12v5H4z', screens: { overview: ['Ops', ops] } },
 };
-// Addresses from before the redesign, so old bookmarks still land.
-const MOVED = { highlights: 'home', 'finance/overview': 'finance/income' };
+// Addresses that have changed, so old bookmarks still land.
+const MOVED = { highlights: 'home', kf: 'time', 'kf/overview': 'time', 'finance/overview': 'finance/income' };
 
 // Which monitor this window is on when the dashboard is split, and what each starts with.
 const SCREEN = Number((location.pathname.match(/^\/screen\/(\d+)$/) || [])[1]) || null;

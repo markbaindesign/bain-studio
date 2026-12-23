@@ -2,7 +2,7 @@
 tags: [tool, dashboard, ops]
 god: hermes
 command: studio/scripts/dashboard-app.sh
-description: Studio dashboard on port 5555 - Home, Money (accounts, cashflow, income and projects, configs), KF hours, Upwork pipeline and Ops, in day or night colours. Not the Upwork pipeline dashboard on 5050.
+description: Studio dashboard on port 5555 - Home, Money (accounts, cashflow, income and projects, configs), Time (retainer hours), Upwork pipeline and Ops, in day or night colours. Not the Upwork pipeline dashboard on 5050.
 ---
 
 # Studio dashboard
@@ -38,7 +38,7 @@ screen. Addresses from before the redesign (`#highlights`, `#finance/overview`) 
 | | Cashflow | `/api/data`, `/api/cashflow` | A 40-day timeline of money in and out, which accounts run short and when, expected income by kind, and every movement by account, with its own-currency amount and any price change |
 | | Income and projects | `/api/data` | Open invoices, work left to invoice, income and outgoings against break-even, active projects, spending by category |
 | | Configs | `/api/configs` | Every `FINANCE_CONFIG_DIR/*.yaml` file as tables, in the file's own key order. Read-only: edit the YAML to change anything |
-| **KF hours** `#kf` | | `/api/kf`, the `harvest_kf_collector` snapshot | Hours left this month and this year, and each month against its target |
+| **Time** `#time` | | `/api/time`: the `harvest_kf_collector` snapshot, and Harvest for the rest | Every retainer client, with hours used and left, and one of them in full (`#time?c=ID`) |
 | **Pipeline** `#pipeline` | | Upwork pipeline API on 5050 | Funnel, outcomes, and all briefs with filters. Click a connects figure to correct it |
 | **Agents** `#agents` | | `/api/agents` | The open Claude sessions, to read and answer |
 | **Ops** `#ops` | | `/api/ops` | Scheduled jobs against their log files, Tailscale and SSH |
@@ -57,7 +57,8 @@ hardcoded.
 ### Needs you
 
 Red: a Claude session waiting for you, cron stopped, missed jobs, an account running short, a BBVA
-top-up needed, overdue invoices, KF more than 10 hours behind, the weekly Claude quota burning too
+top-up needed, overdue invoices, KF more than 10 hours behind, a
+retainer client who has used more than was paid for, the weekly Claude quota burning too
 fast. Grey: payments due within 7
 days, time ready to invoice, a smaller KF catch-up, briefs scored 8 or more, and any source that did
 not load.
@@ -104,6 +105,19 @@ can stop the answer buttons. The page then says to answer in the terminal. `read
 in `studio/dashboard/agent_sessions.py` are the parts to fix; the screens they expect are in
 `studio/tests/test_agent_sessions.py`. Last checked against Claude Code 2.1.357.
 
+### Time
+
+Three kinds of retainer (`studio/dashboard/retainers.py`):
+
+| Kind | Client list | What it shows |
+|---|---|---|
+| Yearly | KF, from `harvest_kf_collector`'s daily snapshot | Hours still to work this month and this year, against the pace |
+| Bank | `~/.config/bain-studio/retainer-clients.yaml` | Hours added each cycle, used, and carried over. The same cycles and balances as the [[retainer-report]] |
+| Prepaid | the same file, `kind: prepaid` | What is left of a block paid for once |
+
+To add a client, add them to that file; no restart is needed. Harvest is asked at most every five
+minutes. "Free Gratis Work" and hours from before a retainer started are named but not counted.
+
 ### Day and night
 
 The switch is at the foot of the menu (top right on a phone). The choice is kept in the browser; until one is made, the computer's
@@ -129,7 +143,7 @@ No build step: `dashboard.html` is the page frame and `static/js/` holds plain E
 | File | Holds |
 |---|---|
 | `app.js` | The tabs, their icons and screens (`TABS`), addresses, loading, errors, the five-minute refresh |
-| `home.js`, `accounts.js`, `cashflow.js`, `income.js`, `configs.js`, `kf.js`, `pipeline.js`, `agents.js`, `ops.js` | One screen each: `load(params)` fetches, `render(el, data, params)` draws |
+| `home.js`, `accounts.js`, `cashflow.js`, `income.js`, `configs.js`, `time.js`, `pipeline.js`, `agents.js`, `ops.js` | One screen each: `load(params)` fetches, `render(el, data, params)` draws |
 | `charts.js` | The charts, drawn as SVG with no library |
 | `util.js` | Formatting, dates, account names and colours, daily balances |
 

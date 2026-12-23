@@ -87,6 +87,10 @@ section { margin-top: 36px; }
 .btn:hover { text-decoration: none; filter: brightness(1.06); }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 36px 48px; }
 .two > * { min-width: 0; margin-top: 0; }
+.two h3:first-child { margin-top: 0; }
+.chosen td { background: var(--track); }
+.chosen td:first-child { box-shadow: -10px 0 var(--track); font-weight: 600; }
+.chosen td:last-child { box-shadow: 10px 0 var(--track); }
 .scroll { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
 th { font-weight: 400; color: var(--mute); text-align: left; font-size: 13px; padding: 8px 16px 8px 0; white-space: nowrap; }

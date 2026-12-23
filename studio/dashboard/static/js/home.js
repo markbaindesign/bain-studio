@@ -2,8 +2,9 @@ import { get, esc, eur, signed, native, hours, plural, shortDate, longDate, addD
          accountName, balances, sumSeries, shortfalls, lowest, lowestText, label, isUpside, dataTime } from './util.js';
 import { balanceChart } from './charts.js';
 import { agentList } from './agents.js';
+import { annual, overdrawn } from './time.js';
 
-const SOURCES = { fin: '/api/data', flow: '/api/cashflow', kf: '/api/kf', ops: '/api/ops', briefs: '/api/pipeline/briefs', claude: '/api/claude' };
+const SOURCES = { fin: '/api/data', flow: '/api/cashflow', time: '/api/time', ops: '/api/ops', briefs: '/api/pipeline/briefs', claude: '/api/claude' };
 
 /* One source failing must not take the others down: each is a value or an error. */
 async function load() {
@@ -17,7 +18,7 @@ async function load() {
 }
 
 /* What needs attention, most urgent first. act is a red mark, the rest are grey. */
-export function attention({ fin, flow, kf, ops, briefs, claude, agents, failed }) {
+export function attention({ fin, flow, time, ops, briefs, claude, agents, failed }) {
   const items = [];
   const add = (act, title, sub, href, verb) => items.push({ act, title, sub, href, verb });
 
@@ -41,12 +42,16 @@ export function attention({ fin, flow, kf, ops, briefs, claude, agents, failed }
     const u = h.uninvoiced;
     if (u?.total_eur > 0) add(false, `${eur(u.total_eur)} ready to invoice`, u.by_project.map(p => p.client).filter((c, i, a) => a.indexOf(c) === i).join(', '), '#finance/income', 'View');
   }
+  (time?.retainers || []).filter(overdrawn).forEach(r =>
+    add(true, `${r.name} has used ${hours(-r.left, 2)} more than was paid for`, 'Bill the extra hours, or write them off', `#time?c=${encodeURIComponent(r.id)}`, 'View'));
+  (time?.errors || []).forEach(e => add(false, `${e.source} hours did not load`, e.message, '#time', 'Open'));
+  const kf = annual(time);
   if (kf) {
     const owed = kf.owed_at_month_start;
     if (owed === undefined) {
-      if (kf.year_variance < 0) add(kf.year_variance < -10, `KF is ${hours(-kf.year_variance)} behind`, `${hours(kf.year_hours_logged)} logged in ${kf.year}`, '#kf', 'View');
+      if (kf.year_variance < 0) add(kf.year_variance < -10, `KF is ${hours(-kf.year_variance)} behind`, `${hours(kf.year_hours_logged)} logged in ${kf.year}`, '#time?c=KF', 'View');
     } else if (owed > 0 && kf.month_hours_remaining > 0) {
-      add(owed > 10, `${hours(kf.month_hours_remaining)} left for KF this month`, `Includes ${hours(owed)} of catch-up`, '#kf', 'View');
+      add(owed > 10, `${hours(kf.month_hours_remaining)} left for KF this month`, `Includes ${hours(owed)} of catch-up`, '#time?c=KF', 'View');
     }
   }
   if (briefs) {
@@ -57,7 +62,7 @@ export function attention({ fin, flow, kf, ops, briefs, claude, agents, failed }
     const p = claude[pk];
     if (p && p.state !== 'ok') add(urgent && p.state === 'fast', `${name} is burning ${p.state === 'fast' ? 'too fast' : 'slightly fast'}`, `${claude[vk]}% used, ${Math.round(p.expected)}% budgeted by now`, '#home', '');
   });
-  Object.entries({ flow: ['Forecast', '#finance/cashflow'], kf: ['KF hours', '#kf'], ops: ['Ops', '#ops'], briefs: ['Pipeline', '#pipeline'], claude: ['Claude usage', '#home'], agents: ['Agents', '#agents'] })
+  Object.entries({ flow: ['Forecast', '#finance/cashflow'], time: ['Time', '#time'], ops: ['Ops', '#ops'], briefs: ['Pipeline', '#pipeline'], claude: ['Claude usage', '#home'], agents: ['Agents', '#agents'] })
     .forEach(([k, [name, href]]) => { if (failed[k]) add(false, `${name} did not load`, failed[k], href, href === '#home' ? '' : 'Open'); });
   return items.sort((a, b) => b.act - a.act);
 }
@@ -115,8 +120,9 @@ export function thisMonth(d) {
     const e = h.earnings;
     out.push(`<div class="meter"><p>Hours tracked</p><b>${hours(e.this_month.hours)}</b><p>${hours(e.this_week.hours)} this week, ${hours(e.today.hours)} today. Earned by the hour: ${eur(e.this_month.eur)} this month, ${eur(e.this_week.eur)} this week, ${eur(e.today.eur)} today</p></div>`);
   }
-  if (d.kf) {
-    const k = d.kf, target = k.paced_monthly_target ?? k.monthly_hours_target;
+  const k = annual(d.time);
+  if (k) {
+    const target = k.paced_monthly_target ?? k.monthly_hours_target;
     const pace = k.month_expected_by_today === undefined ? k.month_variance >= 0 : k.month_hours_logged >= k.month_expected_by_today;
     out.push(meter('KF hours', `${k.month_hours_logged.toFixed(1)} of ${target.toFixed(1)}`, k.month_hours_logged / target * 100, `${pace ? 'On pace' : 'Behind pace'}${k.month_days_left === undefined ? '' : `, ${plural(k.month_days_left, 'day')} left`}${k.generated_at ? `. Updated ${dataTime(k.generated_at)}` : ''}`, pace ? '' : 'bad'));
   }

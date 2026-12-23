@@ -7,7 +7,7 @@ const neg = (n, d) => Math.round(n * 10 ** d) < 0;
 export const eur = (n, d = 0) => n == null ? 'unknown' : (neg(n, d) ? '−' : '') + '€' + num(n, d);
 export const signed = (n, d = 0) => (neg(n, d) ? '−' : '+') + '€' + num(n, d);
 export const native = (n, cur) => (neg(n, 2) ? '−' : '') + ({ USD: '$', GBP: '£', EUR: '€' }[cur] || cur + ' ') + num(n, 2);
-export const hours = h => h == null ? 'unknown' : (neg(h, 1) ? '−' : '') + num(h, 1) + 'h';
+export const hours = (h, d = 1) => h == null ? 'unknown' : (neg(h, d) ? '−' : '') + num(h, d) + 'h';
 export const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
 export const midnight = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; };

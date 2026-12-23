@@ -24,6 +24,7 @@ import claude_pace
 import gnucash_parser
 import income_forecast
 import ops_status
+import retainers
 from harvest_client import HarvestClient
 
 app = Flask(__name__, static_folder=str(HERE / 'static'), static_url_path='/static')
@@ -177,13 +178,10 @@ def api_fx():
     return jsonify({'USD_TO_EUR': rates['USD'], 'GBP_TO_EUR': rates['GBP'], 'source': source})
 
 
-@app.route('/api/kf')
-def api_kf():
-    if not KF_SNAPSHOT.exists():
-        return jsonify({'error': 'Snapshot not found — run harvest_kf_collector.py'}), 404
-    import json
-    data = json.loads(KF_SNAPSHOT.read_text())
-    return jsonify(data)
+@app.route('/api/time')
+def api_time():
+    load_dotenv(HERE.parent / '.env', override=True)
+    return jsonify(retainers.collect(KF_SNAPSHOT))
 
 
 @app.route('/api/ops')
