@@ -298,7 +298,9 @@ bainbot PAT).
 added and the note never reached Mark. It now runs through `leave_progress_comment` like any
 Progress note.
 
-**`--comment` cannot correct a note by itself.** A bare task GID carries no project state, so
+`--task-gid` takes a local ID (`BSTD-856`), a GID or a task URL.
+
+**`--comment` cannot correct a note by itself.** The task alone carries no project state, so
 it cannot find the story it posted last time and posts afresh — leaving the old note above the
 new one, the note-plus-contradiction this page forbids. A correction needs the story GID,
 which the posting run prints:

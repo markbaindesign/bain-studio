@@ -146,6 +146,8 @@ Invoke in Claude Code with `/skill-name [args]`.
 | Script | Run | What it does |
 |--------|-----|--------------|
 | `sync.py` | `python3 studio/sync.py` | Pull all Asana mirrors + push local edits to Asana |
+| `sync.py --task` | `python3 studio/sync.py --task PSK-230,PSK-152` | Sync only these tasks |
+| `sync.py --update-task` | `python3 studio/sync.py --update-task --task-gid PSK-230 --task-due 2027-01-15` | Set fields on one task and its mirror block |
 | `sync.py --setup` | `python3 studio/sync.py --setup --project MCF` | First-time custom field setup for a project |
 | `sync.py --create` | `python3 studio/sync.py --create --name "Name" --prefix MCF --path /path` | Scaffold new Asana project from template |
 | `notifier.py` | `python3 studio/notifier.py "msg" --priority high --sender hermes` | Send a Slack notification |
