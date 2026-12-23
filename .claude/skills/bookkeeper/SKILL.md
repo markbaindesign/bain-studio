@@ -87,8 +87,10 @@ never list either as a feed to chase or as outstanding work.
     - **Settle the obvious yourself and say so in one line each.** A bill charged under
       a new wording (add the wording to `also`), a changed day, a price rise, or a moved
       billing account. The report flags a moved account itself ("BUT THE LIST SAYS")
-      and prints the name to use; `billing_account` only ever takes a name the report
-      prints that way, never the book's own account name. Amounts are never stored, so a new price needs no edit.
+      and prints the account that paid. `billing_account` takes only one of the six
+      names in `ACCOUNT_LABEL_MAP` in `studio/dashboard/cashflow.py`; any other name,
+      or `?`, is a question for Mark, as is a single charge paid from elsewhere while
+      the earlier ones were not. Amounts are never stored, so a new price needs no edit.
     - **A listed bill with no charge when one was due** (a monthly bill over about 40
       days old, an annual one past its date): ask whether it was cancelled. If so, move
       it to `ended` with the date of its last charge.
@@ -101,8 +103,11 @@ never list either as a feed to chase or as outstanding work.
     - **Ask Mark in one batch** only what the book cannot say: is it the studio's cost
       or a client's (`for: client`), is it one-off or recurring, and on what schedule.
       Give your own answer with each question. A one-off needs no entry.
-    The report's first line gives the fixed-cost total. Say so if it differs from
-    `fixed_costs` in `Accounting/accounts.json`. Fields and reasoning:
+    Run the report again after editing the list: a mistyped entry is refused there,
+    before the scheduled forecast meets it. The report opens with the fixed-cost
+    total, at fixed exchange rates, so compare it with last week's report and not with
+    `accounts.json`. A running dashboard keeps the list it started with: restart it
+    after an edit. Fields and reasoning:
     `docs/utilities/recurring-costs.md`.
 11. **Report what is still outstanding** — held-back lines, feeds not yet pulled.
 12. **Tidy the old statements**, once every feed is committed. Run `tidy-statements`,
