@@ -1,13 +1,15 @@
 import { get, esc, eur, signed, native, hours, plural, shortDate, longDate, addDays, dayIndex, isoToday,
          accountName, balances, sumSeries, shortfalls, lowest, lowestText, label, isUpside, dataTime } from './util.js';
 import { balanceChart } from './charts.js';
+import { agentList } from './agents.js';
 
 const SOURCES = { fin: '/api/data', flow: '/api/cashflow', kf: '/api/kf', ops: '/api/ops', briefs: '/api/pipeline/briefs', claude: '/api/claude' };
 
 /* One source failing must not take the others down: each is a value or an error. */
 async function load() {
   const names = Object.keys(SOURCES);
-  const res = await Promise.allSettled(names.map(n => get(SOURCES[n])));
+  const res = await Promise.allSettled([...names.map(n => get(SOURCES[n])), agentList()]);
+  names.push('agents');
   const d = { failed: {} };
   res.forEach((r, i) => { if (r.status === 'fulfilled') d[names[i]] = r.value; else d.failed[names[i]] = r.reason.message; });
   d.errors = d.fin ? d.fin.errors : [{ source: 'money', message: d.failed.fin }];
@@ -15,10 +17,12 @@ async function load() {
 }
 
 /* What needs attention, most urgent first. act is a red mark, the rest are grey. */
-export function attention({ fin, flow, kf, ops, briefs, claude, failed }) {
+export function attention({ fin, flow, kf, ops, briefs, claude, agents, failed }) {
   const items = [];
   const add = (act, title, sub, href, verb) => items.push({ act, title, sub, href, verb });
 
+  (agents?.sessions || []).filter(s => s.status === 'waiting').forEach(s =>
+    add(true, `${s.name} is waiting for you`, s.waiting_for === 'permission prompt' ? 'It wants your permission' : 'It asked you a question', `#agents?s=${encodeURIComponent(s.id)}`, 'Answer'));
   if (ops) {
     if (ops.cron !== 'active') add(true, `Cron is ${ops.cron}`, 'No scheduled job will run', '#ops', 'View');
     const bad = ops.jobs.filter(j => j.status === 'missed');
@@ -53,7 +57,7 @@ export function attention({ fin, flow, kf, ops, briefs, claude, failed }) {
     const p = claude[pk];
     if (p && p.state !== 'ok') add(urgent && p.state === 'fast', `${name} is burning ${p.state === 'fast' ? 'too fast' : 'slightly fast'}`, `${claude[vk]}% used, ${Math.round(p.expected)}% budgeted by now`, '#home', '');
   });
-  Object.entries({ flow: ['Forecast', '#finance/cashflow'], kf: ['KF hours', '#kf'], ops: ['Ops', '#ops'], briefs: ['Pipeline', '#pipeline'], claude: ['Claude usage', '#home'] })
+  Object.entries({ flow: ['Forecast', '#finance/cashflow'], kf: ['KF hours', '#kf'], ops: ['Ops', '#ops'], briefs: ['Pipeline', '#pipeline'], claude: ['Claude usage', '#home'], agents: ['Agents', '#agents'] })
     .forEach(([k, [name, href]]) => { if (failed[k]) add(false, `${name} did not load`, failed[k], href, href === '#home' ? '' : 'Open'); });
   return items.sort((a, b) => b.act - a.act);
 }

@@ -3,6 +3,7 @@
 
     dashboard_screens.py split    a window on every monitor (up to three), left to right
     dashboard_screens.py join     close those and open a single window
+    dashboard_screens.py raise P  bring forward the terminal window that process P runs in
 
 Each window is http://localhost:5555/screen/<n>. The page remembers what was open on each.
 Chromium names an app window after its address, which is how the windows are found again.
@@ -69,10 +70,13 @@ class Desktop:
         areas = [self.display.get_monitor(i).get_geometry() for i in range(self.display.get_n_monitors())]
         return [(a.x, a.y, a.width, a.height) for a in areas]
 
-    def find(self, name):
+    def windows(self):
         self.settle()
         self.screen.force_update()
-        return [w for w in self.screen.get_windows()
+        return self.screen.get_windows()
+
+    def find(self, name):
+        return [w for w in self.windows()
                 if is_dashboard(w.get_class_instance_name() or '', w.get_name() or '', name)]
 
     def open(self, path=''):
@@ -127,7 +131,33 @@ def join(desk):
         desk.close(desk.find(window_name(f'screen/{n}')))
 
 
+def ancestors(pid):
+    """The process and its parents, nearest first."""
+    chain = []
+    while pid > 1:
+        chain.append(pid)
+        try:
+            with open(f'/proc/{pid}/stat') as f:
+                pid = int(f.read().rsplit(')', 1)[1].split()[1])
+        except (OSError, IndexError, ValueError):
+            break
+    return chain
+
+
+def raise_window(desk, pid):
+    by_pid = {w.get_pid(): w for w in reversed(desk.windows())}
+    window = next((by_pid[p] for p in ancestors(pid) if p in by_pid), None)
+    if window is None:
+        sys.exit('That terminal has no window on this desktop')
+    window.activate(0)
+    desk.settle(0.2)
+
+
 if __name__ == '__main__':
+    if len(sys.argv) == 3 and sys.argv[1] == 'raise' and sys.argv[2].isdigit():
+        desktop_env()
+        raise_window(Desktop(), int(sys.argv[2]))
+        sys.exit()
     actions = {'split': split, 'join': join}
     if len(sys.argv) != 2 or sys.argv[1] not in actions:
         sys.exit(__doc__)

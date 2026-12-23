@@ -259,3 +259,24 @@ def test_home_shows_what_was_earned_today_and_this_week():
       const e = (hours, eur) => ({{ hours, eur }});
       console.log(JSON.stringify(thisMonth({{ fin: {{ harvest: {{ earnings: {{ this_month: e(40, 900), this_week: e(10, 300), today: e(4, 120) }} }} }} }})));""")
     assert "€900 this month, €300 this week, €120 today" in out
+
+
+def test_agent_answers_are_escaped_and_formatted():
+    out = run_js(f"""
+      import {{ prose, ask, groups }} from '{JS / "agents.js"}';
+      const o = (key, label, on = null) => ({{ key, label, note: '', on }});
+      const p = {{ title: 'Proceed?', detail: '<b>rm</b>', multi: false, own: null, options: [o('1', 'Yes'), o('2', 'Yes, and always allow this from now on'), o('3', 'No')] }};
+      const s = {{ id: 'x', name: '<i>n</i>', project: 'p', status: 'waiting', waiting_for: 'permission prompt', can_type: true, seconds: 5, last: '', prompt: p }};
+      console.log(JSON.stringify([prose('Hi **there** <img>\\n\\n- one `a<b`\\n- two\\n\\n```sh\\nx **y**\\n```'), ask(s), ask({{ ...s, prompt: null }}), groups([s], 'x')]));""")
+    assert out[0] == "<p>Hi <b>there</b> &lt;img&gt;</p><ul><li>one <code>a&lt;b</code></li><li>two</li></ul><pre>x **y**</pre>"
+    assert "&lt;b&gt;rm" in out[1] and out[1].index('data-choice="3"') < out[1].index('data-choice="2"')
+    assert "only be answered in the terminal" in out[2]
+    assert "Waiting for you" in out[3] and "&lt;i&gt;n" in out[3]
+
+
+def test_a_waiting_session_is_on_home():
+    out = run_js(f"""
+      import {{ attention }} from '{JS / "home.js"}';
+      const s = (name, status) => ({{ id: name, name, status, waiting_for: 'permission prompt' }});
+      console.log(JSON.stringify(attention({{ agents: {{ sessions: [s('One', 'waiting'), s('Two', 'working')] }}, failed: {{}} }})));""")
+    assert [(i["title"], i["href"], i["act"]) for i in out] == [("One is waiting for you", "#agents?s=One", True)]

@@ -40,6 +40,7 @@ screen. Addresses from before the redesign (`#highlights`, `#finance/overview`) 
 | | Configs | `/api/configs` | Every `FINANCE_CONFIG_DIR/*.yaml` file as tables, in the file's own key order. Read-only: edit the YAML to change anything |
 | **KF hours** `#kf` | | `/api/kf`, the `harvest_kf_collector` snapshot | Hours left this month and this year, and each month against its target |
 | **Pipeline** `#pipeline` | | Upwork pipeline API on 5050 | Funnel, outcomes, and all briefs with filters. Click a connects figure to correct it |
+| **Agents** `#agents` | | `/api/agents` | The open Claude sessions, to read and answer |
 | **Ops** `#ops` | | `/api/ops` | Scheduled jobs against their log files, Tailscale and SSH |
 
 **Base** counts invoices sent, unbilled hours and fixed income. **With upside** adds predicted
@@ -70,6 +71,36 @@ when no Claude session is open. The pace rules are in `studio/claude_pace.py`:
 
 Over by more than 5 points is amber, more than 15 is red.
 
+### Agents
+
+Lists the Claude sessions open on this machine, on every account: waiting for you, finished, working,
+idle. The list is `session-status`'s own (`collect()`, see [session-status](session-status.md)), so
+the page and the terminal panel agree. The number on the menu icon counts the ones waiting, and each
+is also under Needs you on Home.
+
+| You do | What happens |
+|---|---|
+| Open a session | The conversation, read from its transcript every 2 seconds. Tool calls show as one line each; what they returned is never shown |
+| Send a message | It is typed into the session's tmux pane. A working session reads it at its next step |
+| Press an answer | The matching key is sent, for a permission request or a question |
+| Reply while it waits | It answers the question in your own words, or says no to the permission request and tells it what to do instead |
+| Interrupt | Escape, only while it is working |
+| Show in terminal | Switches tmux to that session, in the terminal you used last |
+
+**When it will not send.** It checks the pane again first and refuses, saying why, when the question on
+screen is no longer the one you saw, when there is unsent text in the terminal's own input box, or when
+the terminal shows something it does not know. A session outside tmux, a background agent and a session
+started by another one can only be read.
+
+**Who can use it.** Typing into a session can run anything as you, so every `/api/agents` request needs a
+key that is made when the server starts and given only to the dashboard's own page, and must be addressed
+to `localhost`. Do not put this server behind a proxy or on the network.
+
+**What can break.** Questions are read off the terminal screen, so a Claude Code update that redraws them
+can stop the answer buttons. The page then says to answer in the terminal. `read_prompt()` and `draft()`
+in `studio/dashboard/agent_sessions.py` are the parts to fix; the screens they expect are in
+`studio/tests/test_agent_sessions.py`. Last checked against Claude Code 2.1.357.
+
 ### Day and night
 
 The switch is at the foot of the menu (top right on a phone). The choice is kept in the browser; until one is made, the computer's
@@ -95,7 +126,7 @@ No build step: `dashboard.html` is the page frame and `static/js/` holds plain E
 | File | Holds |
 |---|---|
 | `app.js` | The tabs, their icons and screens (`TABS`), addresses, loading, errors, the five-minute refresh |
-| `home.js`, `accounts.js`, `cashflow.js`, `income.js`, `configs.js`, `kf.js`, `pipeline.js`, `ops.js` | One screen each: `load(params)` fetches, `render(el, data, params)` draws |
+| `home.js`, `accounts.js`, `cashflow.js`, `income.js`, `configs.js`, `kf.js`, `pipeline.js`, `agents.js`, `ops.js` | One screen each: `load(params)` fetches, `render(el, data, params)` draws |
 | `charts.js` | The charts, drawn as SVG with no library |
 | `util.js` | Formatting, dates, account names and colours, daily balances |
 
