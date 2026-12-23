@@ -17,6 +17,9 @@ cd ~/code/bain-studio
 
 python3 studio/sync.py                          # sync all active projects
 python3 studio/sync.py --project ACME           # sync one project by prefix
+python3 studio/sync.py --task ACME-012,ACME-013 # sync only these tasks
+python3 studio/sync.py --update-task \          # set fields on one task
+    --task-gid ACME-012 --task-due 2027-01-15
 python3 studio/sync.py --dry-run                # preview changes without writing
 python3 studio/sync.py --create \               # scaffold a new Asana project
     --name "Acme Corp" \
@@ -30,6 +33,67 @@ python3 studio/sync.py --add-to-project BD \     # add tasks to a second project
 `--add-to-project` keeps each task in its home project with its local ID. It does not
 queue anything for the looper, which works whatever is assigned to DevBot. A task already in the project is left alone, and
 `--dry-run` previews.
+
+**One command per run.** `--task`, `--update-task`, `--comment`, `--complete-task`, `--get-task` and the
+other commands cannot be combined, and one given an empty value is refused. Unattended runs may call a
+few of them outside their sandbox, and a second one on the same line would do what those runs may not.
+`--comment-text` without `--comment` is refused too.
+
+## Syncing single tasks
+
+```bash
+python3 studio/sync.py --task PSK-230,PSK-152
+```
+
+`--task` takes local IDs, GIDs or task URLs, comma-separated. It applies the same rules as a full
+sync (conflict resolution, pushes, `Progress` comments, attachments) to those tasks only: no other
+task is read, pushed or rewritten, and a mirror edit waiting on another task still goes out with the
+next sync. A task in several registered projects is synced in each; `--project` narrows it to one.
+Paused projects are included, since the task was named. `--dry-run` previews.
+
+- A task completed or reopened since moves across `## DONE`. One new to the mirror is given its
+  Local ID and a block.
+- The project needs a mirror already: run `--project {PREFIX}` once first.
+- "Last synced", "Changes This Sync" and "Immediate Priorities" describe the whole project, so they
+  stay as the last full sync left them.
+- An ID that does not resolve stops the command before anything is read.
+
+## Setting fields on a task
+
+```bash
+python3 studio/sync.py --update-task --task-gid PSK-230 \
+  --task-section "NEXT UP" --task-due 2027-01-15 --task-assignee bot \
+  --task-field "Release=PSK-201" --add-follower me
+```
+
+`--task-gid` takes a local ID, GID or URL. Give any of:
+
+| Option | Value |
+|---|---|
+| `--task-name`, `--task-notes` | The new title or description. See [new-task](../../utilities/new-task.md) for the limits |
+| `--task-due` | `YYYY-MM-DD`, or `none` |
+| `--task-assignee` | `me`, `bot`, a user GID, or `none`. `bot` means the looper works it in its next window |
+| `--task-section` | A section of the project, in any case |
+| `--task-field "Name=Value"` | Any custom field that can be set; repeatable. `none` clears it |
+| `--add-follower`, `--remove-follower` | `me`, `bot` or a user GID; repeatable |
+
+A field's value depends on its type: enum an option name; multi-enum option names, comma-separated,
+replacing the whole set; reference a task (local ID, GID or URL); date `YYYY-MM-DD`; people `me`,
+`bot` or GIDs, comma-separated; text and number the value. A field Asana computes is refused, and so
+are `Local ID` and `Last Synced`.
+
+- **Everything is resolved before the first write.** A wrong section, option or date changes nothing.
+- **The mirror block, its snapshot and the last-sync stamp follow at once**, in every project that
+  mirrors the task, so the next sync does not undo the change. A mirror edit still waiting on
+  another line of the task is kept and goes out with that sync. So is one on the Followers line when
+  you use `--add-follower` or `--remove-follower`, except for the people you name. If Asana already held a change the
+  mirror had not pulled, the stamp stays put and the next sync pulls the task, as it would have.
+- **DONE is refused**: moving there completes the task, which needs a reason on record. Use
+  `--complete-task`, and `--reopen-task` to bring one back.
+- For a task in several projects, the section and custom fields are looked up in the project that
+  owns its local ID. `--project PREFIX` picks another.
+- If Asana refuses one part (say, the section), the rest stands and is mirrored, and the command
+  exits 1 naming what failed.
 
 ## Completing a task
 
@@ -88,6 +152,16 @@ lost. sync.py logs a warning naming the task and the line (`pull discarded a mir
 {field}`). It knows the line was edited because it stores what it last wrote to the mirror
 (`mirror_snapshot` in `asana-ids.json`). Re-apply the edit if it still stands.
 
+### Why a full sync still reads every task's comments and attachments
+
+Most of a full sync's time goes on one stories request and one attachments request per task.
+Skipping both for a task whose `modified_at` is no newer than its stamp is safe only if a new comment
+and a new attachment each move `modified_at`. That is **not confirmed**: Asana's API reference says of
+the field that it does not reflect changes in associations such as projects or comments. A comment
+missed here is an instruction the looper never sees, so the full sync reads them all. To settle it,
+note a test task's `modified_at`, add a comment, read it again, then do the same with an attachment.
+Until then, `--task` is the fast path.
+
 ## Which fields push back
 
 Every field on a task is mirrored. Most can be edited in the mirror and are pushed to Asana
@@ -101,7 +175,7 @@ on the next run.
 | `Looper Status` | Yes, with the queue's own defaulting rules |
 | `Notes` (the task description) | **No** — read-only, see below |
 | The task title (the `###` heading) | **No** — `--update-task --task-gid {GID} --task-name "..."` |
-| Completion (a task moving to `## DONE`) | **No** — complete it in Asana |
+| Completion (a task moving to `## DONE`) | **No** — `--complete-task`, or complete it in Asana |
 | `Blockers`, `Progress` | Mirror-only; `Progress` is posted as a comment |
 | `Comments`, `Attachments`, `Modified`, `URL`, `Local ID`, `Asana ID` | No, pulled from Asana |
 
