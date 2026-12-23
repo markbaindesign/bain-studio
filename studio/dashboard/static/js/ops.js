@@ -7,7 +7,7 @@ function devices(t) {
   if (!t || t.error) return `<section><h2>Devices</h2><p class="bad">Tailscale did not answer: ${esc(t?.error || 'no data')}</p></section>`;
   // Tailscale lists its own Funnel relays as peers; they are not machines to reach.
   const mine = t.peers.filter(p => !p.name.startsWith('funnel-ingress-node')), relays = t.peers.length - mine.length;
-  return `<section><h2>Devices</h2><p class="small mute">This machine is ${esc(t.self.name)}, <code>${esc(t.self.ip)}</code>.${relays ? ` ${plural(relays, 'Tailscale relay')} not listed.` : ''}</p>
+  return `<section><h2>Devices</h2><p class="small mute">This machine is ${esc(t.self.name)}, <code>${esc(t.self.ip)}</code>.${relays ? ` ${plural(relays, 'Tailscale relay')} not listed.` : ''} ${mine.filter(p => p.online).length} of ${plural(mine.length, 'other device')} online.</p>
     <div class="scroll"><table><thead><tr><th>Device</th><th>Address</th><th>System</th><th>Status</th><th>Last seen</th></tr></thead><tbody>
     ${mine.map(p => `<tr><td><b>${esc(p.name)}</b></td><td><code>${esc(p.ip)}</code></td><td>${esc(p.os)}</td><td><span class="tag ${p.online ? 'good' : ''}">${p.online ? 'Online' : 'Offline'}</span></td><td>${p.online ? 'Now' : when(p.last_seen)}</td></tr>`).join('') || '<tr><td colspan="5" class="mute">No other devices</td></tr>'}</tbody></table></div></section>`;
 }

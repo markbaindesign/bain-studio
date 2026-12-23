@@ -1,5 +1,6 @@
 /* The finance YAML files as tables, in the files' own key order. Read-only. */
 import { get, esc, when } from './util.js';
+import { fxNote } from './accounts.js';
 
 const scalar = v => v === null || typeof v !== 'object';
 const record = v => v && typeof v === 'object' && !Array.isArray(v);
@@ -34,8 +35,11 @@ function file(f) {
 
 export default {
   auto: false,
-  load: () => get('/api/configs'),
+  async load() {
+    const [d, fx] = await Promise.all([get('/api/configs'), get('/api/fx').catch(() => null)]);   // the files show without the rates
+    return { ...d, fx };
+  },
   render(el, d) {
-    el.innerHTML = `<h1>Configs</h1><p class="mute" style="margin:6px 0 20px">The files behind the forecast, to read here. To change one, edit it in <code>${esc(d.dir)}</code>.</p>${d.files.map(file).join('')}`;
+    el.innerHTML = `<h1>Configs</h1><p class="mute" style="margin:6px 0 20px">The files behind the forecast, to read here. To change one, edit it in <code>${esc(d.dir)}</code>.</p>${d.files.map(file).join('')}${d.fx ? fxNote(d.fx) : ''}`;
   },
 };

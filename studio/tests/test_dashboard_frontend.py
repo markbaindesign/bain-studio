@@ -181,3 +181,81 @@ def test_corrected_connects_differ_from_the_default():
       console.log(JSON.stringify([connects({{ connects: 6 }}), connects({{ connects: 26 }})]));""")
     assert 'class="connects"' in out[0] and "Default" in out[0]
     assert 'class="connects set"' in out[1] and "Corrected by hand" in out[1]
+
+
+class FakeDesktop:
+    """Windows are their names; every call is recorded in order."""
+    def __init__(self, monitors, windows=()):
+        self._monitors, self.windows, self.calls = monitors, set(windows), []
+
+    def monitors(self):
+        return self._monitors
+
+    def find(self, name):
+        return [name] if name in self.windows else []
+
+    def open(self, path=""):
+        name = "localhost" + ("__" + path.replace("/", "_") if path else "")
+        self.windows.add(name)
+        self.calls.append(("open", name))
+        return name
+
+    def place(self, window, area):
+        self.calls.append(("place", window, area[0]))
+
+    def close(self, windows):
+        for w in windows:
+            self.windows.discard(w)
+            self.calls.append(("close", w))
+
+
+THREE = [(x, 0, 1920, 1080) for x in (0, 1920, 3840)]
+
+
+def test_split_with_one_monitor_changes_nothing(screens):
+    desk = FakeDesktop(THREE[:1], ["localhost"])
+    with pytest.raises(SystemExit):
+        screens.split(desk)
+    assert desk.calls == [] and desk.windows == {"localhost"}
+
+
+def test_split_reuses_windows_and_closes_the_single_one_last(screens):
+    desk = FakeDesktop(THREE, ["localhost", "localhost__screen_2"])
+    screens.split(desk)
+    assert [c[1] for c in desk.calls if c[0] == "open"] == ["localhost__screen_1", "localhost__screen_3"]
+    assert [c[2] for c in desk.calls if c[0] == "place"] == [0, 1920, 3840]
+    assert desk.calls[-1] == ("close", "localhost")
+    assert desk.windows == {f"localhost__screen_{n}" for n in (1, 2, 3)}
+
+
+def test_join_opens_the_single_window_before_closing_the_others(screens):
+    desk = FakeDesktop(THREE, [f"localhost__screen_{n}" for n in (1, 2, 3)])
+    screens.join(desk)
+    assert desk.calls[0] == ("open", "localhost")
+    assert [c[0] for c in desk.calls[1:]] == ["close"] * 3
+    assert desk.windows == {"localhost"}
+
+
+def test_the_windows_button_reports_success_and_failure(client, monkeypatch):
+    ran = []
+
+    def run(cmd, **kw):
+        ran.append((cmd[1], kw["env"]["DASHBOARD_URL"]))
+        return subprocess.CompletedProcess(cmd, code, "", "Traceback\nOnly one monitor is connected\n")
+    monkeypatch.setattr(subprocess, "run", run)
+    ask = dict(headers={"X-Dashboard": "1"}, base_url="http://evil.example:5555")
+    code = 0
+    assert client.post("/api/windows/split", **ask).get_json() == {"ok": True}
+    code = 1
+    failed = client.post("/api/windows/join", **ask)
+    assert (failed.status_code, failed.get_json()["error"]) == (500, "Only one monitor is connected")
+    # The address comes from the server, not from the request.
+    assert ran == [("split", "http://localhost:5555"), ("join", "http://localhost:5555")]
+
+
+def test_home_shows_what_was_earned_today_and_this_week():
+    out = run_js(f"""
+      import {{ thisMonth }} from '{JS / "home.js"}';
+      const e = (hours, eur) => ({{ hours, eur }});
+      console.log(JSON.stringify(thisMonth({{ fin: {{ harvest: {{ earnings: {{ this_month: e(40, 900), this_week: e(10, 300), today: e(4, 120) }} }} }} }})));""")
+    assert "€900 this month, €300 this week, €120 today" in out

@@ -81,7 +81,9 @@ def api_windows(action):
     if request.headers.get('X-Dashboard') != '1':
         return jsonify({'error': 'Only the dashboard page can do this'}), 403
     script = HERE.parent / 'scripts' / 'dashboard_screens.py'
-    env = {**os.environ, 'DASHBOARD_URL': request.host_url}
+    # The port this server really listens on, never the address the request claims. Always
+    # localhost: the script finds its windows by that name.
+    env = {**os.environ, 'DASHBOARD_URL': f"http://localhost:{request.environ['SERVER_PORT']}"}
     try:
         run = subprocess.run([str(script), action], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                              text=True, timeout=60, env=env)

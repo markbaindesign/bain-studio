@@ -29,7 +29,7 @@ export function attention({ fin, flow, kf, ops, briefs, claude, failed }) {
     add(true, `${s.name} runs short on ${longDate(s.date)}`, `${eur(s.balance)} after ${s.label}`, '#finance/cashflow', 'Plan'));
   if (fin) {
     const g = fin.gnucash || {}, h = fin.harvest || {}, bf = g.bbva_forecast;
-    if (bf?.shortfall) add(true, 'BBVA needs a top-up', `${eur(bf.balance)} now, ${eur(bf.due_30d)} due and ${eur(bf.income_30d)} expected in 30 days`, '#finance/cashflow', 'Plan');
+    if (bf?.shortfall) add(true, 'BBVA needs a top-up', `${eur(bf.balance)} now, ${eur(bf.due_30d)} due and ${eur(bf.income_30d)} expected in 30 days, which leaves ${eur(bf.balance_after_30d)}`, '#finance/cashflow', 'Plan');
     (h.invoices || []).filter(i => i.due_date && i.due_date < isoToday()).forEach(i =>
       add(true, `Invoice ${i.number} is overdue`, `${i.client}, ${native(i.due_amount, i.currency)}, due ${longDate(i.due_date)}`, '#finance/income', 'View'));
     const soon = (g.upcoming || []).filter(u => u.type !== 'income' && u.days <= 7);
@@ -97,7 +97,7 @@ function comingUp(d) {
 const meter = (name, value, pct, note, cls = '', budget = null) =>
   `<div class="meter"><p>${name}</p><b>${value}</b><div class="bar"><i class="${cls}" style="width:${Math.max(0, Math.min(100, pct))}%"></i>${budget == null ? '' : `<u style="left:${Math.min(100, budget)}%" title="Budgeted by now"></u>`}</div><p>${note}</p></div>`;
 
-function thisMonth(d) {
+export function thisMonth(d) {
   const out = [], g = d.fin?.gnucash, h = d.fin?.harvest;
   if (g?.monthly_pl) {
     const inn = g.monthly_pl.find(m => m.month === isoToday().slice(0, 7))?.income || 0, gap = g.breakeven_allin - inn;
@@ -109,7 +109,7 @@ function thisMonth(d) {
   }
   if (h?.earnings && !h.error) {
     const e = h.earnings;
-    out.push(`<div class="meter"><p>Hours tracked</p><b>${hours(e.this_month.hours)}</b><p>${hours(e.this_week.hours)} this week, ${hours(e.today.hours)} today. ${eur(e.this_month.eur)} billable by the hour</p></div>`);
+    out.push(`<div class="meter"><p>Hours tracked</p><b>${hours(e.this_month.hours)}</b><p>${hours(e.this_week.hours)} this week, ${hours(e.today.hours)} today. Earned by the hour: ${eur(e.this_month.eur)} this month, ${eur(e.this_week.eur)} this week, ${eur(e.today.eur)} today</p></div>`);
   }
   if (d.kf) {
     const k = d.kf, target = k.paced_monthly_target ?? k.monthly_hours_target;
