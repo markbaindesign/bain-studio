@@ -122,6 +122,12 @@ source adapter -> normalise -> dedupe -> resolve accounts -> categorise -> verif
 - **Fees.** Providers report the amount *net* of their charge; the real movement is that
   figure plus the fee. A $1,000 inbound transfer with a $6.11 fee appears as $993.89 and is
   written as bank +993.89, charges +6.11, income −1,000.00.
+- **Card payments in another currency.** The expense is in the merchant's currency, for the
+  total the merchant charged, whichever Wise balances paid. Wise exports one row per balance
+  with the same ID; they become one transaction. A 1,649.00 EUR purchase paid from USD and
+  GBP is one 1,649.00 EUR expense, a USD and a GBP bank leg, and a Bank Fees split in each of
+  those currencies. If only some of those balances are already in the book, the payment is
+  held as a possible duplicate. Transfers out are not affected.
 - **Account resolution.** The book keeps per-currency leaves
   (`Expenses:Bank Fees:Bank Fees (USD)`). Rules name a *family* and the currency picks the
   leaf. No leaf in the needed currency means the line is held, never posted to a mismatched
@@ -168,6 +174,10 @@ rules:
 Also accepts `regex: true`, `from:`/`to:` (date window), `currency:`, `account_contains:`
 (scope to one bank account), a `csv_profiles:` block overriding a provisional column map,
 and `wise_accounts:` for renamed accounts.
+
+For a card payment, `currency:` and a fallback's `max_amount:` are about the purchase, in the
+merchant's currency, not about the balance that paid. A purchase in a currency the target
+account has no leaf for (CZK, say) is held until the leaf is created.
 
 ### Fallbacks
 

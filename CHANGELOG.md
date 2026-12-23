@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **A Wise card payment is booked in the merchant's currency.** The expense is the total the merchant charged, in one transaction, even when several balances paid it. It was posted in the currency of each balance, and held when no such expense account existed (BSTD-812).
+
 ## [2.34.0] - 2026-12-23
 
 ### Changed

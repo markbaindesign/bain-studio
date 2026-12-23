@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 from studio.bookkeeper.book import Book
 from studio.bookkeeper.categorise import Rules, categorise, resolve_account
 from studio.bookkeeper.model import Leg, Txn, as_gnc_numeric, to_fraction
-from studio.bookkeeper.pipeline import run
+from studio.bookkeeper.pipeline import review_sheet, run
 from studio.bookkeeper.sources import wise
 from studio.bookkeeper.writer import WriteRefused, commit, expand_legs
 
@@ -37,12 +37,15 @@ ACCOUNTS = [
     ("arusd", "Accounts Receivable (USD)", "ASSET", "USD", "ar"),
     ("wbusd", "Wise Business (USD)", "BANK", "USD", "assets"),
     ("wbeur", "Wise Business (EUR)", "BANK", "EUR", "assets"),
+    ("wbgbp", "Wise Business (GBP)", "BANK", "GBP", "assets"),
     ("expenses", "Expenses", "EXPENSE", "EUR", "root"),
     ("fees", "Bank Fees", "EXPENSE", "EUR", "expenses"),
+    ("feesgbp", "Bank Fees (GBP)", "EXPENSE", "GBP", "fees"),
     ("feesusd", "Bank Fees (USD)", "EXPENSE", "USD", "fees"),
     ("feeseur", "Bank Fees (EUR)", "EXPENSE", "EUR", "fees"),
     ("software", "Software", "EXPENSE", "EUR", "expenses"),
     ("swusd", "Software (USD)", "EXPENSE", "USD", "software"),
+    ("sweur", "Software (EUR)", "EXPENSE", "EUR", "software"),
     ("income", "Income", "INCOME", "EUR", "root"),
     ("client", "Client Income", "INCOME", "EUR", "income"),
     ("clientusd", "Client Income (USD)", "INCOME", "USD", "client"),
@@ -50,6 +53,7 @@ ACCOUNTS = [
     ("tccy", "CURRENCY", "TRADING", "EUR", "trading"),
     ("tusd", "USD", "TRADING", "USD", "tccy"),
     ("teur", "EUR", "TRADING", "EUR", "tccy"),
+    ("tgbp", "GBP", "TRADING", "GBP", "tccy"),
 ]
 
 
@@ -120,6 +124,7 @@ def rules():
 WISE_ACCOUNTS = {
     ("business", "USD"): "Assets:Wise Business (USD)",
     ("business", "EUR"): "Assets:Wise Business (EUR)",
+    ("business", "GBP"): "Assets:Wise Business (GBP)",
 }
 
 
@@ -223,7 +228,7 @@ def test_resolve_account_picks_the_currency_leaf(book):
 
 def test_resolve_account_refuses_a_currency_mismatch(book):
     """No GBP leaf exists, so it must return None rather than the EUR parent."""
-    assert resolve_account(book, "Expenses:Bank Fees", "GBP") is None
+    assert resolve_account(book, "Expenses:Software", "GBP") is None
 
 
 def test_resolve_account_never_returns_a_trading_account(book):
@@ -564,7 +569,8 @@ def test_resolver_never_posts_to_a_parent_with_children(book):
     every per-currency leaf the reports and tax figures are built from.
     """
     assert book.account("Expenses:Bank Fees").has_children
-    assert resolve_account(book, "Expenses:Bank Fees", "GBP") is None   # no GBP leaf
+    assert book.account("Expenses:Software").has_children
+    assert resolve_account(book, "Expenses:Software", "GBP") is None   # no GBP leaf
     assert resolve_account(book, "Expenses:Bank Fees", "USD") == \
         "Expenses:Bank Fees:Bank Fees (USD)"
 
@@ -975,3 +981,137 @@ def test_unrelated_invoice_passes_untouched():
     inv = _client_invoice("902", "1234.00", date(2026, 9, 30), client="Other Co")
     kept, mirrors = screen_upwork_mirrors([inv], UPWORK_ROWS, CONTRACTS)
     assert kept == [inv] and not inv.needs_review
+
+
+# ------------------------------- card payments in the merchant's currency
+
+def _card(number, src, src_ccy, fee, tgt, tgt_ccy):
+    return _row(**{
+        "ID": "CARD_TRANSACTION-%d" % number, "Direction": "OUT",
+        "Target name": "Anthropic",
+        "Source amount (after fees)": src, "Source currency": src_ccy,
+        "Source fee amount": fee, "Source fee currency": src_ccy,
+        "Target amount (after fees)": tgt, "Target currency": tgt_ccy})
+
+
+def _split_payment():
+    """1,649.00 EUR, funded from a USD and a GBP balance."""
+    return [_card(1, "1031.32", "USD", "2.99", "898.05", "EUR"),
+            _card(1, "643.98", "GBP", "2.12", "750.95", "EUR")]
+
+
+def _parse(rows):
+    return wise.parse_rows(rows, WISE_ACCOUNTS, "business")
+
+
+def test_split_card_payment_is_one_expense_in_the_merchants_currency(
+        book_path, book, rules):
+    result = run(_parse(_split_payment()), book, rules)
+    assert result.counts["ready"] == 1
+
+    commit(book_path, result.ready, book)
+    after = Book(book_path)
+    assert after.txn_count == 1
+    assert after.balance("Expenses:Software:Software (EUR)") == 1649
+    assert after.balance("Assets:Wise Business (USD)") == to_fraction("-1034.31")
+    assert after.balance("Assets:Wise Business (GBP)") == to_fraction("-646.10")
+    assert after.balance("Expenses:Bank Fees:Bank Fees (USD)") == to_fraction("2.99")
+    assert after.balance("Expenses:Bank Fees:Bank Fees (GBP)") == to_fraction("2.12")
+    # The trading legs mirror each currency's net movement.
+    assert after.balance("Trading:CURRENCY:EUR") == -1649
+    assert after.balance("Trading:CURRENCY:USD") == to_fraction("1031.32")
+    assert after.balance("Trading:CURRENCY:GBP") == to_fraction("643.98")
+
+
+def test_card_payment_from_one_balance_crosses_currency(book, rules):
+    result = run(_parse([_card(2, "20.54", "USD", "0.06", "18.00", "EUR")]),
+                 book, rules)
+    txn, = result.ready
+    assert txn.currency == "EUR"
+    assert (txn.legs[-1].account, txn.legs[-1].amount) == (
+        "Expenses:Software:Software (EUR)", 18)
+    assert sum(value for _, value, _ in expand_legs(txn, book)) == 0
+
+
+def test_split_with_one_balance_already_in_the_merchants_currency(book, rules):
+    result = run(_parse([_card(3, "7.85", "EUR", "0.00", "7.85", "EUR"),
+                         _card(3, "20.65", "USD", "0.06", "19.13", "EUR")]),
+                 book, rules)
+    txn, = result.ready
+    assert txn.legs[-1].amount == to_fraction("26.98")
+    assert sum(value for _, value, _ in expand_legs(txn, book)) == 0
+
+
+def test_same_currency_card_payment_is_unchanged(book, rules):
+    result = run(_parse([_card(4, "4.65", "USD", "0.01", "4.65", "USD")]),
+                 book, rules)
+    txn, = result.ready
+    assert [(leg.amount, leg.currency) for leg in txn.legs] == [
+        (to_fraction("-4.66"), "USD"), (to_fraction("0.01"), "USD"),
+        (to_fraction("4.65"), "USD")]
+
+
+def test_transfer_out_in_another_currency_is_left_as_it_was():
+    row = _card(5, "2785.35", "USD", "8.60", "2566.67", "EUR")
+    row["ID"] = "TRANSFER-5"
+    txn, = _parse([row])
+    assert txn.currency == "USD"
+
+
+def test_no_leaf_in_the_merchants_currency_is_held(book, rules):
+    result = run(_parse([_card(6, "18.12", "USD", "0.06", "385.00", "CZK")]),
+                 book, rules)
+    assert result.counts["review"] == 1
+    assert "exists for CZK" in result.review[0].review_reason
+
+
+def test_split_payment_already_booked_is_a_duplicate(book_path, book, rules):
+    commit(book_path, run(_parse(_split_payment()), book, rules).ready, book)
+    again = run(_parse(_split_payment()), Book(book_path), rules)
+    assert again.counts["duplicates"] == 1
+    assert again.counts["ready"] == 0
+
+
+@pytest.mark.parametrize("booked", [0, 1])
+def test_split_payment_partly_booked_is_held(book_path, book, rules, booked):
+    """Whichever half is in the book, neither drop the other nor book it twice."""
+    half = _parse([_split_payment()[booked]])
+    commit(book_path, run(half, book, rules).ready, book)
+    result = run(_parse(_split_payment()), Book(book_path), rules)
+    assert result.counts["ready"] == result.counts["duplicates"] == 0
+    assert result.counts["possible_duplicates"] == 1
+    sheet = review_sheet(result)
+    assert "-1034.31 USD; -646.10 GBP" in sheet
+    assert "Only some of the balances" in sheet
+
+
+def test_split_payment_near_a_booked_one_is_held(book_path, book, rules):
+    commit(book_path, run(_parse(_split_payment()), book, rules).ready, book)
+    later = _split_payment()
+    for row in later:
+        row["Finished on"] = "2026-09-02 01:00:00"
+    result = run(_parse(later), Book(book_path), rules)
+    assert result.counts["possible_duplicates"] == 1
+
+
+def test_rule_currency_is_the_merchants(book):
+    scoped = Rules({"rules": [{"match": "anthropic", "currency": "EUR",
+                               "account": "Expenses:Software"}]})
+    assert run(_parse(_split_payment()), book, scoped).counts["ready"] == 1
+
+
+def test_fallback_limit_counts_every_balance(book):
+    """1.00 from the first balance must not wave a 751.95 purchase through."""
+    limited = Rules({"fallbacks": [{"when": {"max_amount": 50}, "confident": True,
+                                    "account": "Expenses:Software"}]})
+    rows = [_card(7, "1.00", "EUR", "0.00", "1.00", "EUR"),
+            _card(7, "643.98", "GBP", "2.12", "750.95", "EUR")]
+    assert run(_parse(rows), book, limited).counts["review"] == 1
+
+
+def test_payment_part_paid_from_an_unmapped_balance_is_held(book, rules):
+    rows = [_card(8, "5.00", "EUR", "0.00", "5.00", "EUR"),
+            _card(8, "10.00", "CHF", "0.03", "10.50", "EUR")]
+    result = run(_parse(rows), book, rules)
+    assert result.counts["review"] == 1
+    assert "CHF" in result.review[0].review_reason

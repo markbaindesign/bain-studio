@@ -73,6 +73,16 @@ def run(txns: List[Txn], book: Book, rules: Rules, date_tolerance: int = 3,
             result.duplicates.append(txn)
             continue
 
+        # One card payment, several balances, and only some of them booked.
+        # Writing it would book those twice; skipping it would lose the rest.
+        if book.contains_part(txn):
+            txn.needs_review = True
+            txn.review_reason = (
+                "Only some of the balances that paid this are already in the book"
+            )
+            result.possible_duplicates.append(txn)
+            continue
+
         # Same amount, same account, a day or two apart. Almost always the same
         # transaction hand-entered on a different date — but N identical small
         # fares are genuinely ambiguous, so this is surfaced for a human rather
@@ -119,6 +129,12 @@ def summarise(result: Result) -> Dict[str, Dict[str, float]]:
     }
 
 
+def _paid(txn: Txn) -> str:
+    """What left or reached the bank: one figure per balance involved."""
+    return "; ".join("%.2f %s" % (float(leg.amount), leg.currency)
+                     for leg in txn.bank_legs)
+
+
 def review_sheet(result: Result) -> str:
     """A markdown sheet of everything a human needs to decide on."""
     lines = ["# Bookkeeper review", ""]
@@ -141,12 +157,10 @@ def review_sheet(result: Result) -> str:
                   "| Date | Description | Amount | Already in book |",
                   "|---|---|---|---|"]
         for txn in result.possible_duplicates:
-            leg = txn.primary
             already = txn.review_reason.replace("Possible duplicate: same amount already in the book on ", "")
             lines.append(
-                "| %s | %s | %.2f %s | %s |"
-                % (txn.date, txn.description.replace("|", "/"), float(leg.amount),
-                   leg.currency, already)
+                "| %s | %s | %s | %s |"
+                % (txn.date, txn.description.replace("|", "/"), _paid(txn), already)
             )
         lines.append("")
 
@@ -158,9 +172,9 @@ def review_sheet(result: Result) -> str:
         for txn in result.review:
             leg = txn.primary
             lines.append(
-                "| %s | %s | %.2f %s | %s | %s |"
-                % (txn.date, txn.description.replace("|", "/"), float(leg.amount),
-                   leg.currency, leg.account.split(":")[-1], txn.review_reason)
+                "| %s | %s | %s | %s | %s |"
+                % (txn.date, txn.description.replace("|", "/"), _paid(txn),
+                   leg.account.split(":")[-1], txn.review_reason)
             )
         lines.append("")
 
@@ -179,12 +193,11 @@ def review_sheet(result: Result) -> str:
         lines += ["## Ready to write", "",
                   "| Date | Description | Amount | Posting |", "|---|---|---|---|"]
         for txn in result.ready:
-            leg = txn.primary
-            contra = "; ".join(l.account for l in txn.legs[1:]) or "(none)"
+            contra = "; ".join(
+                l.account for l in txn.legs[txn.bank_leg_count:]) or "(none)"
             lines.append(
-                "| %s | %s | %.2f %s | %s |"
-                % (txn.date, txn.description.replace("|", "/"), float(leg.amount),
-                   leg.currency, contra)
+                "| %s | %s | %s | %s |"
+                % (txn.date, txn.description.replace("|", "/"), _paid(txn), contra)
             )
         lines.append("")
 
