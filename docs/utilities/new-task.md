@@ -166,3 +166,4 @@ python3 studio/sync.py --update-task --task-gid NORE-042 --task-section "DOING" 
 - The mirror entry will be overwritten on the next full sync with fresh data from Asana, but the task GID and local ID are preserved
 - Use `--dry-run` to preview what would be created without hitting Asana
 - To add subtasks under an existing task, see [new-subtask](new-subtask.md)
+- To create a task and its subtasks together from a reusable checklist, see [task-from-template](task-from-template.md)
