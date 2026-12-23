@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **A recurring bill can fall on the last working day, or on several dates a year.** `recurring-transactions.yaml` takes `day_rule: last_working_day`, and an annual entry takes a `dates` list, with each charge counted towards one date only (BSTD-778).
+- **A forecast bill carries its own currency and flags a price change.** `accounts.json` has the amount really charged beside the EUR figure, and a flag when it is over 10% from the three bills before it (BSTD-778).
+
 ## [2.34.0] - 2026-12-23
 
 ### Changed
