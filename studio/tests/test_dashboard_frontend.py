@@ -2,6 +2,7 @@
 The JavaScript checks need node and are skipped where it is not installed."""
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -236,6 +237,37 @@ def test_join_opens_the_single_window_before_closing_the_others(screens):
     assert desk.windows == {"localhost"}
 
 
+class DesktopWindow:
+    def __init__(self, pid):
+        self.pid, self.raised = pid, False
+
+    def get_pid(self):
+        return self.pid
+
+    def activate(self, when):
+        self.raised = True
+
+
+def test_the_nearest_parents_window_is_raised(screens, monkeypatch):
+    monkeypatch.setattr(screens, "ancestors", lambda pid: [pid, 50, 40, 30])
+    near, far, other = DesktopWindow(40), DesktopWindow(30), DesktopWindow(7)
+    desk = FakeDesktop(THREE)
+    desk.settle = lambda seconds=0: None
+    desk.windows = lambda: [far, other, near]
+    screens.raise_window(desk, 60)
+    assert (near.raised, far.raised, other.raised) == (True, False, False)
+    desk.windows = lambda: [other]
+    with pytest.raises(SystemExit):
+        screens.raise_window(desk, 60)
+    assert not other.raised
+
+
+def test_ancestors_start_with_the_process_itself(screens):
+    chain = screens.ancestors(os.getpid())
+    assert chain[0] == os.getpid() and os.getppid() in (chain[1:2] or [os.getppid()])
+    assert screens.ancestors(2 ** 30) == [2 ** 30]
+
+
 def test_the_windows_button_reports_success_and_failure(client, monkeypatch):
     ran = []
 
@@ -259,3 +291,24 @@ def test_home_shows_what_was_earned_today_and_this_week():
       const e = (hours, eur) => ({{ hours, eur }});
       console.log(JSON.stringify(thisMonth({{ fin: {{ harvest: {{ earnings: {{ this_month: e(40, 900), this_week: e(10, 300), today: e(4, 120) }} }} }} }})));""")
     assert "€900 this month, €300 this week, €120 today" in out
+
+
+def test_agent_answers_are_escaped_and_formatted():
+    out = run_js(f"""
+      import {{ prose, ask, groups }} from '{JS / "agents.js"}';
+      const o = (key, label, on = null) => ({{ key, label, note: '', on }});
+      const p = {{ title: 'Proceed?', detail: '<b>rm</b>', multi: false, own: null, options: [o('1', 'Yes'), o('2', 'Yes, and always allow this from now on'), o('3', 'No')] }};
+      const s = {{ id: 'x', name: '<i>n</i>', project: 'p', status: 'waiting', waiting_for: 'permission prompt', can_type: true, seconds: 5, last: '', prompt: p }};
+      console.log(JSON.stringify([prose('Hi **there** <img>\\n\\n- one `a<b`\\n- two\\n\\n```sh\\nx **y**\\n```'), ask(s), ask({{ ...s, prompt: null }}), groups([s], 'x')]));""")
+    assert out[0] == "<p>Hi <b>there</b> &lt;img&gt;</p><ul><li>one <code>a&lt;b</code></li><li>two</li></ul><pre>x **y**</pre>"
+    assert "&lt;b&gt;rm" in out[1] and out[1].index('data-choice="3"') < out[1].index('data-choice="2"')
+    assert "only be answered in the terminal" in out[2]
+    assert "Waiting for you" in out[3] and "&lt;i&gt;n" in out[3]
+
+
+def test_a_waiting_session_is_on_home():
+    out = run_js(f"""
+      import {{ attention }} from '{JS / "home.js"}';
+      const s = (name, status) => ({{ id: name, name, status, waiting_for: 'permission prompt' }});
+      console.log(JSON.stringify(attention({{ agents: {{ sessions: [s('One', 'waiting'), s('Two', 'working')] }}, failed: {{}} }})));""")
+    assert [(i["title"], i["href"], i["act"]) for i in out] == [("One is waiting for you", "#agents?s=One", True)]

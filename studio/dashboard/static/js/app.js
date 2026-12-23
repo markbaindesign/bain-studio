@@ -1,5 +1,6 @@
 import { esc, clock, dataTime, link } from './util.js';
 import home from './home.js';
+import agents, { agentList } from './agents.js';
 import accounts from './accounts.js';
 import cashflow from './cashflow.js';
 import income from './income.js';
@@ -14,6 +15,7 @@ import ops from './ops.js';
    auto: false keeps it out of the five-minute refresh. */
 const TABS = {
   home:     { label: 'Home',     icon: 'M3 9l7-6 7 6v8H3z', screens: { overview: ['Home', home] } },
+  agents:   { label: 'Agents',   icon: 'M3 4h14v9H9l-4 3v-3H3zM7 8h6', screens: { overview: ['Agents', agents] } },
   finance:  { label: 'Money',    icon: 'M3 15l4-5 4 3 6-8', screens: { accounts: ['Accounts', accounts], cashflow: ['Cashflow', cashflow],
                                             income: ['Income and projects', income], configs: ['Configs', configs] } },
   kf:       { label: 'KF hours', icon: 'M10 3a7 7 0 100 14 7 7 0 000-14zM10 6v4l3 2', screens: { overview: ['KF hours', kf] } },
@@ -31,7 +33,7 @@ const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { 
 
 const $ = id => document.getElementById(id);
 const cache = new Map();   // loaded data, by address
-let shown = null, turn = 0;
+let shown = null, turn = 0, waiting = 0;
 
 function route() {
   let [path, qs] = (location.hash.slice(1) || 'home').split('?');
@@ -45,7 +47,7 @@ function route() {
 }
 
 function navigation(r) {
-  $('tabs').innerHTML = Object.entries(TABS).map(([id, t]) => link('#' + id, `<svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${t.icon}"/></svg>${t.label}`, id === r.tab)).join('');
+  $('tabs').innerHTML = Object.entries(TABS).map(([id, t]) => link('#' + id, `<svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${t.icon}"/></svg>${t.label}${id === 'agents' ? `<i class="count"${waiting ? '' : ' hidden'}>${waiting}<span class="sr"> waiting for you</span></i>` : ''}`, id === r.tab)).join('');
   const screens = Object.entries(TABS[r.tab].screens);
   $('subnav').hidden = screens.length < 2;
   $('subnav').innerHTML = screens.map(([id, [label]]) => link(`#${r.tab}/${id}`, label, id === r.screen)).join('');
@@ -124,6 +126,13 @@ $('windows').addEventListener('click', async () => {
   }
   $('windows').disabled = false;
 });
+// How many sessions wait for an answer, on the menu whatever screen is open.
+const count = list => { const n = list.filter(s => s.status === 'waiting').length; if (n !== waiting) { waiting = n; navigation(route()); } };
+addEventListener('agents', e => count(e.detail));
+const tally = () => { if (!document.hidden && route().tab !== 'agents') agentList().then(d => count(d.sessions), () => count([])); };
+setInterval(tally, 15e3);
+tally();
+
 $('refresh').addEventListener('click', () => show(true));
 setInterval(() => { if (!document.hidden && !editing() && route().impl.auto !== false) show(true); }, 5 * 60e3);
 if (SCREEN && !location.hash) history.replaceState(null, '', store.get(`bd-screen-${SCREEN}`) || FIRST[SCREEN] || '#home');

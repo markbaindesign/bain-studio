@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.38.0] - 2026-12-23
+
+### Added
+- **The dashboard has an Agents page for the open Claude sessions.** It lists them by who needs you, shows each conversation as it happens, and sends replies, answers and interruptions to the ones in tmux. A session waiting for you also shows on the menu and under Needs you on Home (BSTD-999).
+
 ## [2.37.0] - 2026-12-23
 
 ### Added
