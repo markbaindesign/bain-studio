@@ -369,6 +369,9 @@ def send(session_id, text, token=None):
         tmux('send-keys', '-t', pane, 'Escape')
         if not wait_for(lambda: draft(capture(pane, colour=True)) is not None):
             raise Refused('The request was declined, but your message was not sent')
+    elif token:
+        # Written as an answer, so it must not arrive as a new instruction.
+        raise Refused('That question has already been answered. Read the session again before sending')
     found = draft(capture(pane, colour=True))
     if found is None:
         raise Refused('The terminal is showing something else. Open it there')

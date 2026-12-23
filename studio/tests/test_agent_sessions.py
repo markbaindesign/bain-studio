@@ -273,6 +273,14 @@ def test_own_words_answer_a_question_and_decline_a_request(session):
     assert (pane.keys, pane.pasted) == (["Escape", "Enter"], ["do not"])
 
 
+@pytest.mark.parametrize("status", ["working", "idle", "done", "shell"])
+def test_an_own_words_answer_is_refused_once_the_question_has_gone(session, status):
+    pane = session(box(""), status=status)
+    with pytest.raises(a.Refused, match="already been answered"):
+        a.send("s1", "yes, go on", token(QUESTION))
+    assert pane.keys == [] and pane.pasted == []
+
+
 def test_interrupt_only_while_working(session):
     pane = session(box(""), status="idle")
     with pytest.raises(a.Refused):

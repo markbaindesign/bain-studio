@@ -56,8 +56,9 @@ hardcoded.
 
 ### Needs you
 
-Red: cron stopped, missed jobs, an account running short, a BBVA top-up needed, overdue invoices, KF
-more than 10 hours behind, the weekly Claude quota burning too fast. Grey: payments due within 7
+Red: a Claude session waiting for you, cron stopped, missed jobs, an account running short, a BBVA
+top-up needed, overdue invoices, KF more than 10 hours behind, the weekly Claude quota burning too
+fast. Grey: payments due within 7
 days, time ready to invoice, a smaller KF catch-up, briefs scored 8 or more, and any source that did
 not load.
 
