@@ -106,6 +106,18 @@ A short script with nothing to rename can be reported too, so open the file befo
 A readable `.css` copy with the same rules still counts as the original. An R9.12 row that already
 has a verdict needs its new `minified-sources` count if that changed.
 
+**Changed in 1.3.0** (BSTD-944), from two points a key reviewer raised on a theme we had approved.
+Both were recommendations there, so neither blocks:
+
+- REC-43: a block template whose name is not in the template hierarchy is listed in `theme.json`
+  `customTemplates`, with a title and post types. `tier2.py` writes `custom-templates`.
+- REC-44: every image, icon and font is used by the theme. `tier2.py` writes `unused-assets`: the
+  files that no PHP, HTML, JSON, CSS or JS file names. The readme and comments don't count.
+
+Recommendations take no sweep, so the gate doesn't count these findings and they get no Sweep hits
+rows: cite the result in the row. Run `tier2.py` and then `skeleton` again on notes written with an
+earlier version.
+
 ## Usage
 
 ```bash

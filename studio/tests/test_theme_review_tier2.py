@@ -456,3 +456,135 @@ def test_main_reports_an_empty_folder(tmp_path):
     assert tier2.main([str(notes), "--zip", str(zpath), "--evidence", str(tmp_path)]) == 0
     res = json.loads((tmp_path / "lantern-row-1.0.0-empty-folders.json").read_text())
     assert res["findings"] == ["languages/ holds no files"]
+
+
+# --------------------------------------------------------------------------
+# Custom templates and unused assets (BSTD-944)
+# --------------------------------------------------------------------------
+
+def custom_hits(names, entries=()):
+    edits = {"templates/%s.html" % n: "x" for n in names}
+    edits["theme.json"] = json.dumps({"customTemplates": list(entries)})
+    return tier2.check_custom_templates(files(BLOCK, **edits))["findings"]
+
+
+def test_custom_template_not_listed():
+    assert custom_hits(["home-business"]) == [
+        "templates/home-business.html is not a template-hierarchy name and theme.json customTemplates "
+        "doesn't list it"]
+
+
+@pytest.mark.parametrize("entry,missing", [
+    ({"title": "Business"}, "postTypes"),
+    ({"title": "Business", "postTypes": []}, "postTypes"),
+    ({"postTypes": ["page"]}, "title"),
+    ({}, "title or postTypes"),
+])
+def test_custom_template_listed_without_title_or_post_types(entry, missing):
+    assert custom_hits(["home-business"], [dict(entry, name="home-business")]) == [
+        "templates/home-business.html is in theme.json customTemplates without %s" % missing]
+
+
+def test_custom_template_listed_in_full_passes():
+    entry = {"name": "home-business", "title": "Business", "postTypes": ["page"]}
+    assert custom_hits(["home-business"], [entry]) == []
+
+
+def test_hierarchy_names_need_no_entry():
+    assert custom_hits(["404", "front-page", "singular", "privacy-policy", "page-about", "single-post-hello",
+                        "archive-lr_book", "taxonomy-lr_shelf-top", "category-news", "tag-a", "author-ana",
+                        "embed-post", "image", "image-png"]) == []
+
+
+@pytest.mark.parametrize("name", ["blank", "search-wide", "front-page-2", "pages", "imagery", "layouts/page"])
+def test_names_near_the_hierarchy_are_custom(name):
+    assert len(custom_hits([name])) == 1
+
+
+@pytest.mark.parametrize("theme_json", [None, "{not json", "[]", '{"customTemplates": {"a": 1}}'])
+def test_custom_template_with_an_unreadable_list_is_a_finding(theme_json):
+    res = tier2.check_custom_templates(files(BLOCK, **{"templates/blank.html": "x", "theme.json": theme_json}))
+    assert len(res["findings"]) == 1
+
+
+def test_custom_templates_does_not_apply_to_a_classic_theme():
+    assert tier2.check_custom_templates(files(CLASSIC))["applicable"] is False
+
+
+def unused(**edits):
+    return [f.split()[0] for f in tier2.check_unused_assets(files(BLOCK, **edits))["findings"]]
+
+
+def test_unused_image_icon_and_font_are_found_and_the_readme_does_not_count():
+    assert unused(**{
+        "assets/images/chart.jpg": "x", "assets/icons/cart.svg": "x", "assets/fonts/old.woff2": "x",
+        "readme.txt": "assets/images/chart.jpg, cart.svg and old.woff2 are CC0.\n",
+        "readme.html": "chart.jpg", "docs/credits.md": "chart.jpg",
+    }) == ["assets/fonts/old.woff2", "assets/icons/cart.svg", "assets/images/chart.jpg"]
+
+
+@pytest.mark.parametrize("path,src", [
+    ("inc/a.php", "<?php echo get_theme_file_uri( 'assets/images/a.jpg' );"),
+    ("inc/a.php", "<?php echo $images . 'a.jpg';"),
+    ("inc/a.php", '<?php echo "$dir/a.jpg";'),
+    ("inc/a.php", '<?php echo "$this->dir/a.jpg";'),
+    ("inc/a.php", "<?php printf( '%s/a.jpg', $dir );"),
+    ("patterns/a.php", '<img src="<?php echo esc_url( get_template_directory_uri() ); ?>/assets/images/a.jpg">'),
+    ("parts/a.html", '<!-- wp:cover {"url":"/wp-content/themes/lantern-row/assets/images/a.jpg"} /-->'),
+    ("styles/a.json", r'{"background":"file:.\/assets\/images\/a.jpg"}'),
+    ("assets/css/a.css", "a{background:url(../images/a.jpg?v=2)}"),
+    ("assets/js/a.js", "img.src = base + '/images/a.jpg';"),
+    ("inc/a.php", "<style>\n#hero { background: url(assets/images/a.jpg) }\n</style>"),
+])
+def test_an_asset_named_in_code_is_used(path, src):
+    assert unused(**{"assets/images/a.jpg": "x", path: src}) == []
+
+
+@pytest.mark.parametrize("path,src", [
+    ("a.css", "a{background:url(assets/images/big-a.jpg)}"),
+    ("a.css", "a{background:url(assets/old/a.jpg)}"),
+    ("a.css", "/*\n * Images: assets/images/a.jpg, CC0\n */"),
+    ("a.php", "<?php\n// assets/images/a.jpg\n/**\n * assets/images/a.jpg\n */"),
+    ("parts/a.html", "<!-- assets/images/a.jpg -->"),
+])
+def test_a_longer_name_another_folder_or_a_comment_is_not_a_use(path, src):
+    assert unused(**{"assets/images/a.jpg": "x", path: src}) == ["assets/images/a.jpg"]
+
+
+def test_names_with_spaces_and_double_hyphens_are_matched_as_code_writes_them():
+    assert unused(**{"img/my cat.jpg": "x", "img/a--b.jpg": "x",
+                     "a.css": "a{background:url(img/my%20cat.jpg)}",
+                     "parts/a.html": r'<!-- wp:cover {"url":"/img/a\u002d\u002db.jpg"} /-->'}) == []
+
+
+def test_woff_is_not_used_by_a_mention_of_woff2():
+    assert unused(**{"assets/fonts/serif.woff": "x"}) == ["assets/fonts/serif.woff"]
+
+
+def test_a_glob_in_a_string_does_not_hide_the_code_after_it():
+    src = "<?php $all = glob( $dir . '/icons/*.svg' );\necho 'assets/images/a.jpg'; /* end */"
+    assert unused(**{"assets/images/a.jpg": "x", "inc/a.php": src}) == []
+
+
+def test_unused_asset_says_where_a_path_in_its_folder_is_built():
+    src = "<?php\nreturn file_get_contents( get_theme_file_path( 'assets/icons/' . $name . '.svg' ) );"
+    res = tier2.check_unused_assets(files(BLOCK, **{"assets/icons/cart.svg": "x", "inc/icons.php": src}))
+    assert res["findings"] == ["assets/icons/cart.svg is not named in any php, html, json, css or js file; "
+                               "inc/icons.php:2 builds a path in that folder, so check whether it reaches this file"]
+
+
+def test_only_the_root_screenshot_is_left_out():
+    assert unused(**{"assets/screenshot.png": png(1, 1)}) == ["assets/screenshot.png"]
+
+
+def test_main_reports_both_faults(tmp_path):
+    zpath = tmp_path / "lantern-row.1.0.0.zip"
+    with zipfile.ZipFile(zpath, "w") as z:
+        for k, v in files(BLOCK, **{"templates/home-business.html": "x", "assets/icons/cart.svg": "x"}).items():
+            z.writestr("lantern-row/" + k, v)
+    notes = tmp_path / "lantern-row-1.0.0.md"
+    assert tier2.main([str(notes), "--zip", str(zpath), "--evidence", str(tmp_path)]) == 0
+    found = {c: json.loads((tmp_path / ("lantern-row-1.0.0-%s.json" % c)).read_text())["findings"]
+             for c in ("custom-templates", "unused-assets")}
+    assert [f.split()[0] for f in found["custom-templates"]] == ["templates/home-business.html"]
+    assert [f.split()[0] for f in found["unused-assets"]] == ["assets/icons/cart.svg"]
