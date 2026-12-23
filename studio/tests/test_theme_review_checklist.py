@@ -25,8 +25,8 @@ def test_item_counts_are_pinned():
     # A deliberate change to the checklist updates these and bumps its version.
     req = cl.live(DATA, "requirement")
     rec = cl.live(DATA, "recommendation")
-    assert (len(req), len(rec)) == (212, 42)
-    assert DATA["version"] == "1.2.1"
+    assert (len(req), len(rec)) == (212, 44)
+    assert DATA["version"] == "1.3.0"
 
 
 def test_every_required_page_section_has_items():
@@ -65,6 +65,11 @@ def test_free_version_item_is_swept_and_says_a_guard_does_not_settle_it():
 def test_complete_theme_item_is_swept():
     r91 = [i for i in DATA["items"] if i["id"] == "R9.1"][0]
     assert r91["sweep"] == "empty-folders"
+
+
+def test_recommendations_name_the_tier2_result_they_read():
+    how = {i["id"]: i["how"] for i in DATA["items"] if i["id"] in ("REC-43", "REC-44")}
+    assert "custom-templates" in how["REC-43"] and "unused-assets" in how["REC-44"]
 
 
 def test_prefix_is_four_letters():

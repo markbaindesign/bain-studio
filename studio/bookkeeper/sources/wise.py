@@ -8,9 +8,11 @@ charge, and the actual movement on the balance is that figure *plus*
 `Source fee amount`. A $1,000 inbound transfer with a $6.11 fee appears as
 993.89, and 993.89 + 6.11 = 1000.00.
 
-Card transactions billed in another currency are booked at the amount that
-left the balance, in the balance's own currency — the merchant-currency figure
-is informational and does not need a currency crossing.
+A card payment is an expense in the merchant's currency, whichever balances
+paid it. A EUR purchase funded from USD and GBP is one EUR expense for the total
+the merchant charged; the USD and GBP legs only show where the money came from.
+Wise exports one row per balance, all with the same ID, so those rows become one
+transaction. A balance already in the merchant's currency is one of those rows.
 """
 
 import csv
@@ -19,6 +21,7 @@ import json
 import os
 import subprocess
 from datetime import datetime
+from fractions import Fraction
 from typing import Dict, Iterable, List, Optional
 
 from ..model import Leg, Txn, to_fraction
@@ -76,6 +79,95 @@ def _profile_of(row: Dict, default: str) -> str:
     return "business" if "bain design" in holder.lower() else "personal"
 
 
+CARD_PREFIX = "CARD_TRANSACTION"
+
+
+def _card_key(row: Dict):
+    """What the rows of one card payment have in common, or None if not one."""
+    ident = (row.get("ID") or "").strip()
+    if ((row.get("Status") or "").upper() != "COMPLETED"
+            or (row.get("Direction") or "").upper() != "OUT"
+            or not ident.startswith(CARD_PREFIX)):
+        return None
+    return ident, (row.get("Target currency") or row.get("Source currency") or "").strip()
+
+
+def _cents(value: Fraction) -> Fraction:
+    """Round half-up, so a leg and its counterpart round to the same figure."""
+    return Fraction(int(value * 100 + Fraction(1, 2)), 100)
+
+
+def _card_payment(
+    rows: List[Dict], accounts: Dict, default_profile: str, skip_zero: bool
+) -> Optional[Txn]:
+    """One card payment from its rows, one per balance that funded it.
+
+    Every leg carries its value in the merchant's currency. The bank leg's is
+    what Wise says it converted to, plus the fee at the same rate; the fee leg
+    takes that fee back off, so what is left for the expense is exactly the
+    total the merchant charged.
+    """
+    banks, fees, days, problems = [], [], set(), []
+    first = None
+
+    for row in rows:
+        day = _date(row)
+        src_ccy = (row.get("Source currency") or "").strip()
+        tgt_ccy = (row.get("Target currency") or "").strip() or src_ccy
+        src_amt = to_fraction(row.get("Source amount (after fees)"))
+        fee = to_fraction(row.get("Source fee amount"))
+        if day is None or (skip_zero and src_amt + fee == 0):
+            continue  # an authorisation hold, not a movement
+
+        account = accounts.get((_profile_of(row, default_profile), src_ccy))
+        if not account:
+            problems.append("no account is mapped for the %s balance that paid "
+                            "part of it" % src_ccy)
+            continue
+
+        if src_ccy == tgt_ccy:
+            paid, fee_value = src_amt, fee
+        else:
+            paid = to_fraction(row.get("Target amount (after fees)"))
+            if not paid:
+                problems.append("Wise gives no %s amount for the part paid in %s"
+                                % (tgt_ccy, src_ccy))
+            rate = (paid / src_amt if src_amt
+                    else to_fraction(row.get("Exchange rate")))
+            fee_value = _cents(fee * rate)
+
+        first = first or row
+        days.add(day)
+        banks.append(Leg(account, -(src_amt + fee), src_ccy,
+                         value=-(paid + fee_value)))
+        if fee:
+            fees.append(Leg("Expenses:Bank Fees", fee, src_ccy, value=fee_value))
+
+    if not banks:
+        return None
+
+    dates = sorted(days)
+    merchant = first.get("Target name") or ""
+    reference = (first.get("Reference") or "").strip()
+    txn = Txn(
+        date=dates[0],
+        alt_dates=dates[1:],
+        description=merchant or reference or "Wise transaction",
+        source="wise",
+        source_id=first.get("ID") or "",
+        reference=reference,
+        counterparty=merchant,
+        legs=banks + fees,
+        booked_in=_card_key(first)[1],
+        bank_leg_count=len(banks),
+    )
+    if problems:
+        # The legs are not the whole payment, so the expense would be short.
+        txn.needs_review = True
+        txn.review_reason = "Incomplete card payment: " + "; ".join(problems)
+    return txn
+
+
 def parse_rows(
     rows: Iterable[Dict],
     accounts: Dict,
@@ -84,8 +176,25 @@ def parse_rows(
 ) -> List[Txn]:
     """Convert Wise statement rows into normalised transactions."""
     out: List[Txn] = []
+    rows = list(rows)
+
+    card_rows: Dict = {}
+    for row in rows:
+        key = _card_key(row)
+        if key:
+            card_rows.setdefault(key, []).append(row)
 
     for row in rows:
+        key = _card_key(row)
+        if key:
+            # Built whole at its first row; the later ones are already in it.
+            group = card_rows.pop(key, None)
+            txn = _card_payment(group, accounts, default_profile, skip_zero) \
+                if group else None
+            if txn:
+                out.append(txn)
+            continue
+
         status = (row.get("Status") or "").upper()
         direction = (row.get("Direction") or "").upper()
         if status not in ("COMPLETED", "REFUNDED"):

@@ -172,7 +172,9 @@ class Rules:
                 continue
             if "to" in rule and str(txn.date) > str(rule["to"]):
                 continue
-            if "currency" in rule and txn.primary.currency != rule["currency"]:
+            # The currency of the purchase, not of the balance that paid it: that
+            # is the one that picks the leaf the rule posts to.
+            if "currency" in rule and txn.currency != rule["currency"]:
                 continue
             return rule
         return None
@@ -189,7 +191,7 @@ class Rules:
         for spec in self.fallbacks:
             when = spec.get("when", {}) or {}
             leg = txn.primary
-            if "currency" in when and leg.currency != when["currency"]:
+            if "currency" in when and txn.currency != when["currency"]:
                 continue
             if "direction" in when:
                 inbound = leg.amount > 0
@@ -202,7 +204,7 @@ class Rules:
             if "account_contains" in when:
                 if str(when["account_contains"]).lower() not in leg.account.lower():
                     continue
-            if "max_amount" in when and abs(leg.amount) > when["max_amount"]:
+            if "max_amount" in when and abs(txn.bank_total) > when["max_amount"]:
                 continue
             return spec
         return None
@@ -216,12 +218,15 @@ def categorise(txn: Txn, rules: Rules, book) -> Txn:
     of $1,000 that arrived as $993.89 after a $6.11 fee, the legs are
     +993.89 bank and +6.11 charges, so the contra is -1,000 — the gross income,
     which is the figure the books and the IVA return both want.
+
+    The contra is in the transaction currency. For a card purchase made in
+    another currency that is the merchant's, so the leaf is the merchant's too.
     """
     if txn.balanced_by_construction:
         return txn  # adapter already produced a complete transaction
 
-    bank = txn.primary
-    outstanding = sum(leg.amount for leg in txn.legs)
+    currency = txn.currency
+    outstanding = sum(txn.value_of(leg) for leg in txn.legs)
     rule = rules.match(txn)
 
     if rule is None:
@@ -240,16 +245,16 @@ def categorise(txn: Txn, rules: Rules, book) -> Txn:
         txn.review_reason = "Rule matched %r but names no account" % rule.get("match")
         return txn
 
-    account = resolve_account(book, template, bank.currency)
+    account = resolve_account(book, template, currency)
     if account is None:
         txn.needs_review = True
         txn.review_reason = (
             "Rule matched %r but no %s account exists for %s — create it in "
-            "GnuCash first" % (rule.get("match"), template, bank.currency)
+            "GnuCash first" % (rule.get("match"), template, currency)
         )
         return txn
 
-    txn.legs.append(Leg(account=account, amount=-outstanding, currency=bank.currency))
+    txn.legs.append(Leg(account=account, amount=-outstanding, currency=currency))
 
     if rule.get("review") or ("when" in rule and not rule.get("confident")):
         # Either a merchant that is usually, but not always, one thing — or a
