@@ -8,6 +8,7 @@ from typing import Dict, List
 from .book import Book
 from .categorise import Rules, categorise, resolve_account
 from .model import Txn
+from .sources import harvest
 
 
 @dataclass
@@ -33,11 +34,16 @@ class Result:
         }
 
 
+# How far off a booked balance may be dated and still count as part of a payment.
+PART_BOOKED_DAYS = 3
+
+
 def run(txns: List[Txn], book: Book, rules: Rules, date_tolerance: int = 3,
         acknowledged=None) -> Result:
     """Sort incoming transactions into ready / review / duplicate / unbalanced."""
     result = Result()
     claimed = set()
+    claimed_sales = set()
     acknowledged = acknowledged or set()
 
     for txn in sorted(txns, key=lambda t: (t.date, t.description)):
@@ -86,11 +92,35 @@ def run(txns: List[Txn], book: Book, rules: Rules, date_tolerance: int = 3,
             result.part_booked.append(txn)
             continue
 
+        # An invoice may be in the book on another date or against another
+        # account: a retainer draw comes out of Client Deposits and never
+        # touches the receivable this leads with, so neither the signature nor
+        # the near-duplicate test can see it. A date tolerance of 0 releases
+        # only the matches made without an invoice number.
+        if txn.source == "harvest":
+            booked = harvest.find_booked(txn, book.sales_entries(), claimed_sales,
+                                         match_unnumbered=date_tolerance > 0)
+            if booked:
+                txn.needs_review = True
+                txn.review_reason = "Possible duplicate: " + booked
+                result.possible_duplicates.append(txn)
+                continue
+
         # Same amount, same account, a day or two apart. Almost always the same
         # transaction hand-entered on a different date — but N identical small
         # fares are genuinely ambiguous, so this is surfaced for a human rather
         # than silently written or silently dropped.
-        nears = book.near_legs(txn, date_tolerance, claimed)
+        #
+        # A payment from several balances is looked at over the usual window
+        # whatever the tolerance. The tolerance covers the whole run, so 0 for
+        # one line would otherwise release a partly booked payment elsewhere in
+        # it, and write its booked balance a second time.
+        days = date_tolerance
+        if txn.bank_leg_count > 1:
+            wide = book.near_legs(txn, max(days, PART_BOOKED_DAYS), set(claimed))
+            if None in wide and any(wide):
+                days = max(days, PART_BOOKED_DAYS)
+        nears = book.near_legs(txn, days, claimed)
         near = next((day for day in nears if day is not None), None)
         if near is not None and None in nears:
             # Partly booked as above, but with the booked part on another day.
@@ -164,15 +194,18 @@ def review_sheet(result: Result) -> str:
 
     if result.possible_duplicates:
         lines += ["## Possible duplicates — held back", "",
-                  "Same amount and account already in the book a few days either side. "
+                  "Same amount and account already in the book a few days either side, "
+                  "or an invoice already booked on another date or account. "
                   "Usually the same transaction entered by hand on a different date. "
                   "Confirm each one. If it is already in the book, re-run with "
                   "`--acknowledge-duplicates` to stop it being listed again; if it "
-                  "is genuinely new, re-run with `--date-tolerance 0` to write it.", "",
+                  "is genuinely new, re-run with `--date-tolerance 0` to write it "
+                  "(an invoice whose number is in the book stays held).", "",
                   "| Date | Description | Amount | Already in book |",
                   "|---|---|---|---|"]
         for txn in result.possible_duplicates:
-            already = txn.review_reason.replace("Possible duplicate: same amount already in the book on ", "")
+            already = txn.review_reason.replace("Possible duplicate: ", "").replace(
+                "same amount already in the book on ", "").replace("|", "/")
             lines.append(
                 "| %s | %s | %s | %s |"
                 % (txn.date, txn.description.replace("|", "/"), _paid(txn), already)
@@ -185,10 +218,12 @@ def review_sheet(result: Result) -> str:
                   "them are in the book. `--acknowledge-duplicates` leaves these "
                   "alone. If the booked part is on another day, first correct its "
                   "date in GnuCash to the one below; if that entry is a different "
-                  "payment, re-run with `--date-tolerance 0` to write this one "
-                  "instead. Then enter the missing balance's part with `journal`, "
-                  "on the date below, with the Wise account and the missing amount "
-                  "as the first `--leg`. The payment then counts as already in the "
+                  "payment, leave it and treat every balance as missing. Then "
+                  "enter each missing balance's part with its own `journal` entry, "
+                  "on the date below, with the Wise account and that balance's "
+                  "amount as the first `--leg`. If `journal` itself holds an entry as "
+                  "a possible duplicate, add `--date-tolerance 0` to that `journal` "
+                  "command. On an import the flag does not release these. The payment then counts as already in the "
                   "book.", "",
                   "| Date | Description | Amount | Missing |",
                   "|---|---|---|---|"]

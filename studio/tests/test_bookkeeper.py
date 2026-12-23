@@ -38,6 +38,9 @@ ACCOUNTS = [
     ("wbusd", "Wise Business (USD)", "BANK", "USD", "assets"),
     ("wbeur", "Wise Business (EUR)", "BANK", "EUR", "assets"),
     ("wbgbp", "Wise Business (GBP)", "BANK", "GBP", "assets"),
+    ("liab", "Liabilities", "LIABILITY", "EUR", "root"),
+    ("dep", "Client Deposits", "LIABILITY", "EUR", "liab"),
+    ("depusd", "Client Deposits (USD)", "LIABILITY", "USD", "dep"),
     ("expenses", "Expenses", "EXPENSE", "EUR", "root"),
     ("fees", "Bank Fees", "EXPENSE", "EUR", "expenses"),
     ("feesgbp", "Bank Fees (GBP)", "EXPENSE", "GBP", "fees"),
@@ -1164,6 +1167,48 @@ def test_split_payment_partly_booked_on_another_day_is_not_a_possible_duplicate(
         "Not in the book: -646.10 GBP. The rest may be, on 2026-09-01")
 
 
+@pytest.mark.parametrize("booked", [0, 1])
+def test_date_tolerance_zero_does_not_release_a_partly_booked_payment(
+        book_path, book, rules, booked):
+    """The flag covers the whole run: meant for one line, it must not write
+    another payment whole when one of its balances is already in the book."""
+    commit(book_path, run(_parse([_split_payment()[booked]]), book, rules).ready, book)
+    later = [dict(row, **{"Finished on": "2026-09-02 01:00:00"})
+             for row in _split_payment()]
+    result = run(_parse(later), Book(book_path), rules, date_tolerance=0)
+    assert result.counts["ready"] == 0
+    assert result.counts["part_booked"] == 1
+
+
+def test_date_tolerance_zero_still_releases_a_split_payment_not_in_the_book(
+        book_path, book, rules):
+    """Both balances match another day's payment, so nothing is half booked."""
+    commit(book_path, run(_parse(_split_payment()), book, rules).ready, book)
+    later = [dict(row, **{"Finished on": "2026-09-02 01:00:00"})
+             for row in _split_payment()]
+    result = run(_parse(later), Book(book_path), rules, date_tolerance=0)
+    assert result.counts["ready"] == 1
+
+
+def test_a_partly_booked_lookalike_is_settled_by_journalling_every_balance(
+        book_path, book, rules, cli):
+    """The booked amount belongs to another payment: the sheet says enter both."""
+    commit(book_path, run(_parse(_split_payment()[:1]), book, rules).ready, book)
+    cli("journal", "--date", "2026-09-02", "--description", "Anthropic",
+        "--leg", "Assets:Wise Business (USD)|-1034.31|USD",
+        "--leg", "Expenses:Bank Fees|2.99|USD",
+        "--leg", "Expenses:Software|898.05|EUR|1031.32",
+        "--date-tolerance", "0", "--commit")
+    cli("journal", "--date", "2026-09-02", "--description", "Anthropic",
+        "--leg", "Assets:Wise Business (GBP)|-646.10|GBP",
+        "--leg", "Expenses:Bank Fees|2.12|GBP",
+        "--leg", "Expenses:Software|750.95|EUR|643.98", "--commit")
+    later = [dict(row, **{"Finished on": "2026-09-02 01:00:00"})
+             for row in _split_payment()]
+    result = run(_parse(later), Book(book_path), rules)
+    assert result.counts["duplicates"] == 1
+
+
 def test_split_payment_near_a_booked_one_is_held(book_path, book, rules):
     commit(book_path, run(_parse(_split_payment()), book, rules).ready, book)
     later = _split_payment()
@@ -1194,3 +1239,111 @@ def test_payment_part_paid_from_an_unmapped_balance_is_held(book, rules):
     result = run(_parse(rows), book, rules)
     assert result.counts["review"] == 1
     assert "CHF" in result.review[0].review_reason
+# ------------------------------- invoices already booked in another form
+
+AR_USD = "Assets:Future Assets:Accounts Receivable:Accounts Receivable (USD)"
+INCOME_USD = "Income:Client Income:Client Income (USD)"
+DEPOSITS_USD = "Liabilities:Client Deposits:Client Deposits (USD)"
+BANK_USD = "Assets:Wise Business (USD)"
+
+
+def _hand_entry(book_path, day, desc, debit, credit, amount, num=""):
+    """Write one two-leg entry, with a Num as GnuCash stores it."""
+    txn = Txn(date=day, description=desc, source="journal")
+    txn.legs = [Leg(debit, to_fraction(amount), "USD"),
+                Leg(credit, -to_fraction(amount), "USD")]
+    commit(book_path, [txn], Book(book_path))
+    if num:
+        with gzip.open(book_path, "rt", encoding="utf-8") as fh:
+            head, tail = fh.read().rsplit("<trn:date-posted>", 1)
+        with gzip.open(book_path, "wt", encoding="utf-8") as fh:
+            fh.write("%s<trn:num>%s</trn:num>\n<trn:date-posted>%s" % (head, num, tail))
+
+
+def _pull(book_path, rules, *invoices, **kw):
+    return run(list(invoices), Book(book_path), rules, **kw).counts
+
+
+@pytest.mark.parametrize("number", ["858", "RETAINER-2025-003"])
+def test_invoice_booked_as_a_deposit_draw_is_held(book_path, rules, number):
+    """The draw never touches the receivable, so only the number links them."""
+    from studio.bookkeeper.pipeline import review_sheet
+    _hand_entry(book_path, date(2025, 11, 28), "Acme Ltd", DEPOSITS_USD,
+                INCOME_USD, "120.90", num=number)
+    invoice = _client_invoice(number, "120.90", date(2025, 11, 5))
+    result = run([invoice], Book(book_path), rules)
+    assert result.counts["ready"] == 0
+    assert result.counts["possible_duplicates"] == 1
+    assert ("| invoice %s is already in the book on 2025-11-28 (Acme Ltd) |" % number
+            in review_sheet(result))
+
+
+def test_invoice_booked_on_a_distant_date_is_held(book_path, rules):
+    _hand_entry(book_path, date(2026, 5, 4), "Invoice 880 - Acme Ltd", AR_USD,
+                INCOME_USD, "500.00")
+    counts = _pull(book_path, rules, _client_invoice("880", "500.00", date(2026, 5, 29)))
+    assert counts["ready"] == 0 and counts["possible_duplicates"] == 1
+
+
+def test_invoice_paid_into_deposits_is_held(book_path, rules):
+    _hand_entry(book_path, date(2026, 2, 19), "Acme Ltd", BANK_USD, DEPOSITS_USD,
+                "2340.00", num="869")
+    counts = _pull(book_path, rules, _client_invoice("869", "2340.00", date(2026, 2, 10)))
+    assert counts["ready"] == 0 and counts["possible_duplicates"] == 1
+
+
+def test_income_booked_from_the_bank_net_of_its_fee_is_held(book_path, rules):
+    """No invoice number here: the Num is the bank's own reference."""
+    _hand_entry(book_path, date(2025, 12, 19), "From ACME LTD OR PARTNER", BANK_USD,
+                INCOME_USD, "1468.89", num="TRANSFER-1000000001")
+
+    def pull(**kw):
+        return _pull(book_path, rules,
+                     _client_invoice("862", "1475.00", date(2025, 12, 10)), **kw)
+    assert pull()["possible_duplicates"] == 1
+    assert pull(date_tolerance=0)["ready"] == 1      # the weaker match can be overruled
+
+
+def test_date_tolerance_zero_does_not_release_a_number_match(book_path, rules):
+    _hand_entry(book_path, date(2025, 11, 28), "Acme Ltd", DEPOSITS_USD,
+                INCOME_USD, "120.90", num="858")
+    counts = _pull(book_path, rules, _client_invoice("858", "120.90", date(2025, 11, 5)),
+                   date_tolerance=0)
+    assert counts["ready"] == 0
+
+
+def test_a_payment_alone_does_not_hold_its_invoice(book_path, rules):
+    """The receivable was cleared but never raised, so the invoice is still due."""
+    _hand_entry(book_path, date(2026, 9, 20), "Acme Ltd - invoice 888", BANK_USD,
+                AR_USD, "1000.00", num="888")
+    counts = _pull(book_path, rules, _client_invoice("888", "1000.00", date(2026, 8, 31)))
+    assert counts["ready"] == 1
+
+
+def test_other_invoices_for_the_same_amount_still_book(book_path, rules):
+    """A monthly fee repeats client and amount; round figures repeat across clients."""
+    _hand_entry(book_path, date(2026, 8, 31), "Acme Ltd", AR_USD, INCOME_USD,
+                "1000.00", num="888")
+    _hand_entry(book_path, date(2026, 9, 5), "Different client", AR_USD, INCOME_USD,
+                "700.00")
+    counts = _pull(book_path, rules,
+                   _client_invoice("891", "1000.00", date(2026, 9, 30)),
+                   _client_invoice("892", "700.00", date(2026, 9, 30)))
+    assert counts["ready"] == 2
+
+
+def test_an_unnumbered_entry_answers_for_one_invoice_only(book_path, rules):
+    _hand_entry(book_path, date(2026, 8, 15), "Acme Ltd", DEPOSITS_USD, INCOME_USD,
+                "300.00")
+    counts = _pull(book_path, rules,
+                   _client_invoice("888", "300.00", date(2026, 8, 1)),
+                   _client_invoice("889", "300.00", date(2026, 9, 1)))
+    assert counts["possible_duplicates"] == 1 and counts["ready"] == 1
+
+
+def test_invoice_numbers_are_read_from_num_and_description():
+    from studio.bookkeeper.sources.harvest import invoice_numbers
+    assert invoice_numbers("", "Acme - invoices 895 + 897") == {"895", "897"}
+    assert invoice_numbers("", "Acme #860") == {"860"}
+    assert invoice_numbers("RETAINER-2025-004", "Draw") == {"retainer-2025-004"}
+    assert invoice_numbers("TRANSFER-1000000001", "From ACME") == set()
