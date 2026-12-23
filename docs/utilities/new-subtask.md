@@ -13,6 +13,9 @@ top-level tasks.
 Use subtasks only for the steps of a task that fits in one sitting. Anything bigger, and any
 feedback item, is a top-level task. See [ADR 022](../adr/022-asana-tasks-carry-their-own-context.md).
 
+For subtasks with notes or nesting, or a checklist that repeats, use
+[task-from-template](task-from-template.md).
+
 ## Usage
 
 ```bash
