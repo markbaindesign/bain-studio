@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.37.0] - 2026-12-23
+
 ### Added
 - **The dashboard can fill three monitors.** A button opens one window on each, every window remembers its screen, and the same button goes back to one. Also `dashboard-app.sh --split`.
 
