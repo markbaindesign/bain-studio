@@ -34,6 +34,11 @@ python3 studio/sync.py --add-to-project BD \     # add tasks to a second project
 queue anything for the looper, which works whatever is assigned to DevBot. A task already in the project is left alone, and
 `--dry-run` previews.
 
+**One command per run.** `--task`, `--update-task`, `--comment`, `--complete-task`, `--get-task` and the
+other commands cannot be combined, and one given an empty value is refused. Unattended runs may call a
+few of them outside their sandbox, and a second one on the same line would do what those runs may not.
+`--comment-text` without `--comment` is refused too.
+
 ## Syncing single tasks
 
 ```bash
@@ -80,7 +85,8 @@ are `Local ID` and `Last Synced`.
 - **Everything is resolved before the first write.** A wrong section, option or date changes nothing.
 - **The mirror block, its snapshot and the last-sync stamp follow at once**, in every project that
   mirrors the task, so the next sync does not undo the change. A mirror edit still waiting on
-  another line of the task is kept and goes out with that sync. If Asana already held a change the
+  another line of the task is kept and goes out with that sync. So is one on the Followers line when
+  you use `--add-follower` or `--remove-follower`, except for the people you name. If Asana already held a change the
   mirror had not pulled, the stamp stays put and the next sync pulls the task, as it would have.
 - **DONE is refused**: moving there completes the task, which needs a reason on record. Use
   `--complete-task`, and `--reopen-task` to bring one back.

@@ -1,5 +1,6 @@
 """One task at a time: --task, --update-task's fields, and local IDs for --comment (BSTD-948)."""
 import copy
+import itertools
 import json
 from unittest.mock import patch
 
@@ -277,6 +278,36 @@ def test_a_waiting_mirror_edit_survives_and_is_pushed_next(proj, asana):
     assert {f["gid"] for f in task["followers"]} == {"888", "900"}
 
 
+def _followers(asana):
+    return {f["gid"] for f in asana.tasks["101"]["followers"]}
+
+
+def test_adding_a_follower_keeps_a_waiting_removal(proj, asana):
+    _edit_mirror(proj, "TEST-001", "- **Followers:** Mark (501)", "- **Followers:** none")
+    sync.edit_task("101", add_followers=["777"])
+    assert _followers(asana) == {"501", "777"}      # the removal is not ours to push here
+    assert sync.sync_project(proj)
+    assert _followers(asana) == {"777"}
+
+
+def test_removing_a_follower_keeps_a_waiting_addition(proj, asana):
+    _edit_mirror(proj, "TEST-001", "- **Followers:** Mark (501)", "- **Followers:** Mark (501), Ann (888)")
+    sync.edit_task("101", remove_followers=["me"])
+    assert sync.sync_project(proj)
+    assert _followers(asana) == {"888"}
+
+
+@pytest.mark.parametrize("waiting, kwargs", [
+    ("none", {"add_followers": ["501"]}),
+    ("Mark (501), Ann (888)", {"remove_followers": ["888"]}),
+])
+def test_the_follower_named_beats_a_waiting_edit_about_them(proj, asana, waiting, kwargs):
+    _edit_mirror(proj, "TEST-001", "- **Followers:** Mark (501)", f"- **Followers:** {waiting}")
+    sync.edit_task("101", **kwargs)
+    assert sync.sync_project(proj)
+    assert _followers(asana) == {"501"}
+
+
 def test_the_field_being_set_beats_an_older_mirror_edit_to_it(proj, asana):
     _edit_mirror(proj, "TEST-001", "- **Due:** none", "- **Due:** 2027-09-09")
     sync.edit_task("101", due="2027-01-15")
@@ -421,3 +452,44 @@ def test_cli_comment_refuses_an_unknown_local_id(monkeypatch):
     with patch.object(sync, "post_note") as post:
         assert _main(monkeypatch, "--comment", "--task-gid", "TEST-999", "--comment-text", "Noted.") == 2
     post.assert_not_called()
+
+
+# Unattended runs may call --comment, --complete-task and --get-task outside their sandbox,
+# so none of those may carry a second mode, and no mode may fall through to a full sync.
+MODE_ARGS = {
+    "--get-task": ["101"], "--task": ["101"], "--add-to-project": ["TEST"], "--delete-comment": ["55"],
+    "--complete-task": ["101"], "--reopen-task": ["101"], "--update-task": [], "--comment": [],
+    "--create": [], "--create-subtask": [], "--create-task": [], "--setup": [],
+}
+
+
+@pytest.fixture
+def nothing_runs(monkeypatch):
+    def ran(*a, **kw):
+        raise AssertionError("a command ran")
+    for name in ("get_task", "sync_tasks", "sync_project", "discover_projects", "delete_comment",
+                 "complete_task", "reopen_task", "edit_task", "post_note", "hand_back", "create_subtasks",
+                 "create_task_full", "scaffold_project", "_get", "_post", "_put", "_delete"):
+        monkeypatch.setattr(sync, name, ran)
+
+
+def test_every_mode_is_covered():
+    assert set(MODE_ARGS) == set(sync.MODES)
+
+
+@pytest.mark.parametrize("one, two", itertools.combinations(MODE_ARGS, 2))
+def test_cli_refuses_two_modes_at_once(monkeypatch, capsys, nothing_runs, one, two):
+    rest = ["--task-gid", "101", "--task-assignee", "bot", "--reason", "Done.", "--comment-text", "Noted."]
+    assert _main(monkeypatch, one, *MODE_ARGS[one], two, *MODE_ARGS[two], *rest) == 2
+    assert "cannot be combined" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("argv", [["--task", "101"], ["--complete-task", "101"], ["--task-gid", "101"]])
+def test_cli_refuses_comment_text_that_would_not_be_posted(monkeypatch, capsys, nothing_runs, argv):
+    assert _main(monkeypatch, *argv, "--comment-text", "Noted.") == 2
+    assert "nothing was posted" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("mode", [m for m, value in MODE_ARGS.items() if value])
+def test_cli_a_mode_with_an_empty_value_is_not_a_full_sync(monkeypatch, nothing_runs, mode):
+    assert _main(monkeypatch, mode, "") == 2

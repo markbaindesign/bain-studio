@@ -3171,28 +3171,32 @@ def _head_lines(block: str) -> dict:
     return {_mirror_key(m.group(1)): m.group(0) for m in FIELD_RE.finditer(head)}
 
 
-def _keep_pending(key: str, pending: str, snapshot: str, fresh_line: str) -> str:
+def _keep_pending(key: str, pending: str, snapshot: str, fresh_line: str, settled=()) -> str:
     """The line for a field still holding an unpushed mirror edit.
 
     A set-valued line is pushed as a whole set, so an edit to it is replayed onto
     what Asana holds now. Kept as it stands, it would remove a follower Asana
-    added with our own write (a new assignee becomes one).
+    added with our own write (a new assignee becomes one). `settled` holds the GIDs
+    that write added or removed by name: for those, what Asana holds now stands.
     """
     label = fresh_line.split(":**", 1)[0] + ":** "
     if key not in ("tags", "followers", "dependencies", "dependents"):
         return label + pending
     want, was, now = _parse_refs(pending), _parse_refs(snapshot), _parse_refs(fresh_line[len(label):])
-    merged = {g: n for g, n in now.items() if g in want or g not in was}
-    merged.update({g: n for g, n in want.items() if g not in was})
+    merged = {g: n for g, n in now.items() if g in settled or g in want or g not in was}
+    merged.update({g: n for g, n in want.items() if g not in was and g not in settled})
     return label + _fmt_refs([{"gid": g, "name": n} for g, n in merged.items()])
 
 
-def refresh_mirror_block(p: ProjectConfig, task: dict, changed: set, before_mod: str) -> bool:
+def refresh_mirror_block(p: ProjectConfig, task: dict, changed: set, before_mod: str,
+                         followers_set=()) -> bool:
     """Bring one task's mirror block into line after our own write to it in Asana.
 
     `task` is the task as Asana holds it now. Its lines are rewritten, except one
     still holding a mirror edit nobody has pushed: that one waits for the next
-    sync, unless it is a field this write set (`changed`). The snapshot follows,
+    sync, unless it is a field this write set (`changed`). Followers are added and
+    removed one by one, so a waiting edit to that line is kept except for the
+    people this write named (`followers_set`). The snapshot follows,
     and the last-sync stamp moves to Asana's modified_at, so the next sync
     neither undoes the write nor pulls over a waiting edit. As in
     restamp_after_own_write, the stamp stays put when Asana already held a change
@@ -3218,7 +3222,8 @@ def refresh_mirror_block(p: ProjectConfig, task: dict, changed: set, before_mod:
     missing = []
     for key, line in fresh_lines.items():
         if key in pending:
-            line = _keep_pending(key, pending[key], snap[key], line)
+            line = _keep_pending(key, pending[key], snap[key], line,
+                                 settled=followers_set if key == "followers" else ())
         if key in at:
             lines[at[key]] = line
         else:
@@ -3299,12 +3304,12 @@ def edit_task(gid: str, name: str = None, notes: str = None, due: str = "", assi
         changed.add("section")
     follow = [("addFollowers", [resolve_user(u) for u in add_followers or []]),
               ("removeFollowers", [resolve_user(u) for u in remove_followers or []])]
-    if any(gids for _, gids in follow):
-        changed.add("followers")
-    if name is None and notes is None and not changed:
+    # Not in `changed`: these are incremental, so a waiting mirror edit to the
+    # Followers line still holds for everybody they do not name.
+    if name is None and notes is None and not changed and not any(gids for _, gids in follow):
         raise ValueError("nothing to set")
 
-    failed, wrote = [], False
+    failed, wrote, followers_set = [], False, set()
     if name is not None or notes is not None or extra:
         update_task(gid, name=name, notes=notes, extra=extra, dry_run=dry_run)
         wrote = True
@@ -3318,6 +3323,7 @@ def edit_task(gid: str, name: str = None, notes: str = None, due: str = "", assi
         try:
             _post(path, {"data": body})
             wrote = True
+            followers_set |= set(body.get("followers", []))
             log.info(f"  Task {gid}: {label}")
         except requests.RequestException as e:
             failed.append(f"{label}: {e}")
@@ -3329,7 +3335,8 @@ def edit_task(gid: str, name: str = None, notes: str = None, due: str = "", assi
         try:
             fresh = _get(f"/tasks/{gid}", {"opt_fields": TASK_OPT_FIELDS})["data"]
             for p in homes:
-                if refresh_mirror_block(p, fresh, changed, (task.get("modified_at") or "")[:19]):
+                if refresh_mirror_block(p, fresh, changed, (task.get("modified_at") or "")[:19],
+                                        followers_set):
                     done.append(p.prefix)
                     log.info(f"  Mirror block updated in {p.prefix}")
         except (requests.RequestException, OSError) as e:
@@ -3934,6 +3941,30 @@ def get_task(ref: str) -> int:
 # Main
 # ---------------------------------------------------------------------------
 
+# What one run does. Each has its own branch in main(), and the first to match wins.
+MODES = ("--get-task", "--task", "--add-to-project", "--delete-comment", "--complete-task",
+         "--reopen-task", "--update-task", "--comment", "--create", "--create-subtask",
+         "--create-task", "--setup")
+
+
+def _refuse_mixed_modes(parser, args) -> None:
+    """One mode per run, or exit 2.
+
+    Unattended runs may call `sync.py --comment *`, `--complete-task *` and
+    `--get-task *` outside their sandbox. A second mode on the same line would turn
+    that into a sync or an edit they are not allowed. So would a mode given an empty
+    value: it matched no branch and fell through to a sync of every project.
+    """
+    values = {m: getattr(args, m[2:].replace("-", "_")) for m in MODES}
+    given = [m for m, v in values.items() if v is not None and v is not False]
+    if len(given) > 1:
+        parser.error(f"{' and '.join(given)} cannot be combined: run them one at a time")
+    if given and values[given[0]] == "":
+        parser.error(f"{given[0]} needs a value; it was given an empty one")
+    if args.comment_text and not args.comment:
+        parser.error("--comment-text goes with --comment and --task-gid; nothing was posted")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Studio Asana sync")
     parser.add_argument("--project", metavar="PREFIX",
@@ -3995,7 +4026,7 @@ def main():
                              "GID or URL). Its description opens with a link to that task, "
                              "nothing is posted on that task, "
                              "and --project defaults to that task's project")
-    parser.add_argument("--add-to-project", metavar="PREFIX", default="",
+    parser.add_argument("--add-to-project", metavar="PREFIX", default=None,
                         help="Add the task(s) given with --task-gid to another project, "
                              "keeping their home project. --task-gid takes local IDs, GIDs or URLs, "
                              "comma-separated")
@@ -4003,10 +4034,10 @@ def main():
                         help="Change one existing task (--task-gid) and its mirror block, with "
                              "any of --task-name, --task-notes, --task-due, --task-assignee, "
                              "--task-section, --task-field, --add-follower, --remove-follower")
-    parser.add_argument("--complete-task", metavar="TASK", default="",
+    parser.add_argument("--complete-task", metavar="TASK", default=None,
                         help="Tick a task off (local ID, GID or URL) with --reason; posts the "
                              "reason as a silent comment. Refused with open subtasks")
-    parser.add_argument("--reopen-task", metavar="TASK", default="",
+    parser.add_argument("--reopen-task", metavar="TASK", default=None,
                         help="Undo --complete-task (local ID, GID or URL) with --reason")
     parser.add_argument("--reason", metavar="TEXT", default="",
                         help="Why the task is done, or reopened: one line")
@@ -4026,7 +4057,7 @@ def main():
                         help="With --comment: post the note afresh, then delete this earlier "
                              "bainbot comment. For a correction that must notify, since an "
                              "edited comment never raises a mention")
-    parser.add_argument("--delete-comment", metavar="GID", default="",
+    parser.add_argument("--delete-comment", metavar="GID", default=None,
                         help="Delete one bainbot comment by its story GID (shown in brackets "
                              "by --get-task). Refused for a comment bainbot did not write")
     parser.add_argument("--where-story-gid", metavar="GID", default="",
@@ -4041,6 +4072,7 @@ def main():
                         help="Read-only: print one task (notes + comments) via bainbot. "
                              "REF is an Asana task URL, a GID, or a local ID like BD-152")
     args = parser.parse_args()
+    _refuse_mixed_modes(parser, args)
 
     if not ASANA_PAT:
         log.error("ERROR: ASANA_PAT not set. Add it to ~/dev/bain-studio/studio/.env")

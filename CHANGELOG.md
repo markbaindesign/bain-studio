@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **One task can be synced, or changed, without reading its whole project.** `sync.py --task PSK-230,PSK-152` syncs only those tasks. `--update-task` now also sets the due date, assignee, section, followers and any custom field that can be set, and updates the mirror block at once so the next sync does not undo it. `--comment`, `--update-task` and `--create-subtask` take a local ID or URL as well as a GID (BSTD-948, BSTD-813).
+- **One task can be synced, or changed, without reading its whole project.** `sync.py --task PSK-230,PSK-152` syncs only those tasks. `--update-task` now also sets the due date, assignee, section, followers and any custom field that can be set, and updates the mirror block at once so the next sync does not undo it. `--comment`, `--update-task` and `--create-subtask` take a local ID or URL as well as a GID. Two commands on one `sync.py` line, or a command given an empty value, are now refused (BSTD-948, BSTD-813).
 
 ## [2.34.0] - 2026-12-23
 
